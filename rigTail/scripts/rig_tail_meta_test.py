@@ -29,6 +29,7 @@ Headless:
 import ast
 import inspect
 import os
+import sys
 import tempfile
 
 import maya.cmds as cmds
@@ -99,6 +100,14 @@ def test_manifest_contents(force=False):
         c.check('version', rig.version == rt_meta.MANIFEST_VERSION)
         c.check('flags', (rig.build_fk, rig.build_ik, rig.indiv_fk)
                 == (True, True, True))
+        fit = rig.rest_fit or {}
+        for key, attr in rt_meta.REST_FIT_LISTS + (('clusters', 'clusters'),):
+            rows = fit.get(key, [])
+            c.check(f'rest fit {key}: one row per node',
+                    len(rows) == len(rig.nodes(attr)) > 0,
+                    f'{len(rows)} for {len(rig.nodes(attr))}')
+            c.check(f'rest fit {key}: valid joints',
+                    all(0 <= r[0] < len(bn) for r in rows))
     return c.result()
 
 
@@ -340,8 +349,9 @@ def test_reader_containment():
     '''
     The reader must run in an animator's session, where rig_tail_constants
     describes whatever config was last loaded rather than the rig in the
-    scene. So rig_tail_meta imports only Maya at module level, and only the
-    writer functions import anything from rig_tail.
+    scene. So rig_tail_meta imports only Maya and the standard library at
+    module level, and only the writer functions import anything from
+    rig_tail.
     '''
     c = _Checks('READER CONTAINMENT')
     tree = ast.parse(inspect.getsource(rt_meta))
@@ -351,7 +361,9 @@ def test_reader_containment():
             names = [a.name for a in node.names] if isinstance(node, ast.Import) \
                 else [node.module or '']
             c.check(f'module import {names}',
-                    all(n.split('.')[0] == 'maya' for n in names))
+                    all(n.split('.')[0] == 'maya'
+                        or n.split('.')[0] in sys.stdlib_module_names
+                        for n in names))
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.ClassDef)) \
                 and node.name not in writers:

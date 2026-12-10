@@ -47,8 +47,11 @@ EXACT DIRECTIONS
         Shared dials are left at
         zero, since FK's twist and offset are approximations of IK's.
 
-    Anything into variable FK, and FK -> IK, are fits, not solves. They
-    belong in a separate approximate suite with an error budget.
+FITTED DIRECTIONS
+
+    FK -> each IK-family mode is a fit, not a solve: test_fit_directions
+    holds it to FIT_BUDGET on smooth and kinked FK poses (see there).
+    Anything into variable FK is not built and not tested.
 
 TOLERANCES
 
@@ -86,7 +89,8 @@ Usage:
     rt_matchpose_test.test_global_scale(rig, 'root_ctrl')
     rt_matchpose_test.test_pose_sensitivity(rig)
     rt_matchpose_test.test_exact_directions(rig)
-    rt_matchpose_test.test_undo(rig)            # workflow: undo, keys, refusals,
+    rt_matchpose_test.test_fit_directions(rig)  # FK -> IK family, to a budget
+    rt_matchpose_test.test_undo(rig)           # workflow: undo, keys, refusals,
     rt_matchpose_test.test_keys(rig)            # and a switch shared by two tails
     rt_matchpose_test.test_refused(rig)
     rt_matchpose_test.test_shared_switch()      # builds its own two-tail rig
@@ -96,9 +100,12 @@ Headless:
 '''
 
 import itertools
+import math
 import random
+import time
 
 import maya.cmds as cmds
+import maya.api.OpenMaya as om
 
 import rig_tail_meta as rt_meta
 import rig_tail_test_fixture as rt_fixture
@@ -118,6 +125,15 @@ REST_ROT = 0.5
 SENSITIVITY = 10 * POS_TOL
 
 SEEDS = (1, 2, 3)
+
+# Budget for the fitted directions, per kind of FK pose: worst joint's
+# position as a fraction of the tail's length, bend and twist in degrees.
+# About 1.5 times what the fixture measures (smooth 0.24%, 2.9, 1.9;
+# noisy 1.6%, 13.6, 10.8), so a regression in the solver shows while the
+# noise floor of a kinked pose does not
+FIT_BUDGET = {'smooth': (0.004, 4.5, 3.0),
+              'noisy': (0.025, 20.0, 16.0)}
+
 IK_FAMILY = ('spline', 'ik', 'float')
 
 
@@ -420,6 +436,115 @@ def test_exact_directions(rig, seeds=SEEDS):
     return not fails
 
 
+# FITTED DIRECTIONS ====================================================
+# FK into the IK family. Ten freely bent joints cannot all lie on a curve
+# shaped by five points, so these are held to a budget (FIT_BUDGET), not
+# to tolerance, and must always land closer than a raw switch. Rotation is
+# split into bend and twist: the curve's tangent bounds the one, and the
+# two up-vectors, which twist the spline linearly, bound the other.
+
+FIT_SEEDS = (1, 2, 3)
+FIT_TURN_VAR = 30
+FIT_TURN_INDIV = 15
+
+
+def _frames(rig):
+    return [om.MMatrix(cmds.getAttr(f'{j}.worldMatrix[0]')) for j in rig.bn_joints]
+
+
+def _bend_twist(before, after):
+    '''
+    Worst joint's bend (angle between aim axes, X) and twist (rotation
+    left about the aim axis once the bend is taken out), in degrees.
+    '''
+    bend = twist = 0.0
+    for a, b in zip(before, after):
+        qa = om.MTransformationMatrix(a).rotation(asQuaternion=True)
+        qb = om.MTransformationMatrix(b).rotation(asQuaternion=True)
+        delta = qa.inverse() * qb                 # b in a's frame
+        xa = om.MVector(1, 0, 0)
+        xb = xa.rotateBy(delta)
+        bend = max(bend, math.degrees(xa.angle(xb)))
+        swing = om.MQuaternion(xa, xb)
+        rest = delta * swing.inverse()
+        rest = rest if rest.w >= 0 else om.MQuaternion(-rest.x, -rest.y, -rest.z, -rest.w)
+        twist = max(twist, math.degrees(2 * math.atan2(
+            math.sqrt(rest.x ** 2 + rest.y ** 2 + rest.z ** 2), rest.w)))
+    return bend, twist
+
+
+def pose_fk(rig, seed, smooth=True):
+    '''
+    A random FK pose. Smooth: the base control and the variable FK
+    controls, whose falloff bends the tail as a curve, the way a tail is
+    posed. Noisy: every Indiv FK joint turned on its own as well, a kink
+    per joint that no five-point curve can follow.
+    '''
+    rng = random.Random(seed)
+    seg = _segment(rig)
+    _jitter(rig.basectrl, rng, seg, 20)
+    for ctrl in rig.varfk_ctrls:
+        _jitter(ctrl, rng, 0, FIT_TURN_VAR)
+    if not smooth:
+        for ctrl in rig.indivfk_ctrls:
+            _jitter(ctrl, rng, 0, FIT_TURN_INDIV)
+
+
+def test_fit_directions(rig):
+    '''
+    FK into each IK-family mode, from rest (which must not pop: the fit
+    starts from the rest frames, so it lands within REST_POS) and from
+    random FK poses (within the budget).
+    '''
+    matcher = _matcher()
+    print(f'\n=== FITTED DIRECTIONS: {rig.rigname} ===')
+    if matcher is None:
+        print('  NOT IMPLEMENTED')
+        return False
+    rt_fixture.reset_pose(rig)
+    rt_fixture.evaluate()
+    length = _segment(rig) * (len(rig.bn_joints) - 1)
+    fails = 0
+    poses = [('rest', 0, None)]
+    poses += [('smooth', s, True) for s in FIT_SEEDS]
+    poses += [('noisy', s, False) for s in FIT_SEEDS]
+    for dst in [k for k in rig.mode_kinds if k in IK_FAMILY]:
+        for label, seed, smooth in poses:
+            rt_fixture.reset_pose(rig)
+            rig.set_mode('fk')
+            if seed:
+                pose_fk(rig, seed, smooth)
+            rt_fixture.evaluate()
+            before = rt_fixture.bn_matrices(rig)
+            frames = _frames(rig)
+            rig.set_mode(dst)
+            rt_fixture.evaluate()
+            raw = rt_fixture.compare_matrices(before, rt_fixture.bn_matrices(rig))
+            rig.set_mode('fk')
+            rt_fixture.evaluate()
+            start = time.perf_counter()
+            matcher.match_and_switch(rig, dst)
+            took = time.perf_counter() - start
+            rt_fixture.evaluate()
+            err = rt_fixture.compare_matrices(before, rt_fixture.bn_matrices(rig))
+            bend, twist = _bend_twist(frames, _frames(rig))
+            if seed:
+                pos, bend_max, twist_max = FIT_BUDGET[label]
+                ok = (err['pos'] <= pos * length and bend <= bend_max
+                      and twist <= twist_max and err['pos'] < raw['pos'])
+            else:
+                ok = err['pos'] <= REST_POS and err['rot'] <= REST_ROT
+            ok = ok and rig.mode() == rig.mode_index(dst)
+            fails += not ok
+            print(f'  {"ok" if ok else "x "}     fk -> {dst:<6} {label:<6} {seed}  '
+                  f'pos {err["pos"] / length:6.2%} of length  bend {bend:5.2f}  '
+                  f'twist {twist:5.2f}  (raw {raw["pos"] / length:6.2%}, '
+                  f'{raw["rot"]:5.1f})  {took:.2f}s')
+    rt_fixture.reset_pose(rig)
+    print('RESULT:', 'PASS' if not fails else f'FAIL ({fails})')
+    return not fails
+
+
 # WORKFLOW =============================================================
 # How the matcher behaves in a shot rather than how exact it is: one undo,
 # keys where the animation needs them, refusals that change nothing, and
@@ -446,11 +571,26 @@ def test_undo(rig, seed=1):
     cmds.undo()
     rt_fixture.evaluate()
     drift = _snapshot_error(before, _snapshot(rig.controls()))
-    return _report('UNDO', [
+    checks = [
         ('the match changed controls', moved > CTRL_TOL, f'{moved:.3f}'),
         ('one undo restores them', drift <= CTRL_TOL, f'{drift:.2e}'),
         ('and the mode', rig.mode() == mode, f'{rig.mode()} vs {mode}'),
-    ])
+    ]
+    # The FK fit writes every trial of its solver inside the same chunk
+    rt_fixture.reset_pose(rig)
+    rig.set_mode('fk')
+    pose_fk(rig, seed)
+    before = _snapshot(rig.controls())
+    matcher.match_and_switch(rig, 'float')
+    cmds.undo()
+    rt_fixture.evaluate()
+    drift = _snapshot_error(before, _snapshot(rig.controls()))
+    checks += [
+        ('one undo restores an FK fit', drift <= CTRL_TOL, f'{drift:.2e}'),
+        ('and its mode', rig.mode() == rig.mode_index('fk'), str(rig.mode())),
+    ]
+    rt_fixture.reset_pose(rig)
+    return _report('UNDO', checks)
 
 
 def test_keys(rig, seed=2):
@@ -489,22 +629,29 @@ def test_keys(rig, seed=2):
 
 
 def test_refused(rig):
-    '''A direction the matcher cannot solve raises and changes nothing.'''
+    '''
+    A direction the matcher cannot solve raises and changes nothing: FK
+    into IK on a manifest written before the rest frames were recorded.
+    '''
     matcher = _matcher()
     rt_fixture.reset_pose(rig)
     rig.set_mode('fk')
     for ctrl in rig.indivfk_ctrls[1:4]:
         cmds.setAttr(f'{ctrl}.rotateX', 15)
     before = _snapshot(rig.controls())
+    fit = cmds.getAttr(f'{rig.node}.restFit')
+    cmds.setAttr(f'{rig.node}.restFit', '', type='string')
     try:
         matcher.match_and_switch(rig, 'ik')
         raised = False
     except NotImplementedError:
         raised = True
+    finally:
+        cmds.setAttr(f'{rig.node}.restFit', fit, type='string')
     drift = _snapshot_error(before, _snapshot(rig.controls()))
     rt_fixture.reset_pose(rig)
     return _report('REFUSED', [
-        ('FK -> IK raises NotImplementedError', raised, ''),
+        ('FK -> IK without rest frames raises', raised, ''),
         ('controls untouched', drift == 0.0, f'{drift:.2e}'),
         ('mode untouched', rig.mode() == rig.mode_index('fk'), str(rig.mode())),
     ])
@@ -562,6 +709,7 @@ def run_all(force=False, global_scales=(1.0, 2.0)):
             results[f'rest agreement x{scale}'] = test_rest_agreement(rig)
             results[f'sensitivity x{scale}'] = test_pose_sensitivity(rig)
             results[f'exact x{scale}'] = test_exact_directions(rig)
+            results[f'fitted x{scale}'] = test_fit_directions(rig)
         cmds.setAttr(f'{root}.scale', 1, 1, 1)
         if _matcher() is not None:
             results['undo'] = test_undo(rig)

@@ -47,9 +47,13 @@ Functions:
         RigPart: typed access to one manifest
 '''
 
-import maya.cmds as cmds
+import json
 
-MANIFEST_VERSION = 1
+import maya.cmds as cmds
+import maya.api.OpenMaya as om
+
+# 2: restFit, the rest frames rig_tail_matchpose fits FK poses with
+MANIFEST_VERSION = 2
 
 # Marker attribute: a network node carrying it is a manifest. Discovery
 # goes by this rather than by node name, so a renamed or namespaced
@@ -74,7 +78,11 @@ NODE_LISTS = (
 NODE_SINGLES = ('cog', 'baseCtrl')
 # String attributes
 STRINGS = ('rigName', 'modes', 'modeKinds', 'switchAttr', 'resolvedAttr',
-           'overrideAttr', 'allAttr', 'side', 'mirrorPartner')
+           'overrideAttr', 'allAttr', 'side', 'mirrorPartner', 'restFit')
+
+# The control lists restFit covers, by the key it stores each under
+REST_FIT_LISTS = (('spline', 'splineCtrls'), ('ik', 'ikCtrls'),
+                  ('float', 'floatCtrls'), ('upvec', 'upvecCtrls'))
 # Integer attributes
 INTS = ('version', 'numCtrlIk', 'numCtrlFk')
 BOOLS = ('buildFk', 'buildIk', 'indivFk')
@@ -233,7 +241,85 @@ def write_manifest(rigname, fk, ik):
              'indivFk': bool(fk and rt_constants.INDIV_FK)}
     for attr, value in bools.items():
         cmds.setAttr(f'{node}.{attr}', value)
+
+    if ik:
+        fit = _rest_fit(RigPart(node))
+        if fit is not None:
+            cmds.setAttr(f'{node}.restFit', json.dumps(fit), type='string')
+    else:
+        cmds.setAttr(f'{node}.restFit', '', type='string')
     return node
+
+
+def _rest_fit(rig):
+    '''
+    Where each IK-family control and cluster sits relative to its nearest
+    BN joint, measured at rest: what rig_tail_matchpose places them by when
+    fitting an FK pose, which has no controls of these modes to read.
+
+    Controls are stored as whole matrices in the joint's unscaled frame,
+    clusters as pivot points in it. Measured only when every one of these
+    controls is at rest (translate and rotate zero); a rebuild run over a
+    posed rig returns None and the manifest keeps the frames it had.
+
+    Return
+        dict or None: {'spline' | 'ik' | 'float' | 'upvec': [[joint, m16]],
+            'clusters': [[joint, [x, y, z]]], 'scale': float}, lists in
+            manifest order
+    '''
+    lists = {key: rig.nodes(attr) for key, attr in REST_FIT_LISTS}
+    for ctrls in lists.values():
+        for ctrl in ctrls:
+            for attr in ('translate', 'rotate'):
+                if any(abs(v) > 1e-6 for v in cmds.getAttr(f'{ctrl}.{attr}')[0]):
+                    return None
+    joints = rig.bn_joints
+    if not joints:
+        return None
+    frames = [_unscaled(_world(j)) for j in joints]
+    points = [om.MPoint(cmds.xform(j, q=True, ws=True, t=True)) for j in joints]
+
+    def nearest(point):
+        return min(range(len(points)), key=lambda i: (points[i] - point).length())
+
+    fit = {}
+    for key, ctrls in lists.items():
+        rows = []
+        for ctrl in ctrls:
+            world = _world(ctrl)
+            j = nearest(om.MPoint(world[12], world[13], world[14]))
+            rows.append([j, list(world * frames[j].inverse())])
+        fit[key] = rows
+    rows = []
+    for cluster in rig.clusters:
+        pivot = om.MPoint(cmds.xform(cluster, q=True, ws=True, rp=True))
+        j = nearest(pivot)
+        local = pivot * frames[j].inverse()
+        rows.append([j, [local.x, local.y, local.z]])
+    fit['clusters'] = rows
+    # Offsets are in scene units at this scale; a fit at another global
+    # scale multiplies them by the base control's scale over this one
+    fit['scale'] = rig_scale(rig)
+    return fit
+
+
+def rig_scale(rig):
+    '''The uniform scale the rig is under, read off its base control.'''
+    if not rig.basectrl:
+        return 1.0
+    return om.MTransformationMatrix(_world(rig.basectrl)).scale(om.MSpace.kWorld)[0]
+
+
+def _world(node):
+    return om.MMatrix(cmds.getAttr(f'{node}.worldMatrix[0]'))
+
+
+def _unscaled(matrix):
+    '''A world matrix with its scale and shear taken out: a joint's frame.'''
+    tm = om.MTransformationMatrix(matrix)
+    tm.setScale((1.0, 1.0, 1.0), om.MSpace.kWorld)
+    tm.setShear((0.0, 0.0, 0.0), om.MSpace.kWorld)
+    return tm.asMatrix()
 
 
 def remove_manifest(rigname):
@@ -448,6 +534,17 @@ class RigPart(object):
     indivfk_ctrls = property(lambda self: self.nodes('indivFkCtrls'))
     clusters = property(lambda self: self.nodes('clusters'))
     upvec_clusters = property(lambda self: self.nodes('upvecClusters'))
+
+    @property
+    def rest_fit(self):
+        '''
+        The rest frames recorded for fitting (see _rest_fit), or None for a
+        manifest written before they were, or by an FK-only build.
+        '''
+        if not cmds.attributeQuery('restFit', n=self.node, ex=True):
+            return None
+        text = cmds.getAttr(f'{self.node}.restFit')
+        return json.loads(text) if text else None
 
     def mode_controls(self, mode):
         '''

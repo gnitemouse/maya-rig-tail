@@ -765,10 +765,13 @@ scale, there and back, at global scale 1 and 2. Two checks run without the
 matcher: every pose moves the joints by whole units on a raw switch, so a
 missing matcher cannot pass by accident, and a raw switch of an unposed rig
 does not pop. The module docstring explains why each direction is or is not
-exact. Once the matcher exists, the suite also checks how it behaves in a
-shot: one undo restores everything, an animated shot gets keys where the
-matcher wrote, a direction it cannot solve changes nothing, and tails sharing
-the ALL switch are matched together.
+exact. FK into each IK-family mode is a fit, held to a budget per kind of
+pose (`FIT_BUDGET`, about 1.5 times what the fixture measures) on smooth and
+kinked FK poses, and from rest it must not pop. Once the matcher exists, the
+suite also checks how it behaves in a shot: one undo restores everything (an
+FK fit included), an animated shot gets keys where the matcher wrote, a
+direction it cannot solve changes nothing, and tails sharing the ALL switch
+are matched together.
 
 ```python
 import rig_tail_chain_test as rt_chain_test
@@ -1168,7 +1171,8 @@ references and renames, where stored names would not.
 | `find_rigs(namespace=None)` | Every manifest in the scene, or in one namespace (`''` for the root) |
 | `find_rig(rigname, namespace=None)` | One part; raises when the name is ambiguous across namespaces |
 | `rig_from_node(node)` | The part a control or joint belongs to |
-| `RigPart` | Typed access: node lists base to tip, `mode_controls(mode)`, `mode_index(mode)`, `mode_plug()`, `mode()`, `set_mode(mode)` |
+| `rig_scale(rig)` | The uniform scale the rig is under, read off its base control |
+| `RigPart` | Typed access: node lists base to tip, `rest_fit`, `mode_controls(mode)`, `mode_index(mode)`, `mode_plug()`, `mode()`, `set_mode(mode)` |
 
 Modes are recorded by kind as well as by name (`spline`, `ik`, `float`,
 `fk`), because the build gives a mode its behavior by position, so a renamed
@@ -1176,8 +1180,16 @@ mode keeps its kind. `mode_plug()` returns the attribute that decides the
 mode now: `cog_ctrl.all_ikfk` while the Main Controller is built and the
 part's override follows ALL, otherwise the part's own switch.
 
+Manifest version 2 adds `restFit`: where every SplineIK, IK, Float and
+up-vector control, and every cluster pivot, sits relative to its nearest BN
+joint at rest, as JSON. An FK pose has no controls of those modes to read,
+so `rig_tail_matchpose` places them by these frames when fitting one. They
+are measured only when those controls are all at rest; a rebuild over a
+posed rig keeps the frames it had. A rig whose manifest predates them needs
+one rebuild before it can match out of FK.
+
 The writer imports the build modules inside its functions. The reader imports
-only `maya.cmds` and never reads `rig_tail_constants`.
+only Maya and the standard library, and never reads `rig_tail_constants`.
 `rig_tail_meta_test.test_reader_containment` holds both rules.
 
 ### rig_tail_matchpose.py (rt_matchpose)
@@ -1200,7 +1212,22 @@ animator's session on a referenced rig.
 | SplineIK, IK, Float, any pair | Each target control on its cluster's pivot, base to tip; up-vector controls put back after the switch | Exact |
 | Into SplineIK at `NUM_CTRL_IK` ≠ 5 | A spline control driving several clusters goes to their mean | Fitted |
 | IK family into FK, Indiv FK built | Each joint's SDK layer solved for the BN joint's world orientation, base to tip, written to its individual control | Exact at rest length with the root unmoved |
-| FK into the IK family, FK without Indiv FK | | Refused with `NotImplementedError` |
+| FK into the IK family | Controls and up-vectors carried from the manifest's rest frames onto the FK joints, then refined by damped least squares | Fitted |
+| Into FK without Indiv FK; out of FK on a manifest without rest frames | | Refused with `NotImplementedError` |
+
+Out of FK is a fit because ten freely bent joints cannot all lie on a curve
+shaped by five points. The unknowns are the target controls' world positions
+and a rotation for each up-vector control, which the spline handle reads its
+twist from (Object Rotation Up, start and end), 21 in all. The error is each
+BN joint's distance from where FK had it, plus the distance of points a
+bone's length along its Y and Z axes, so position and orientation weigh about
+the same. The switch is flipped first, so every trial is the rig's own
+evaluation; the solver is a dense Levenberg-Marquardt written out in the
+module, since an animator's Maya may not ship numpy. A fit takes about half a
+second. On the fixture, a smooth FK pose (variable FK) lands within 0.25% of
+the tail's length, 3° of bend and 2° of twist at the worst joint; a pose with
+every joint kinked on its own, within 1.6%, 14° and 11°, which is what the
+curve can represent.
 
 The IK family is exact because only cluster positions reach the curve.
 Every cluster's own CVs sit at its pivot (the curve doubles its end CVs), so
@@ -1213,7 +1240,9 @@ A tail following the cog's ALL switch is switched by writing ALL, which
 moves every tail that follows it; all of them are matched in the same call.
 `key=None` keys only channels that already carry animation, and the switch
 if it does. `key=True` keys everything written, and `key=False` nothing.
-Channels driven by anything but an animCurve are left alone and reported.
+Keys are set once, after every channel holds its final value, so a fit's
+trial values never reach a curve. Channels driven by anything but an
+animCurve are left alone and reported.
 
 ### rig_tail_test_fixture.py (rt_fixture)
 
@@ -1324,7 +1353,7 @@ main window through `get_maya_window()`.
 | `rig_tail_setup_test` | `run_math()`, `run_scene(base='fintail', chain='C_tail')`, `check_mirror(base='fintail')`, `check_skin(rigname='C_tail')`, `run_all()` |
 | `rig_tail_build_test` | `run_all(rigname='tail')`, `report_bend(rigparts)`, `probe(stage, rigname)`, `measure_rebuild_degradation(rigparts, rebuilds=2)`, `test_build_exclusion(rigname)`, `test_remove_rig(tolerance=0.001)`, `profile_build(...)`, `profile_cmds()` |
 | `rig_tail_meta_test` | `run_all(force=False)`, `test_manifest_contents()`, `test_rebuild_refresh()`, `test_remove_rig()`, `test_dashboard_routing()`, `test_referenced_namespaces()`, `test_reference_isolation()`, `test_reader_containment()` |
-| `rig_tail_matchpose_test` | `run_all(force=False, global_scales=(1.0, 2.0))`, `test_global_scale(rig, root)`, `test_rest_agreement(rig)`, `test_pose_sensitivity(rig)`, `test_exact_directions(rig)`, `check_direction(rig, src, dst, seed, matcher)`, `test_undo(rig)`, `test_keys(rig)`, `test_refused(rig)`, `test_shared_switch()` |
+| `rig_tail_matchpose_test` | `run_all(force=False, global_scales=(1.0, 2.0))`, `test_global_scale(rig, root)`, `test_rest_agreement(rig)`, `test_pose_sensitivity(rig)`, `test_exact_directions(rig)`, `check_direction(rig, src, dst, seed, matcher)`, `test_fit_directions(rig)`, `pose_fk(rig, seed, smooth=True)`, `test_undo(rig)`, `test_keys(rig)`, `test_refused(rig)`, `test_shared_switch()` |
 
 `rig_tail_build_test` also carries per-system checks (`test_matrix`,
 `test_ikfk_drive`, `test_override_routing`, `test_stretch`,

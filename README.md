@@ -196,6 +196,9 @@ intact, or the mesh is unbound and rebound from scratch.
   target mode's controls to hold the pose first, then switches. Within
   SplineIK, IK and Float, and from them into Indiv FK, the joints stay put to
   within float precision, also on a referenced rig and under global scale.
+  Out of FK the five-point curve is fitted to the FK joints by least
+  squares: a smoothly posed tail lands within a quarter of a percent of its
+  length.
 
   ```python
   import rig_tail_matchpose as rt_matchpose

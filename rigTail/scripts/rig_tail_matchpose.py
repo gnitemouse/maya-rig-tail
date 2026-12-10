@@ -40,9 +40,22 @@ HOW EACH DIRECTION IS SOLVED
         lengths: exact while the tail is at rest length and its first
         joint is where FK's is, close otherwise.
 
-    Not yet: out of FK into the IK family, and into FK without Indiv FK.
-        Both are fits (the target cannot hold every pose the source can)
-        and raise NotImplementedError rather than guessing.
+    Out of FK into the IK family. A fit.
+        Ten joints bent freely cannot all lie on a curve shaped by five
+        points, so the target holds the pose as closely as it can. The
+        manifest records where every IK-family control, up-vector control
+        and cluster sits relative to its nearest joint at rest
+        (rig_tail_meta restFit). Carried onto the FK pose's joints, those
+        give a first placement and the controls' orientations. The control
+        positions are then refined by damped least squares
+        (Levenberg-Marquardt) on the distance from each joint to where the
+        FK pose had it, with the switch already flipped so the rig itself
+        evaluates every trial. A rig whose manifest predates restFit is
+        refused: rebuild it.
+
+    Not yet: into FK without Indiv FK. Variable FK slides a few controls
+    along the chain with a falloff, so it is a fit as well, and raises
+    NotImplementedError rather than guessing.
 
 SWITCHES SHARED BY SEVERAL TAILS
 
@@ -55,8 +68,9 @@ KEYS
     key=None (default) keys only channels that already carry animation,
     and the switch if it does, so a matched frame in an animated shot
     survives a time change. key=True keys every channel written; key=False
-    keys nothing. Channels driven by anything but an animCurve are left
-    alone and reported.
+    keys nothing. Keys are set once, after every channel holds its final
+    value, so a fit's trial values never reach a curve. Channels driven by
+    anything but an animCurve are left alone and reported.
 
 Usage:
     import rig_tail_matchpose as rt_matchpose
@@ -82,6 +96,12 @@ import rig_tail_meta as rt_meta
 IK_FAMILY = ('spline', 'ik', 'float')
 TRANSLATE = ('translateX', 'translateY', 'translateZ')
 ROTATE = ('rotateX', 'rotateY', 'rotateZ')
+
+# The FK fit: iterations of the solver, and the finite-difference step as
+# a fraction of a bone. Each iteration evaluates the rig once per control
+# coordinate (15 for five controls) plus once per damping trial.
+FIT_ITERATIONS = 8
+FIT_STEP = 1e-3
 
 
 # ENTRY POINTS =========================================================
@@ -111,7 +131,10 @@ def can_match(rig, mode, source=None):
         if not rig.indiv_fk or not rig.indivfk_ctrls:
             return False, False, 'FK without Indiv FK cannot hold every pose'
         return True, True, ''
-    return False, False, 'matching out of FK into the IK family is not built yet'
+    if rig.rest_fit is None:
+        return False, False, ('the manifest has no rest frames to fit FK '
+                              'with; rebuild the rig')
+    return True, False, 'FK is fitted: a five-point curve cannot hold every FK pose'
 
 
 def match_and_switch(rig, mode, key=None):
@@ -153,16 +176,26 @@ def match_and_switch(rig, mode, key=None):
     if not moving:
         return {}
 
-    skipped = []
+    written, skipped = {}, []
     with _undo_chunk('rigTail match and switch'):
         captured = {r: _capture(r, source[r]) for r in moving}
         for r in moving:
-            _pose_target(r, captured[r], target, key, skipped)
-        _write(plug, target, key, skipped)
+            dst = r.mode_kinds[target]
+            if dst == 'fk':
+                _pose_fk(r, captured[r], written, skipped)
+            elif captured[r]['kind'] in IK_FAMILY:
+                _pose_ik_family(r, captured[r], dst, written, skipped)
+        _write_switch(plug, target, key)
         for r in moving:
-            if r.mode_kinds[target] in IK_FAMILY:
+            dst = r.mode_kinds[target]
+            if dst not in IK_FAMILY:
+                continue
+            if captured[r]['kind'] == 'fk':
+                _fit_from_fk(r, captured[r], dst, written, skipped)
+            else:
                 for ctrl, world in captured[r]['upvec']:
-                    _set_world(ctrl, world, key, skipped)
+                    _set_world(ctrl, world, written, skipped)
+        _key(written, key)
     if skipped:
         cmds.warning('rigTail match: left driven channels alone: '
                      + ', '.join(sorted(set(skipped))[:8]))
@@ -224,43 +257,214 @@ def _shared_spline_controls(rig):
     return len(set(drivers)) != len(drivers)
 
 
-# POSE THE TARGET ======================================================
+# WITHIN THE IK FAMILY =================================================
 
-def _pose_target(rig, cap, target, key, skipped):
-    dst = rig.mode_kinds[target]
-    if dst == 'fk':
-        _pose_fk(rig, cap, key, skipped)
-    else:
-        _pose_ik_family(rig, cap, dst, key, skipped)
+def _placements(drivers, dst):
+    '''{target control: [cluster index]}, in dependency order.'''
+    out = {}
+    for i, d in enumerate(drivers):
+        if d.get(dst):
+            out.setdefault(d[dst], []).append(i)
+    return {c: out[c] for c in _dependency_order(list(out))}
 
 
-def _pose_ik_family(rig, cap, dst, key, skipped):
+def _place(placements, positions, rotations, written, skipped):
+    '''
+    Put each control at a world position with a world orientation, in
+    dependency order, so a nested control is placed after the one it
+    follows has moved.
+    '''
+    for ctrl in placements:
+        rot = rotations.get(ctrl)
+        world = om.MTransformationMatrix(rot if rot is not None else _world(ctrl))
+        world.setTranslation(positions[ctrl], om.MSpace.kWorld)
+        _set_world(ctrl, world.asMatrix(), written, skipped)
+
+
+def _pose_ik_family(rig, cap, dst, written, skipped):
     '''Each target control on its cluster's pivot, base to tip.'''
     src = cap['kind']
-    placements = {}
-    for pivot, drivers in zip(cap['pivots'], cap['drivers']):
-        ctrl = drivers.get(dst)
-        if ctrl is None:
-            continue
-        # The source control's orientation: free in the target (a control's
-        # rotation never reaches its own cluster), so take the one the
-        # animator was looking at
-        rot = _world(drivers[src]) if src in drivers else None
-        placements.setdefault(ctrl, []).append((pivot, rot))
-
-    for ctrl in _dependency_order(list(placements)):
-        points = placements[ctrl]
+    placements = _placements(cap['drivers'], dst)
+    positions, rotations = {}, {}
+    for ctrl, indices in placements.items():
         mean = om.MVector()
-        for p, _ in points:
-            mean += om.MVector(p)
-        mean /= len(points)
-        rot = points[0][1]
-        world = om.MTransformationMatrix(rot if rot is not None else _world(ctrl))
-        world.setTranslation(mean, om.MSpace.kWorld)
-        _set_world(ctrl, world.asMatrix(), key, skipped)
+        for i in indices:
+            mean += om.MVector(cap['pivots'][i])
+        positions[ctrl] = mean / len(indices)
+        # A control's rotation never reaches its own cluster, so it is
+        # free in the target: take the one the animator was looking at
+        source = cap['drivers'][indices[0]].get(src)
+        rotations[ctrl] = _world(source) if source else None
+    _place(placements, positions, rotations, written, skipped)
 
 
-def _pose_fk(rig, cap, key, skipped):
+# OUT OF FK ============================================================
+
+def _fit_from_fk(rig, cap, dst, written, skipped):
+    '''
+    Fit the IK-family target to an FK pose: a first placement carried from
+    the rest frames, then damped least squares on the joint positions.
+    Runs after the switch, so every trial is the rig's own evaluation.
+    '''
+    fit = rig.rest_fit
+    frames = [_unscaled(m) for m in cap['bn']]
+    scale = rt_meta.rig_scale(rig) / (fit.get('scale') or 1.0)
+
+    def carried(joint, values):
+        '''A rest-relative matrix carried onto the joint's current frame.'''
+        m = list(values)
+        for k in (12, 13, 14):
+            m[k] *= scale
+        return om.MMatrix(m) * frames[joint]
+
+    placements = _placements(cap['drivers'], dst)
+    ctrls = rig.nodes({'spline': 'splineCtrls', 'ik': 'ikCtrls',
+                       'float': 'floatCtrls'}[dst])
+    rotations = {c: carried(*row) for c, row in zip(ctrls, fit[dst])}
+    upvecs = [(c, carried(*row)) for c, row in zip(rig.upvec_ctrls, fit['upvec'])]
+    pivots = [om.MPoint(*[v * scale for v in local]) * frames[j]
+              for j, local in fit['clusters']]
+
+    # Unknowns: each control's world position, then a rotation vector per
+    # up-vector control turning it from its carried orientation. The spline
+    # handle reads its twist off the up-vectors' rotation (Object Rotation
+    # Up, start and end), so those set how the twist runs down the tail.
+    order = list(placements)
+    x = []
+    for ctrl in order:
+        mean = om.MVector()
+        for i in placements[ctrl]:
+            mean += om.MVector(pivots[i])
+        mean /= len(placements[ctrl])
+        x += [mean.x, mean.y, mean.z]
+    x += [0.0] * (3 * len(upvecs))
+
+    joints = rig.bn_joints
+    targets = [_joint_points(f, 1.0) for f in frames]
+    bones = [(om.MVector(b[0]) - om.MVector(a[0])).length()
+             for a, b in zip(targets, targets[1:])]
+    bone = (sum(bones) / max(len(bones), 1)) or 1.0
+    # Orientation is scored by points a bone's length along each joint's Y
+    # and Z: a degree off costs about what a bone-length-wide degree of
+    # position does, so neither term swamps the other
+    targets = [_joint_points(f, bone) for f in frames]
+    steps = [FIT_STEP * bone] * (3 * len(order)) + [FIT_STEP] * (3 * len(upvecs))
+
+    def residual(params):
+        positions = {c: om.MVector(*params[3 * i:3 * i + 3])
+                     for i, c in enumerate(order)}
+        _place(placements, positions, rotations, written, skipped)
+        base = 3 * len(order)
+        for k, (ctrl, world) in enumerate(upvecs):
+            turn = params[base + 3 * k:base + 3 * k + 3]
+            _set_world(ctrl, _turned(world, turn), written, skipped)
+        out = []
+        for joint, want in zip(joints, targets):
+            have = _joint_points(_unscaled(_world(joint)), bone)
+            for h, w in zip(have, want):
+                out += [h.x - w.x, h.y - w.y, h.z - w.z]
+        return out
+
+    x = _levenberg_marquardt(residual, x, steps)
+    residual(x)
+
+
+def _joint_points(frame, reach):
+    '''A joint's position and the points reach along its Y and Z axes.'''
+    origin = om.MPoint(frame[12], frame[13], frame[14])
+    y = om.MVector(frame[4], frame[5], frame[6]).normal() * reach
+    z = om.MVector(frame[8], frame[9], frame[10]).normal() * reach
+    return [origin, origin + y, origin + z]
+
+
+def _turned(world, vector):
+    '''world turned in place by a rotation vector (axis times radians).'''
+    v = om.MVector(*vector)
+    angle = v.length()
+    if angle < 1e-12:
+        return world
+    q = om.MQuaternion(angle, v / angle)
+    tm = om.MTransformationMatrix(world)
+    t = tm.translation(om.MSpace.kWorld)
+    rot = om.MTransformationMatrix(_unscaled(world))
+    rot.setTranslation(om.MVector(), om.MSpace.kWorld)
+    out = om.MTransformationMatrix(rot.asMatrix() * q.asMatrix())
+    out.setTranslation(t, om.MSpace.kWorld)
+    return out.asMatrix()
+
+
+def _levenberg_marquardt(residual, x, steps, iterations=FIT_ITERATIONS):
+    '''
+    Minimise |residual(x)|^2 with a forward-difference Jacobian, one step
+    size per unknown. Small and dense (21 unknowns for five controls and
+    two up-vectors), so it is solved directly here rather than pulling in
+    numpy, which an animator's Maya may not ship.
+    '''
+    r = residual(x)
+    cost = _dot(r, r)
+    damping = 1e-3
+    n = len(x)
+    for _ in range(iterations):
+        if cost < 1e-16:
+            break
+        columns = []
+        for k in range(n):
+            trial = list(x)
+            trial[k] += steps[k]
+            rk = residual(trial)
+            columns.append([(a - b) / steps[k] for a, b in zip(rk, r)])
+        jtj = [[_dot(columns[i], columns[j]) for j in range(n)] for i in range(n)]
+        jtr = [_dot(columns[i], r) for i in range(n)]
+        improved = False
+        for _ in range(8):
+            a = [[jtj[i][j] + (damping * (jtj[i][i] + 1e-12) if i == j else 0.0)
+                  for j in range(n)] for i in range(n)]
+            dx = _solve(a, [-v for v in jtr])
+            if dx is None:
+                damping *= 10.0
+                continue
+            trial = [a_ + d for a_, d in zip(x, dx)]
+            rt = residual(trial)
+            trial_cost = _dot(rt, rt)
+            if trial_cost < cost:
+                gain = cost - trial_cost
+                x, r, cost = trial, rt, trial_cost
+                damping = max(damping / 3.0, 1e-9)
+                improved = True
+                break
+            damping *= 4.0
+        if not improved or gain < 1e-9 * cost:
+            break
+    return x
+
+
+def _dot(a, b):
+    return sum(p * q for p, q in zip(a, b))
+
+
+def _solve(a, b):
+    '''Gaussian elimination with partial pivoting; None when singular.'''
+    n = len(b)
+    m = [row[:] + [b[i]] for i, row in enumerate(a)]
+    for col in range(n):
+        pivot = max(range(col, n), key=lambda r: abs(m[r][col]))
+        if abs(m[pivot][col]) < 1e-14:
+            return None
+        m[col], m[pivot] = m[pivot], m[col]
+        for r in range(col + 1, n):
+            f = m[r][col] / m[col][col]
+            if f:
+                for c in range(col, n + 1):
+                    m[r][c] -= f * m[col][c]
+    x = [0.0] * n
+    for r in range(n - 1, -1, -1):
+        x[r] = (m[r][n] - sum(m[r][c] * x[c] for c in range(r + 1, n))) / m[r][r]
+    return x
+
+
+# INTO FK ==============================================================
+
+def _pose_fk(rig, cap, written, skipped):
     '''
     Each FK joint turned to its BN joint's world orientation, through the
     individual control on the SDK layer above it, base to tip.
@@ -286,7 +490,7 @@ def _pose_fk(rig, cap, key, skipped):
         signs = _rotation_signs(ctrl)
         values = [cmds.getAttr(f'{ctrl}.{a}') for a in ROTATE]
         for attr, value, d, sign in zip(ROTATE, values, delta, signs):
-            _set(f'{ctrl}.{attr}', value + d / sign, key, skipped)
+            _set(f'{ctrl}.{attr}', value + d / sign, written, skipped)
 
 
 def _rotation_signs(ctrl):
@@ -342,7 +546,7 @@ def _local_euler(node, world, current):
     return [om.MAngle(a).asDegrees() for a in (euler.x, euler.y, euler.z)]
 
 
-def _set_world(ctrl, world, key, skipped):
+def _set_world(ctrl, world, written, skipped):
     '''Put a control at a world matrix through whichever channels are free.'''
     local = world * _parent_space(ctrl).inverse()
     tm = om.MTransformationMatrix(local)
@@ -352,9 +556,9 @@ def _set_world(ctrl, world, key, skipped):
     # Translate is what reaches the curve, so a channel that cannot take it
     # is reported; rotation is optional, since Float locks it
     for attr, value in zip(TRANSLATE, (t.x, t.y, t.z)):
-        _set(f'{ctrl}.{attr}', value, key, skipped)
+        _set(f'{ctrl}.{attr}', value, written, skipped)
     for attr, value in zip(ROTATE, rot):
-        _set(f'{ctrl}.{attr}', value, key, skipped, optional=True)
+        _set(f'{ctrl}.{attr}', value, written, skipped, optional=True)
 
 
 def _dependency_order(ctrls):
@@ -372,38 +576,52 @@ def _dependency_order(ctrls):
 
 # WRITING ==============================================================
 
-def _set(plug, value, key, skipped, optional=False):
+def _animated(plug):
+    '''(driven, by an animCurve) for a plug's incoming connection.'''
+    src = cmds.listConnections(plug, s=True, d=False, scn=True) or []
+    return bool(src), bool(src) and cmds.nodeType(src[0]).startswith('animCurve')
+
+
+def _set(plug, value, written, skipped, optional=False):
     '''
-    Write one channel. Locked or non-keyable channels are skipped quietly
-    when optional (a Float control's locked rotation); a channel driven by
-    anything but an animCurve is reported instead of overwritten.
+    Write one channel and remember its final value for _key. Locked or
+    non-keyable channels are skipped quietly when optional (a Float
+    control's locked rotation); a channel driven by anything but an
+    animCurve is reported instead of overwritten.
     '''
-    node, attr = plug.split('.', 1)
     if cmds.getAttr(plug, lock=True) or not cmds.getAttr(plug, keyable=True):
         if not optional:
             skipped.append(plug)
         return
-    if abs(cmds.getAttr(plug) - value) < 1e-9 and key is not True:
-        return
-    src = cmds.listConnections(plug, s=True, d=False, scn=True) or []
-    animated = bool(src) and cmds.nodeType(src[0]).startswith('animCurve')
-    if src and not animated:
-        skipped.append(plug)
-        return
-    cmds.setAttr(plug, value)
-    if key or (key is None and animated):
-        cmds.setKeyframe(node, attribute=attr)
+    if plug not in written:
+        driven, animated = _animated(plug)
+        if driven and not animated:
+            skipped.append(plug)
+            return
+    if abs(cmds.getAttr(plug) - value) >= 1e-12:
+        cmds.setAttr(plug, value)
+    written[plug] = value
 
 
-def _write(plug, index, key, skipped):
-    src = cmds.listConnections(plug, s=True, d=False, scn=True) or []
-    animated = bool(src) and cmds.nodeType(src[0]).startswith('animCurve')
-    if src and not animated:
-        raise ValueError(f'{plug} is driven by {src[0]}; cannot switch it')
+def _key(written, key):
+    '''Key the final values: all of them, or those already animated.'''
+    if key is False:
+        return
+    for plug, value in written.items():
+        if key or _animated(plug)[1]:
+            node, attr = plug.split('.', 1)
+            cmds.setKeyframe(node, attribute=attr, value=value)
+
+
+def _write_switch(plug, index, key):
+    driven, animated = _animated(plug)
+    if driven and not animated:
+        src = cmds.listConnections(plug, s=True, d=False, scn=True)[0]
+        raise ValueError(f'{plug} is driven by {src}; cannot switch it')
     cmds.setAttr(plug, index)
     if key or (key is None and animated):
         node, attr = plug.split('.', 1)
-        cmds.setKeyframe(node, attribute=attr)
+        cmds.setKeyframe(node, attribute=attr, value=index)
 
 
 def _rigs_on_plug(rig, plug):
