@@ -1053,11 +1053,24 @@ Maya scene operations, node creation and geometry binding, grouped by area.
 | Channels | `set_channel_flags`, `has_non_default_locked_attributes`, `set_joint_channels`, `finalize_joint_channels` |
 | Visibility | `set_visibility`, `set_transform_visibility`, `set_curve_visibility`, `set_group_visibility` |
 | Color | `set_joint_color`, `color_skeletons` |
-| Node creation | `create_node`, `shared_node_names`, `create_group`, `create_condition`, `create_condition_multi`, `create_curveinfo`, `get_num_cv`, `sdk`, `swap_shapes` |
+| Node creation | `create_node`, `current_node_type`, `shared_node_names`, `create_group`, `create_condition`, `create_condition_multi`, `create_curveinfo`, `get_num_cv`, `sdk`, `swap_shapes` |
 | Attributes | `add_attribute_enum`, `set_attr_value`, `remove_attribute`, `attribute_is_reusable`, `attribute_is_proxy` |
 | Binding | `bind_geometry`, `unbind_geometry`, `unbind_geometry_all`, `geometry_transforms`, `find_geometry_for_rigname`, `geometry_matches_rigname`, `report_missing_geometry` |
 | Skin preservation | `bind_enabled`, `keep_weights`, `joints_missing_from_skin`, `find_skincluster`, `skin_influence_indices`, `add_missing_influences`, `rebaseline_skin`, `bind_skincluster`, `unbind_skincluster` |
 | Session | `force_refresh`, `ensure_plugins`, `build_performance_scope`, `build_timer`, `timed` |
+
+Maya 2027 renamed three utility node types the build uses:
+`multDoubleLinear` → `multDL`, `addDoubleLinear` → `addDL`, and
+`pointMatrixMult` → `pointMatrixMultDL`. Maya 2024 and 2025 know only the old
+names. The build spells them the old way, and `create_node` passes them
+through `current_node_type`, so each Maya gets its own spelling; created under
+the old name, 2027 warns once per node. Typed scans go through
+`rig_tail_cleanup.resolve_node_types`, because `cmds.ls(type=<old name>)`
+matches nothing on 2027. `NODE_TYPE_ALIASES` holds the renames for both.
+
+`ensure_connect` asks `isConnected` rather than comparing plug names, so a
+rebuild over a live rig rewires nothing it already has and prints no
+"already connected" warnings.
 
 ### rig_tail_naming.py (rt_naming)
 

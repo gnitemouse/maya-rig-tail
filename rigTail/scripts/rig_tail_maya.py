@@ -790,15 +790,16 @@ def ensure_connect(src, dst):
     Connect src to dst unless the two are already connected, so a
     rebuild over a live rig re-runs as a query.
 
-    Compares with skipConversionNodes, or the unitConversion Maya
-    inserts on an angle plug would hide the existing source behind it.
+    Asks isConnected, ignoring the unitConversion Maya inserts on an
+    angle plug, rather than comparing names: listConnections names a
+    source 'node.worldMatrix' however it was connected, so a name test
+    misses 'node.worldMatrix[0]' and connectAttr then warns.
 
     Arguments:
         src (str): Source plug (node.attribute)
         dst (str): Destination plug (node.attribute)
     """
-    existing = cmds.listConnections(dst, s=True, d=False, p=True, scn=True) or []
-    if src in existing:
+    if cmds.isConnected(src, dst, ignoreUnitConversion=True):
         return
     cmds.connectAttr(src, dst, f=1)
 
@@ -1494,6 +1495,34 @@ def swap_shapes(target, source):
 
 # CREATE NODES =========================================================
 
+# Built-in node types Maya 2027 renamed, in the build's spelling -> the new
+# one. Maya 2024 and 2025 know only the old spelling. 2027 still creates a
+# node from it, but warns once per node, hundreds of times per tail, and
+# cmds.ls(type=<old spelling>) there matches nothing
+NODE_TYPE_ALIASES = {
+    'multDoubleLinear': 'multDL',
+    'addDoubleLinear': 'addDL',
+    'pointMatrixMult': 'pointMatrixMultDL',
+}
+_current_node_types = {}
+
+
+def current_node_type(node_type):
+    """
+    The running Maya's spelling of a node type the build spells the old way;
+    any other type comes back as it is. Cached: these are built-in types, so
+    no plugin load can change the answer during a session.
+    """
+    alias = NODE_TYPE_ALIASES.get(node_type)
+    if alias is None:
+        return node_type
+    if node_type not in _current_node_types:
+        known = set(cmds.allNodeTypes() or [])
+        _current_node_types[node_type] = (alias if node_type not in known and alias in known
+                                          else node_type)
+    return _current_node_types[node_type]
+
+
 def create_node(node_type, name, **kwargs):
     """
     Create a named node unless a node by that name already exists.
@@ -1506,7 +1535,8 @@ def create_node(node_type, name, **kwargs):
     the first one's nodes and wires its joints into them.
 
     Arguments:
-        node_type (str): Maya node type
+        node_type (str): Maya node type, either spelling of a renamed one
+            (NODE_TYPE_ALIASES)
         name (str): Node name
         **kwargs: Passed to cmds.createNode, e.g. p= for a DAG parent
 
@@ -1515,7 +1545,7 @@ def create_node(node_type, name, **kwargs):
     """
     if cmds.objExists(name):
         return None
-    return cmds.createNode(node_type, n=name, ss=True, **kwargs)
+    return cmds.createNode(current_node_type(node_type), n=name, ss=True, **kwargs)
 
 
 def shared_node_names():
@@ -1584,7 +1614,7 @@ def create_condition(node, firstTerm=None, secondTerm=0, op=0):
     cmds.setAttr(f"{node}.colorIfTrueG", 0)
     cmds.setAttr(f"{node}.colorIfFalseG", 1)
     if firstTerm:
-        cmds.connectAttr(firstTerm, f"{node}.firstTerm", f=1)
+        ensure_connect(firstTerm, f"{node}.firstTerm")
     return node
 
 
@@ -1617,9 +1647,9 @@ def create_condition_multi(driveattr, drivenattrs, node=None, secondTerm=0, op=0
         cmds.setAttr(f"{cond}.colorIfFalseG", 1)
     else:
         cond = node
-    cmds.connectAttr(driveattr, f"{cond}.firstTerm", f=1)
+    ensure_connect(driveattr, f"{cond}.firstTerm")
     for attr in drivenattrs:
-        cmds.connectAttr(f"{cond}.outColor.outColorR", attr, f=1)
+        ensure_connect(f"{cond}.outColor.outColorR", attr)
     return cond
 
 
@@ -1669,7 +1699,7 @@ def create_curveinfo(rigname, curve, typ=''):
             bool_create_curveinfo = False
     if bool_create_curveinfo:
         create_node('curveInfo', curveinfo)
-        cmds.connectAttr(f"{crvshape}.worldSpace[0]", f"{curveinfo}.inputCurve", f=1)
+        ensure_connect(f"{crvshape}.worldSpace[0]", f"{curveinfo}.inputCurve")
     return curveinfo
 
 

@@ -567,7 +567,7 @@ def create_spline_handle(rigname, joints, curve, typ=rt_constants.TYPE_IK):
     if cmds.isConnected(f'{ikhandle_crvshape}.worldSpace[0]', f'{spline_list[0]}.inCurve'):
         cmds.disconnectAttr(f'{ikhandle_crvshape}.worldSpace[0]', f'{spline_list[0]}.inCurve')
     # Connect solver curve to ikHandle
-    cmds.connectAttr(f'{ikspline_crvshape}.worldSpace[0]', f'{spline_list[0]}.inCurve', f=1)
+    rt_maya.ensure_connect(f'{ikspline_crvshape}.worldSpace[0]', f'{spline_list[0]}.inCurve')
 
     return rename_spline_handle(rigname, spline_list, curve, typ)
 

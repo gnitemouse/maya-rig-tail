@@ -254,8 +254,8 @@ def _connect_stretch_length(rigname, stretch_ratio, typ):
     length = stretch_length(rigname, typ)
     if not cmds.objExists(length):
         rt_maya.create_node('multDoubleLinear', length)
-    cmds.connectAttr(f'{stretch_ratio}.outputR', f'{length}.input1', f=1)
-    cmds.connectAttr(global_scale_plug(rigname), f'{length}.input2', f=1)
+    rt_maya.ensure_connect(f'{stretch_ratio}.outputR', f'{length}.input1')
+    rt_maya.ensure_connect(global_scale_plug(rigname), f'{length}.input2')
     return length
 
 
@@ -410,7 +410,7 @@ def create_stretch(rigname, joints, curvelen, stretch_remap, typ):
         if not cmds.objExists(stretch_reactive):
             rt_maya.create_node('multiplyDivide', stretch_reactive)
         cmds.setAttr(f'{stretch_reactive}.operation', 2)  # divide
-        cmds.connectAttr(crvlen, f'{stretch_reactive}.input1X', f=1)
+        rt_maya.ensure_connect(crvlen, f'{stretch_reactive}.input1X')
 
         # The curve grows with the controls' scale, so the rest length is
         # scaled with it; otherwise a global scale of 2 reads as a stretch
@@ -419,8 +419,8 @@ def create_stretch(rigname, joints, curvelen, stretch_remap, typ):
         if not cmds.objExists(rest_world):
             rt_maya.create_node('multDoubleLinear', rest_world)
         cmds.setAttr(f'{rest_world}.input1', initial_len)
-        cmds.connectAttr(global_scale_plug(rigname), f'{rest_world}.input2', f=1)
-        cmds.connectAttr(f'{rest_world}.output', f'{stretch_reactive}.input2X', f=1)
+        rt_maya.ensure_connect(global_scale_plug(rigname), f'{rest_world}.input2')
+        rt_maya.ensure_connect(f'{rest_world}.output', f'{stretch_reactive}.input2X')
 
         # The reactive ratio IS the whole IK ratio. It already tracks
         # whatever the controls do to the curve, so the dial spreads those
@@ -443,7 +443,7 @@ def create_stretch(rigname, joints, curvelen, stretch_remap, typ):
         stretch_ratio = f'{typ}_{rigname}_stretch_ratio'
         if not cmds.objExists(stretch_ratio):
             rt_maya.create_node('clamp', stretch_ratio)
-        cmds.connectAttr(f'{stretch_reactive}.outputX', f'{stretch_ratio}.inputR', f=1)
+        rt_maya.ensure_connect(f'{stretch_reactive}.outputX', f'{stretch_ratio}.inputR')
         cmds.setAttr(f'{stretch_ratio}.minR', 0.1)
         cmds.setAttr(f'{stretch_ratio}.maxR', 2.0)
         _connect_stretch_length(rigname, stretch_ratio, typ)
@@ -467,13 +467,13 @@ def create_stretch(rigname, joints, curvelen, stretch_remap, typ):
             rt_maya.create_node('plusMinusAverage', stretch_pma)
         cmds.setAttr(f'{stretch_pma}.operation', 1)  # sum
         cmds.setAttr(f'{stretch_pma}.input1D[0]', 1)  # Base ratio = 1
-        cmds.connectAttr(f'{stretch_remap}.outputX', f'{stretch_pma}.input1D[1]', f=1)
+        rt_maya.ensure_connect(f'{stretch_remap}.outputX', f'{stretch_pma}.input1D[1]')
 
         # (clamp) stretch_ratio
         stretch_ratio = f'{typ}_{rigname}_stretch_ratio'
         if not cmds.objExists(stretch_ratio):
             rt_maya.create_node('clamp', stretch_ratio)
-        cmds.connectAttr(f'{stretch_pma}.output1D', f'{stretch_ratio}.inputR', f=1)
+        rt_maya.ensure_connect(f'{stretch_pma}.output1D', f'{stretch_ratio}.inputR')
         cmds.setAttr(f'{stretch_ratio}.minR', 0.1)
         cmds.setAttr(f'{stretch_ratio}.maxR', 2.0)
 
@@ -491,8 +491,8 @@ def create_stretch(rigname, joints, curvelen, stretch_remap, typ):
         if not cmds.objExists(stretch_delta):
             rt_maya.create_node('plusMinusAverage', stretch_delta)
         cmds.setAttr(f'{stretch_delta}.operation', 2)  # subtract
-        cmds.connectAttr(f'{length}.output',
-                         f'{stretch_delta}.input1D[0]', f=1)
+        rt_maya.ensure_connect(f'{length}.output',
+                               f'{stretch_delta}.input1D[0]')
         cmds.setAttr(f'{stretch_delta}.input1D[1]', 1)
 
     else:
@@ -537,14 +537,14 @@ def create_squash(rigname, curvelen, squash_remap, stretch_ratio, typ):
         cmds.setAttr(f'{squash_vol}.operation', 3)  # power
         cmds.setAttr(f'{squash_vol}.input2X', -0.5)
     if typ == rt_constants.TYPE_IK or not driven_source(f'{squash_vol}.input1X'):
-        cmds.connectAttr(f'{stretch_ratio}.outputR', f'{squash_vol}.input1X', f=1)
+        rt_maya.ensure_connect(f'{stretch_ratio}.outputR', f'{squash_vol}.input1X')
 
     # (blendTwoAttr) squash_blend - Blend volume preservation on/off
     squash_blend = f'{rigname}_squash_volume_blendTwoAttr'
     if not cmds.objExists(squash_blend):
         rt_maya.create_node('blendTwoAttr', squash_blend)
         cmds.setAttr(f'{squash_blend}.input[0]', 1.0)
-        cmds.connectAttr(f'{squash_vol}.outputX', f'{squash_blend}.input[1]', f=1)
+        rt_maya.ensure_connect(f'{squash_vol}.outputX', f'{squash_blend}.input[1]')
         # preserveVolume connection made later in connect phase
 
     # (plusMinusAverage) squash_pma - Add user squash control
@@ -552,8 +552,8 @@ def create_squash(rigname, curvelen, squash_remap, stretch_ratio, typ):
     if not cmds.objExists(squash_pma):
         rt_maya.create_node('plusMinusAverage', squash_pma)
         cmds.setAttr(f'{squash_pma}.operation', 1)  # sum
-        cmds.connectAttr(f'{squash_blend}.output', f'{squash_pma}.input1D[0]', f=1)
-        cmds.connectAttr(f'{squash_remap}.outputX', f'{squash_pma}.input1D[1]', f=1)
+        rt_maya.ensure_connect(f'{squash_blend}.output', f'{squash_pma}.input1D[0]')
+        rt_maya.ensure_connect(f'{squash_remap}.outputX', f'{squash_pma}.input1D[1]')
 
     logger.trace(f"Created squash nodes '{squash_vol}' '{squash_blend}' '{squash_pma}'")
     return squash_blend, squash_pma
@@ -587,8 +587,8 @@ def create_world_scale(rigname, squash_pma):
     if not cmds.objExists(squash_world):
         rt_maya.create_node('multiplyDivide', squash_world)
     cmds.setAttr(f'{squash_world}.operation', 1)  # multiply
-    cmds.connectAttr(f'{squash_pma}.output1D', f'{squash_world}.input1X', f=1)
-    cmds.connectAttr(global_scale_plug(rigname), f'{squash_world}.input2X', f=1)
+    rt_maya.ensure_connect(f'{squash_pma}.output1D', f'{squash_world}.input1X')
+    rt_maya.ensure_connect(global_scale_plug(rigname), f'{squash_world}.input2X')
 
     logger.trace(f"Created world scale node '{squash_world}'")
     return squash_world
@@ -660,6 +660,10 @@ def create_joint_mult(rigname, joints, typ):
         if not cmds.objExists(jnt_mult):
             rt_maya.create_node('multiplyDivide', jnt_mult)
             cmds.setAttr(f'{jnt_mult}.operation', 1)  # multiply
+            # Unit scale until connect_joint_squash wires it: the matrix
+            # network divides by this output (squashInv) before then, and
+            # Maya's default input of 0 warns once per joint
+            cmds.setAttr(f'{jnt_mult}.input1', 1, 1, 1, type='double3')
         squash_jnt_mult.append(jnt_mult)
 
     return stretch_jnt_mult, squash_jnt_mult
@@ -692,8 +696,8 @@ def connect_preserve_volume(rigname, basectrl, squash_blend):
 
     # Connect to squash blend
     if cmds.objExists(squash_blend):
-        cmds.connectAttr(preservevol_src,
-                         f'{squash_blend}.attributesBlender', f=1)
+        rt_maya.ensure_connect(preservevol_src,
+                               f'{squash_blend}.attributesBlender')
 
 def connect_world_scale(rigname, basectrl):
     '''
@@ -741,9 +745,9 @@ def connect_squash_to_active_mode(rigname):
     cmds.setAttr(f'{select}.operation', 2)  # greater than
     cmds.setAttr(f'{select}.secondTerm', fk_mode - 0.5)
     rt_maya.ensure_connect(rt_ctrlall.ikfk_driver(rigname), f'{select}.firstTerm')
-    cmds.connectAttr(f'{fk_ratio}.outputR', f'{select}.colorIfTrueR', f=1)
-    cmds.connectAttr(f'{ik_ratio}.outputR', f'{select}.colorIfFalseR', f=1)
-    cmds.connectAttr(f'{select}.outColorR', f'{squash_vol}.input1X', f=1)
+    rt_maya.ensure_connect(f'{fk_ratio}.outputR', f'{select}.colorIfTrueR')
+    rt_maya.ensure_connect(f'{ik_ratio}.outputR', f'{select}.colorIfFalseR')
+    rt_maya.ensure_connect(f'{select}.outColorR', f'{squash_vol}.input1X')
 
 def connect_joint_squash(rigname, basectrl, squash_world):
     '''
@@ -772,14 +776,14 @@ def connect_joint_squash(rigname, basectrl, squash_world):
             continue
 
         # Connect squash network to joint
-        cmds.connectAttr(f'{squash_world}.outputX', f'{jnt_mult}.input1Y', f=1)
-        cmds.connectAttr(f'{squash_world}.outputX', f'{jnt_mult}.input1Z', f=1)
-        cmds.connectAttr(f'{basectrl}.{jnt_scale_attr}', f'{jnt_mult}.input2Y', f=1)
-        cmds.connectAttr(f'{basectrl}.{jnt_scale_attr}', f'{jnt_mult}.input2Z', f=1)
+        rt_maya.ensure_connect(f'{squash_world}.outputX', f'{jnt_mult}.input1Y')
+        rt_maya.ensure_connect(f'{squash_world}.outputX', f'{jnt_mult}.input1Z')
+        rt_maya.ensure_connect(f'{basectrl}.{jnt_scale_attr}', f'{jnt_mult}.input2Y')
+        rt_maya.ensure_connect(f'{basectrl}.{jnt_scale_attr}', f'{jnt_mult}.input2Z')
 
         # Apply to joint
-        cmds.connectAttr(f'{jnt_mult}.outputY', f'{jnt}.scaleY', f=1)
-        cmds.connectAttr(f'{jnt_mult}.outputZ', f'{jnt}.scaleZ', f=1)
+        rt_maya.ensure_connect(f'{jnt_mult}.outputY', f'{jnt}.scaleY')
+        rt_maya.ensure_connect(f'{jnt_mult}.outputZ', f'{jnt}.scaleZ')
 
 def connect_ik_stretch_to_joints(rigname, joints, length, typ):
     '''
@@ -801,9 +805,9 @@ def connect_ik_stretch_to_joints(rigname, joints, length, typ):
             logger.warning(f'Joint multiply node not found: {jnt_mult}')
             continue
 
-        cmds.connectAttr(f'{length}.output', f'{jnt_mult}.input2X', f=1)
+        rt_maya.ensure_connect(f'{length}.output', f'{jnt_mult}.input2X')
         # Connect to joint translateX
-        cmds.connectAttr(f'{jnt_mult}.outputX', f'{jnt}.translateX', f=1)
+        rt_maya.ensure_connect(f'{jnt_mult}.outputX', f'{jnt}.translateX')
 
 # The SplineIK set, in rt_constants.SPLINE_CONTROLS order, and the subset
 # the spread drives. 'bot' is the anchor at the base of the tail, and 'mid'
@@ -905,7 +909,7 @@ def spread_factor_node(rigname, stretch_remap, typ=rt_constants.TYPE_IK):
         rt_maya.create_node('plusMinusAverage', node)
     cmds.setAttr(f'{node}.operation', 1)  # sum
     cmds.setAttr(f'{node}.input1D[0]', 1)
-    cmds.connectAttr(f'{stretch_remap}.outputX', f'{node}.input1D[1]', f=1)
+    rt_maya.ensure_connect(f'{stretch_remap}.outputX', f'{node}.input1D[1]')
     return node
 
 def spread_nested(rigname, setname, ctrlgrps, factor, typ=rt_constants.TYPE_IK):
@@ -940,7 +944,7 @@ def spread_nested(rigname, setname, ctrlgrps, factor, typ=rt_constants.TYPE_IK):
             cmds.setAttr(f'{mult}.operation', 1)  # multiply
         cmds.setAttr(f'{mult}.input1', *spread_rest(ctrlgrp), type='double3')
         for axis in 'XYZ':
-            cmds.connectAttr(f'{factor}.output1D', f'{mult}.input2{axis}', f=1)
+            rt_maya.ensure_connect(f'{factor}.output1D', f'{mult}.input2{axis}')
         drive_group_translate(ctrlgrp, f'{mult}.output')
         built.add(mult)
     return built
@@ -990,13 +994,13 @@ def spread_flat(rigname, setname, ctrlgrps, factor, typ=rt_constants.TYPE_IK):
             cmds.setAttr(f'{mult}.operation', 1)  # multiply
         cmds.setAttr(f'{mult}.input1', *span, type='double3')
         for axis in 'XYZ':
-            cmds.connectAttr(f'{factor}.output1D', f'{mult}.input2{axis}', f=1)
+            rt_maya.ensure_connect(f'{factor}.output1D', f'{mult}.input2{axis}')
 
         pma = f'{typ}_{rigname}_spread_{setname}_{i:02d}_plusMinusAverage'
         if not cmds.objExists(pma):
             rt_maya.create_node('plusMinusAverage', pma)
         cmds.setAttr(f'{pma}.operation', 1)  # sum
-        cmds.connectAttr(f'{mult}.output', f'{pma}.input3D[0]', f=1)
+        rt_maya.ensure_connect(f'{mult}.output', f'{pma}.input3D[0]')
         cmds.setAttr(f'{pma}.input3D[1]', *anchor, type='double3')
 
         drive_group_translate(ctrlgrp, f'{pma}.output3D')
@@ -1017,7 +1021,7 @@ def drive_group_translate(ctrlgrp, plug):
     '''
     for axis in 'XYZ':
         rt_maya.break_connection(f'{ctrlgrp}.translate{axis}')
-    cmds.connectAttr(plug, f'{ctrlgrp}.translate', f=1)
+    rt_maya.ensure_connect(plug, f'{ctrlgrp}.translate')
 
 def numbered_control_groups(rigname, template, typ=rt_constants.TYPE_IK):
     '''
@@ -1145,8 +1149,8 @@ def connect_fk_stretch_to_joints(rigname, joints, stretch_delta, typ):
             continue
 
         for axis in 'XYZ':
-            cmds.connectAttr(f'{stretch_delta}.output1D',
-                             f'{jnt_mult}.input2{axis}', f=1)
+            rt_maya.ensure_connect(f'{stretch_delta}.output1D',
+                                   f'{jnt_mult}.input2{axis}')
 
         # Maya refuses a compound connection while a child plug is driven,
         # and force does not cover it, so a rig holding translateX alone
@@ -1157,7 +1161,7 @@ def connect_fk_stretch_to_joints(rigname, joints, stretch_delta, typ):
 
         # The rest offset is a vector in this group's frame, not a length
         # on the aim axis, so all three channels carry it
-        cmds.connectAttr(f'{jnt_mult}.output', f'{first_sdk}.translate', f=1)
+        rt_maya.ensure_connect(f'{jnt_mult}.output', f'{first_sdk}.translate')
 
 
 # MEASURE CURVE LENGTH =================================================
@@ -1189,7 +1193,7 @@ def set_curveinfo_stretch(rigname, curve, typ=''):
 
     # Connect curve's worldSpace to curveInfo
     curve_shape = cmds.listRelatives(curve, s=1, ni=1)[0]
-    cmds.connectAttr(f'{curve_shape}.worldSpace[0]', f'{scale_crvinfo}.inputCurve', f=1)
+    rt_maya.ensure_connect(f'{curve_shape}.worldSpace[0]', f'{scale_crvinfo}.inputCurve')
 
     # Get initial_len and store as custom attribute; on re-run keep the
     # stored rest length instead of re-baking a possibly stretched curve
@@ -1317,8 +1321,8 @@ def build_advanced_twist(ikhandle, start_obj, end_obj, start_vec, end_vec,
                  f'up +{up.upper()}')
 
     # Start / end obj
-    cmds.connectAttr(f'{start_obj}.xformMatrix', f'{ikhandle}.dWorldUpMatrix', f=1)
-    cmds.connectAttr(f'{end_obj}.xformMatrix', f'{ikhandle}.dWorldUpMatrixEnd', f=1)
+    rt_maya.ensure_connect(f'{start_obj}.xformMatrix', f'{ikhandle}.dWorldUpMatrix')
+    rt_maya.ensure_connect(f'{end_obj}.xformMatrix', f'{ikhandle}.dWorldUpMatrixEnd')
 
     # Start / end vec
     cmds.setAttr(f'{ikhandle}.dWorldUpVectorX', start_vec[0])

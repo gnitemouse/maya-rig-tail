@@ -341,7 +341,7 @@ def connect_root(fk, ik):
                                   dv=(0 if value is None else value))
         if group:
             if cmds.objExists(group):
-                cmds.connectAttr(f'{root_ctrl}.{ln_attr}', f'{group}.visibility', f=1)
+                rt_maya.ensure_connect(f'{root_ctrl}.{ln_attr}', f'{group}.visibility')
             else:
                 logger.warning(f'Group \'{group}\' does not exist, skipping visibility connection.')
         # Force the value, not just the default: a rebuild reuses the
@@ -383,8 +383,8 @@ def connect_root(fk, ik):
             # lives on the separate .visibility -> geometry.v channel).
             if cmds.getAttr(f'{geometry_grp}.overrideVisibility', settable=True):
                 cmds.setAttr(f'{geometry_grp}.overrideVisibility', 1)
-            cmds.connectAttr(f'{root_ctrl}.export_geo',
-                             f'{geometry_grp}.overrideDisplayType', f=1)
+            rt_maya.ensure_connect(f'{root_ctrl}.export_geo',
+                                   f'{geometry_grp}.overrideDisplayType')
             # Unlocked (0): Locked (2) leaves the geometry unselectable in
             # the viewport.
             rt_maya.set_attr_value(f"{root_ctrl}.export_geo", 0)
@@ -473,14 +473,14 @@ def connect_fk(rigname, fk, ik):
                 if not cmds.objExists(mirror_node):
                     rt_maya.create_node('multiplyDivide', mirror_node)
                     cmds.setAttr(f'{mirror_node}.operation', 1)  # multiply
-                cmds.connectAttr(rotation_plug, f'{mirror_node}.input1', f=1)
+                rt_maya.ensure_connect(rotation_plug, f'{mirror_node}.input1')
                 cmds.setAttr(f'{mirror_node}.input2',
                              signs['X'], signs['Y'], signs['Z'], type='double3')
                 rotation_plug = f'{mirror_node}.output'
             elif cmds.objExists(mirror_node):
                 rt_maya.remove(mirror_node)
 
-            cmds.connectAttr(rotation_plug, f'{sdk_grp}.rotate', f=1)
+            rt_maya.ensure_connect(rotation_plug, f'{sdk_grp}.rotate')
 
     # Twist/roll/offset for FK. Runs after the INDIV_FK block above so it
     # reroutes that block's SDK_JNT connection rather than being
@@ -611,12 +611,12 @@ def connect_twist_roll_ik(rigname, spline_handle):
             if not cmds.objExists(mirror_node):
                 rt_maya.create_node('multiplyDivide', mirror_node)
                 cmds.setAttr(f'{mirror_node}.operation', 1)  # multiply
-            cmds.connectAttr(src, f'{mirror_node}.input1X', f=1)
+            rt_maya.ensure_connect(src, f'{mirror_node}.input1X')
             cmds.setAttr(f'{mirror_node}.input2X', sign)
             src = f'{mirror_node}.outputX'
         elif cmds.objExists(mirror_node):
             rt_maya.remove(mirror_node)
-        cmds.connectAttr(src, f'{spline_handle}.{attr}', f=1)
+        rt_maya.ensure_connect(src, f'{spline_handle}.{attr}')
 
 
 # CONNECT EFFECTS =====================================================
@@ -644,11 +644,11 @@ def connect_stretch(rigname, fk, ik):
     # resolved_plug: the override condition output when the dashboard is
     # active, the basectrl attribute otherwise
     if cmds.attributeQuery('stretch', n=basectrl, ex=1):
-        cmds.connectAttr(rt_ctrlall.resolved_plug(rigname, 'stretch'),
-                         f'{stretch_remap}.input1X', f=1)
+        rt_maya.ensure_connect(rt_ctrlall.resolved_plug(rigname, 'stretch'),
+                         f'{stretch_remap}.input1X')
     if cmds.attributeQuery('squash', n=basectrl, ex=1):
-        cmds.connectAttr(rt_ctrlall.resolved_plug(rigname, 'squash'),
-                         f'{squash_remap}.input1X', f=1)
+        rt_maya.ensure_connect(rt_ctrlall.resolved_plug(rigname, 'squash'),
+                         f'{squash_remap}.input1X')
 
     rt_stretch.connect_stretch_to_joints(rigname, basectrl, fk, ik)
 

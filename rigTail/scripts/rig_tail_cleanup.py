@@ -86,15 +86,10 @@ UTILITY_NODE_TYPES = ['condition', 'multiplyDivide', 'plusMinusAverage',
                       'clamp', 'setRange', 'choice', 'curveInfo',
                       'pointOnCurveInfo', 'remapValue', 'aimMatrix']
 
-# Node types Maya has RENAMED, in the build's spelling -> the current one.
-# createNode still accepts the old spelling (it warns and substitutes), but
-# cmds.ls(type=<old spelling>) matches nothing - so on Maya 2026+ the build
-# goes on making these nodes while every typed scan here is blind to them.
-NODE_TYPE_ALIASES = {
-    'multDoubleLinear': 'multDL',
-    'addDoubleLinear': 'addDL',
-    'pointMatrixMult': 'pointMatrixMultDL',
-}
+# Node types Maya has renamed (see rig_tail_maya). cmds.ls(type=<old
+# spelling>) matches nothing on a Maya that renamed them, so every typed
+# scan here resolves its list first
+NODE_TYPE_ALIASES = rt_maya.NODE_TYPE_ALIASES
 
 
 def resolve_node_types(types):
@@ -374,7 +369,13 @@ def remove_shared_nodes(parts):
         if nodes:
             logger.info(f'{rigname}: replacing {len(nodes)} shared nodes '
                         f'from an older build with a full rebuild')
-            cmds.delete(nodes)
+            # Curve readers first: deleted in one batch with the rest, a
+            # curveInfo is evaluated part way through, after its curve
+            # connection has gone, and Maya reports it as an error
+            readers = cmds.ls(nodes, type=['curveInfo', 'pointOnCurveInfo']) or []
+            if readers:
+                cmds.delete(readers)
+            cmds.delete([n for n in nodes if cmds.objExists(n)])
             legacy.add(rigname)
     return legacy
 

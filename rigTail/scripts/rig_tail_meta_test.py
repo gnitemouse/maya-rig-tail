@@ -297,7 +297,8 @@ def test_shared_node_migration(force=False):
     c = _Checks('SHARED NODE MIGRATION')
 
     def legacy_create_node(node_type, name, **kwargs):
-        return cmds.createNode(node_type, n=name, s=True, ss=True, **kwargs)
+        return cmds.createNode(rt_maya.current_node_type(node_type), n=name,
+                               s=True, ss=True, **kwargs)
 
     def rig_shared():
         return [n for n in rt_maya.shared_node_names() if 'C_tail' in n]

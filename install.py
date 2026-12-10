@@ -118,15 +118,16 @@ TOOL_DIR_PREAMBLE = '''import sys
 import os
 import importlib as il
 
-# Rig Tail install this button was made from, re-pinned on every click.
-# Being ON sys.path is not being at the FRONT of it: a worktree launcher
-# pins its own tree the same way, so this directory can be present and yet
-# behind one. Inserting only when absent would leave it there, and the purge
-# below would then reload the other tree. Whichever button was pressed last
-# has to be the tree the next import answers from.
+# Make this button's scripts folder the first place Python looks for Rig
+# Tail modules. Several copies of Rig Tail can be installed at once (each git
+# worktree gets its own shelf buttons), and Python imports a module from the
+# first folder on sys.path that has it. So every click removes this folder
+# from sys.path, wherever it is, and puts it back at the front. Adding it
+# only when missing is not enough: another copy's folder could already be
+# ahead of it, and the reload below would then load that copy's modules.
 #
-# Compared normalized, because the same directory reaches sys.path in both
-# slash spellings and a plain != leaves the other one sitting in front.
+# Paths are compared normalized, because the same folder can be on sys.path
+# spelled with forward or back slashes, or in a different letter case.
 TOOL_DIR = r'{0}'
 _rt_key = lambda p: os.path.normcase(os.path.normpath(p))
 sys.path = [p for p in sys.path if _rt_key(p) != _rt_key(TOOL_DIR)]

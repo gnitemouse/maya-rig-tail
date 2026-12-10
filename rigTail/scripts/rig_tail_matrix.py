@@ -200,14 +200,14 @@ def _get_parent_squash_inverse(rigname, parent_index):
         cmds.setAttr(f'{inv}.operation', 2)  # divide
         cmds.setAttr(f'{inv}.input1', 1, 1, 1, type='double3')
         cmds.setAttr(f'{inv}.input2', 1, 1, 1, type='double3')
-        cmds.connectAttr(f'{parent_mult}.outputY', f'{inv}.input2Y', f=1)
-        cmds.connectAttr(f'{parent_mult}.outputZ', f'{inv}.input2Z', f=1)
+        rt_maya.ensure_connect(f'{parent_mult}.outputY', f'{inv}.input2Y')
+        rt_maya.ensure_connect(f'{parent_mult}.outputZ', f'{inv}.input2Z')
 
     compose = f'{rigname}_{parent_index:02d}_squashInv_composeMatrix'
     if not cmds.objExists(compose):
         rt_maya.create_node('composeMatrix', compose)
-        cmds.connectAttr(f'{inv}.outputY', f'{compose}.inputScaleY', f=1)
-        cmds.connectAttr(f'{inv}.outputZ', f'{compose}.inputScaleZ', f=1)
+        rt_maya.ensure_connect(f'{inv}.outputY', f'{compose}.inputScaleY')
+        rt_maya.ensure_connect(f'{inv}.outputZ', f'{compose}.inputScaleZ')
     return _get_compose_output_attr(compose)
 
 
@@ -240,7 +240,7 @@ def create_matrix_nodes_for_joint(
         rt_maya.create_node('blendMatrix', blend_mtx)
 
     # Connect IK or FK driver worldMatrix (based on _get_driver_joint logic)
-    cmds.connectAttr(f'{driver_jnt}.worldMatrix[0]', f'{blend_mtx}.inputMatrix', f=1)
+    rt_maya.ensure_connect(f'{driver_jnt}.worldMatrix[0]', f'{blend_mtx}.inputMatrix')
 
     # If current driver is IK, get FK for blend target; if FK, get IK
     fk_driver = _get_driver_joint(rigname, index, fk=True, ik=False)
@@ -269,9 +269,9 @@ def create_matrix_nodes_for_joint(
 
         # Connect alternate driver to target[0] for blending
         alt_driver = fk_driver if driver_jnt == ik_driver else ik_driver
-        cmds.connectAttr(f'{alt_driver}.worldMatrix[0]', f'{blend_mtx}.target[0].targetMatrix', f=1)
+        rt_maya.ensure_connect(f'{alt_driver}.worldMatrix[0]', f'{blend_mtx}.target[0].targetMatrix')
         # Connect blend weight from remap condition
-        cmds.connectAttr(f'{ikfk_remap}.outColorR', f'{blend_mtx}.target[0].weight', f=1)
+        rt_maya.ensure_connect(f'{ikfk_remap}.outColorR', f'{blend_mtx}.target[0].weight')
     else:
         # Re-run safety: break stale blend target left by a previous
         # both-chains build so the unrigged chain cannot bleed in
@@ -292,19 +292,19 @@ def create_matrix_nodes_for_joint(
 
     if index == 0:
         # Root: parent is skeleton. OPM = fx * driver.world * skeleton.worldInverse
-        cmds.connectAttr(f'{blend_mtx}.outputMatrix', f'{baselocal_mult}.matrixIn[0]', f=1)
+        rt_maya.ensure_connect(f'{blend_mtx}.outputMatrix', f'{baselocal_mult}.matrixIn[0]')
         if bn_parent:
-            cmds.connectAttr(f'{bn_parent}.worldInverseMatrix[0]', f'{baselocal_mult}.matrixIn[1]', f=1)
+            rt_maya.ensure_connect(f'{bn_parent}.worldInverseMatrix[0]', f'{baselocal_mult}.matrixIn[1]')
     else:
-        cmds.connectAttr(f'{blend_mtx}.outputMatrix', f'{baselocal_mult}.matrixIn[0]', f=1) # driver-child world
+        rt_maya.ensure_connect(f'{blend_mtx}.outputMatrix', f'{baselocal_mult}.matrixIn[0]') # driver-child world
         # parent term is driver parent inverse, not bn_parent, so curl propagates
         parent_NN = rt_naming.get_index_from_name(bn_parent)
         parent_blend = f'{rigname}_{parent_NN:02d}_ikfk_blendMatrix'
         parent_inv = f'{rigname}_{NN:02d}_driverParentInv_inverseMatrix'
         if not cmds.objExists(parent_inv):
             rt_maya.create_node('inverseMatrix', parent_inv)
-            cmds.connectAttr(f'{parent_blend}.outputMatrix', f'{parent_inv}.inputMatrix', f=1)
-        cmds.connectAttr(f'{parent_inv}.outputMatrix', f'{baselocal_mult}.matrixIn[1]', f=1)
+            rt_maya.ensure_connect(f'{parent_blend}.outputMatrix', f'{parent_inv}.inputMatrix')
+        rt_maya.ensure_connect(f'{parent_inv}.outputMatrix', f'{baselocal_mult}.matrixIn[1]')
 
     # Assemble the OPM chain: FX layers go before baseLocal so each joint
     # rotates about its own pivot, squash compensation goes last so it
@@ -332,13 +332,13 @@ def create_matrix_nodes_for_joint(
 
     if len(matrix_plugs) == 1:
         # No FX layers and no squash: drive OPM from baseLocal directly
-        cmds.connectAttr(matrix_plugs[0], f'{bn_jnt}.offsetParentMatrix', f=1)
+        rt_maya.ensure_connect(matrix_plugs[0], f'{bn_jnt}.offsetParentMatrix')
     else:
         final_mult = f'{rigname}_{NN:02d}_final_multMatrix'
         if not cmds.objExists(final_mult):
             rt_maya.create_node('multMatrix', final_mult)
         for idx, plug in enumerate(matrix_plugs):
-            cmds.connectAttr(plug, f'{final_mult}.matrixIn[{idx}]', f=1)
+            rt_maya.ensure_connect(plug, f'{final_mult}.matrixIn[{idx}]')
         # Re-run safety: drop stale inputs left over when FX/squash
         # options shrink between builds
         for idx in cmds.getAttr(f'{final_mult}.matrixIn', mi=True) or []:
@@ -347,7 +347,7 @@ def create_matrix_nodes_for_joint(
                 for src in cmds.listConnections(plug, s=True, d=False, p=True) or []:
                     cmds.disconnectAttr(src, plug)
                 cmds.removeMultiInstance(plug, b=True)
-        cmds.connectAttr(f'{final_mult}.matrixSum', f'{bn_jnt}.offsetParentMatrix', f=1)
+        rt_maya.ensure_connect(f'{final_mult}.matrixSum', f'{bn_jnt}.offsetParentMatrix')
 
     # Ensure local TRS stays at zero (critical for matrix approach)
     for attr in ('translateX', 'translateY', 'translateZ',
