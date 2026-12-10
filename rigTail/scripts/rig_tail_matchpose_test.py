@@ -86,6 +86,10 @@ Usage:
     rt_matchpose_test.test_global_scale(rig, 'root_ctrl')
     rt_matchpose_test.test_pose_sensitivity(rig)
     rt_matchpose_test.test_exact_directions(rig)
+    rt_matchpose_test.test_undo(rig)            # workflow: undo, keys, refusals,
+    rt_matchpose_test.test_keys(rig)            # and a switch shared by two tails
+    rt_matchpose_test.test_refused(rig)
+    rt_matchpose_test.test_shared_switch()      # builds its own two-tail rig
 
 Headless:
     mayapy -c "import rig_tail_matchpose_test as t; t.run_all()"
@@ -416,6 +420,122 @@ def test_exact_directions(rig, seeds=SEEDS):
     return not fails
 
 
+# WORKFLOW =============================================================
+# How the matcher behaves in a shot rather than how exact it is: one undo,
+# keys where the animation needs them, refusals that change nothing, and
+# tails that share a switch matched together.
+
+def _report(title, checks):
+    print(f'\n=== {title} ===')
+    for label, ok, detail in checks:
+        print(f'  {"ok" if ok else "x "} {label}{"  - " + detail if detail else ""}')
+    fails = sum(not ok for _, ok, _ in checks)
+    print('RESULT:', 'PASS' if not fails else f'FAIL ({fails})')
+    return not fails
+
+
+def test_undo(rig, seed=1):
+    '''One undo puts every control and the switch back.'''
+    matcher = _matcher()
+    cmds.undoInfo(state=True)
+    _pose(rig, 'float', 'ik', seed)
+    before = _snapshot(rig.controls())
+    mode = rig.mode()
+    matcher.match_and_switch(rig, 'ik')
+    moved = _snapshot_error(before, _snapshot(rig.controls()))
+    cmds.undo()
+    rt_fixture.evaluate()
+    drift = _snapshot_error(before, _snapshot(rig.controls()))
+    return _report('UNDO', [
+        ('the match changed controls', moved > CTRL_TOL, f'{moved:.3f}'),
+        ('one undo restores them', drift <= CTRL_TOL, f'{drift:.2e}'),
+        ('and the mode', rig.mode() == mode, f'{rig.mode()} vs {mode}'),
+    ])
+
+
+def test_keys(rig, seed=2):
+    '''
+    In an animated shot, a match keys what it wrote: stepping off the frame
+    and back shows the matched pose, and the frame before still holds the
+    old mode.
+    '''
+    matcher = _matcher()
+    rt_fixture.reset_pose(rig)
+    cmds.currentTime(1)
+    rig.set_mode('float')
+    cmds.setKeyframe(rig.controls())
+    cmds.setKeyframe(rig.mode_plug())
+    cmds.currentTime(10)
+    pose_ik_family(rig, 'float', seed)
+    cmds.setKeyframe(rig.float_ctrls + rig.upvec_ctrls)
+    rt_fixture.evaluate()
+    before = rt_fixture.bn_matrices(rig)
+    matcher.match_and_switch(rig, 'ik')
+    cmds.currentTime(9)
+    cmds.currentTime(10)
+    rt_fixture.evaluate()
+    err = rt_fixture.compare_matrices(before, rt_fixture.bn_matrices(rig))
+    mode_10 = rig.mode()
+    cmds.currentTime(1)
+    mode_1 = rig.mode()
+    cmds.cutKey(rig.controls() + [rig.mode_plug().split('.')[0]])
+    cmds.currentTime(1)
+    return _report('KEYS', [
+        ('matched pose survives a time change', _within(err), _fmt(err)),
+        ('switch keyed at the match', mode_10 == rig.mode_index('ik'), str(mode_10)),
+        ('earlier frames keep the old mode', mode_1 == rig.mode_index('float'),
+         str(mode_1)),
+    ])
+
+
+def test_refused(rig):
+    '''A direction the matcher cannot solve raises and changes nothing.'''
+    matcher = _matcher()
+    rt_fixture.reset_pose(rig)
+    rig.set_mode('fk')
+    for ctrl in rig.indivfk_ctrls[1:4]:
+        cmds.setAttr(f'{ctrl}.rotateX', 15)
+    before = _snapshot(rig.controls())
+    try:
+        matcher.match_and_switch(rig, 'ik')
+        raised = False
+    except NotImplementedError:
+        raised = True
+    drift = _snapshot_error(before, _snapshot(rig.controls()))
+    rt_fixture.reset_pose(rig)
+    return _report('REFUSED', [
+        ('FK -> IK raises NotImplementedError', raised, ''),
+        ('controls untouched', drift == 0.0, f'{drift:.2e}'),
+        ('mode untouched', rig.mode() == rig.mode_index('fk'), str(rig.mode())),
+    ])
+
+
+def test_shared_switch(seed=3):
+    '''
+    Two tails following the Main Controller's ALL switch are matched
+    together: switching one switches both, and neither pops.
+    '''
+    matcher = _matcher()
+    rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
+                                    force=True)
+    left, right = rigs['L_tail'], rigs['R_tail']
+    shared = left.mode_plug() == right.mode_plug()
+    left.set_mode('float')
+    for i, rig in enumerate((left, right)):
+        pose_ik_family(rig, 'float', seed + i)
+    rt_fixture.evaluate()
+    before = {r: rt_fixture.bn_matrices(r) for r in (left, right)}
+    matcher.match_and_switch(left, 'ik')
+    rt_fixture.evaluate()
+    checks = [('both tails follow ALL', shared, left.mode_plug() or '')]
+    for rig in (left, right):
+        err = rt_fixture.compare_matrices(before[rig], rt_fixture.bn_matrices(rig))
+        checks.append((f'{rig.rigname} switched', rig.mode() == rig.mode_index('ik'),
+                       str(rig.mode())))
+        checks.append((f'{rig.rigname} held its pose', _within(err), _fmt(err)))
+    return _report('SHARED SWITCH', checks)
+
+
 def run_all(force=False, global_scales=(1.0, 2.0)):
     '''
     Build the fixture and run every check, at each global scale: a matcher
@@ -442,6 +562,12 @@ def run_all(force=False, global_scales=(1.0, 2.0)):
             results[f'rest agreement x{scale}'] = test_rest_agreement(rig)
             results[f'sensitivity x{scale}'] = test_pose_sensitivity(rig)
             results[f'exact x{scale}'] = test_exact_directions(rig)
+        cmds.setAttr(f'{root}.scale', 1, 1, 1)
+        if _matcher() is not None:
+            results['undo'] = test_undo(rig)
+            results['keys'] = test_keys(rig)
+            results['refused'] = test_refused(rig)
+            results['shared switch'] = test_shared_switch()
     print('\n=== rig_tail_matchpose_test ===')
     for name, ok in results.items():
         print(f'  {"PASS" if ok else "FAIL"}  {name}')

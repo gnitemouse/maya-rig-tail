@@ -43,6 +43,8 @@ or left uninstalled.
 - **IK and Float modes:** chained or free-floating cluster controls
 - **Variable FK:** sliding FK controls with falloff rotation
 - **IK/FK switching:** per tail, or globally from the cog
+- **Match and switch:** change mode without the tail moving, in one undo,
+  keyed when the shot is animated
 - **Stretch and squash:** with optional volume preservation
 - **Wave and curl FX:** procedural animation effects
 - **Main Controller:** a cog dashboard driving every tail at once, with a
@@ -190,6 +192,15 @@ intact, or the mesh is unbound and rebound from scratch.
   dials shows proxies of them, so an animator can switch from whichever
   control is already selected. On a multi-tail rig the Main Controller adds
   ALL dials plus a per-tail override.
+- The switch itself is a hard snap, so `rig_tail_matchpose` poses the
+  target mode's controls to hold the pose first, then switches. Within
+  SplineIK, IK and Float, and from them into Indiv FK, the joints stay put to
+  within float precision, also on a referenced rig and under global scale.
+
+  ```python
+  import rig_tail_matchpose as rt_matchpose
+  rt_matchpose.match_selected('FK')     # the tails of the selected controls
+  ```
 - Stretch and squash, wave, curl and noise are separate options, each driven
   from the same control set.
 - Excluded rig parts are frozen. The build neither tears them down nor

@@ -124,6 +124,7 @@ Shared:
 | `rig_tail_cache` | `rt_cache` | Joint and control caching |
 | `rig_tail_restpose` | `rt_rest` | Rest pose the IK curve is built from |
 | `rig_tail_meta` | `rt_meta` | Rig manifest: find a built tail and its parts |
+| `rig_tail_matchpose` | `rt_matchpose` | Match and switch, on the animator's side |
 | `rig_tail_qt` | `rt_qt` | Qt binding: PySide6 or PySide2 |
 | `logger_config` | (none) | Shared logging setup |
 
@@ -757,14 +758,17 @@ In a GUI session both refuse to replace a scene with unsaved changes unless
 called with `force=True`. Constants are restored after every build.
 
 **`rig_tail_matchpose_test` is a specification.** It was written before the
-matcher and fails with NOT IMPLEMENTED until `rig_tail_matchpose` exists. It
-holds the exact directions (every pair within SplineIK, IK and Float, and
+matcher, and reports NOT IMPLEMENTED for every case if `rig_tail_matchpose`
+is missing. It holds the exact directions (every pair within SplineIK, IK and Float, and
 Float into Indiv FK on an unstretched pose) to 1e-3 units, 0.01° and 1e-4
 scale, there and back, at global scale 1 and 2. Two checks run without the
 matcher: every pose moves the joints by whole units on a raw switch, so a
 missing matcher cannot pass by accident, and a raw switch of an unposed rig
 does not pop. The module docstring explains why each direction is or is not
-exact.
+exact. Once the matcher exists, the suite also checks how it behaves in a
+shot: one undo restores everything, an animated shot gets keys where the
+matcher wrote, a direction it cannot solve changes nothing, and tails sharing
+the ALL switch are matched together.
 
 ```python
 import rig_tail_chain_test as rt_chain_test
@@ -1176,6 +1180,41 @@ The writer imports the build modules inside its functions. The reader imports
 only `maya.cmds` and never reads `rig_tail_constants`.
 `rig_tail_meta_test.test_reader_containment` holds both rules.
 
+### rig_tail_matchpose.py (rt_matchpose)
+
+Match and switch. The mode switch is an enum whose set-driven keys snap the
+cluster constraints and the BN blend, so switching a posed tail drops it
+onto wherever the new mode's controls are. The matcher poses the target
+mode's controls to hold the current pose, then writes the switch, as one
+undo step. It reads the rig only through `rig_tail_meta`, so it runs in an
+animator's session on a referenced rig.
+
+| Function | Purpose |
+|----------|---------|
+| `match_and_switch(rig, mode, key=None)` | Match one tail and switch it; `rig` may be a `RigPart` or any node of the tail |
+| `match_selected(mode, key=None)` | The same for every tail a selected node belongs to |
+| `can_match(rig, mode, source=None)` | Whether a direction is supported, and whether it is exact |
+
+| Direction | Method | Result |
+|-----------|--------|--------|
+| SplineIK, IK, Float, any pair | Each target control on its cluster's pivot, base to tip; up-vector controls put back after the switch | Exact |
+| Into SplineIK at `NUM_CTRL_IK` ≠ 5 | A spline control driving several clusters goes to their mean | Fitted |
+| IK family into FK, Indiv FK built | Each joint's SDK layer solved for the BN joint's world orientation, base to tip, written to its individual control | Exact at rest length with the root unmoved |
+| FK into the IK family, FK without Indiv FK | | Refused with `NotImplementedError` |
+
+The IK family is exact because only cluster positions reach the curve.
+Every cluster's own CVs sit at its pivot (the curve doubles its end CVs), so
+a control's rotation moves the controls nested under it but never its own
+cluster's CVs. The two up-vector controls hang from groups constrained to
+the first and last control of each mode, so the matcher records their world
+transforms before the switch and restores them after.
+
+A tail following the cog's ALL switch is switched by writing ALL, which
+moves every tail that follows it; all of them are matched in the same call.
+`key=None` keys only channels that already carry animation, and the switch
+if it does. `key=True` keys everything written, and `key=False` nothing.
+Channels driven by anything but an animCurve are left alone and reported.
+
 ### rig_tail_test_fixture.py (rt_fixture)
 
 | Function | Purpose |
@@ -1285,7 +1324,7 @@ main window through `get_maya_window()`.
 | `rig_tail_setup_test` | `run_math()`, `run_scene(base='fintail', chain='C_tail')`, `check_mirror(base='fintail')`, `check_skin(rigname='C_tail')`, `run_all()` |
 | `rig_tail_build_test` | `run_all(rigname='tail')`, `report_bend(rigparts)`, `probe(stage, rigname)`, `measure_rebuild_degradation(rigparts, rebuilds=2)`, `test_build_exclusion(rigname)`, `test_remove_rig(tolerance=0.001)`, `profile_build(...)`, `profile_cmds()` |
 | `rig_tail_meta_test` | `run_all(force=False)`, `test_manifest_contents()`, `test_rebuild_refresh()`, `test_remove_rig()`, `test_dashboard_routing()`, `test_referenced_namespaces()`, `test_reference_isolation()`, `test_reader_containment()` |
-| `rig_tail_matchpose_test` | `run_all(force=False, global_scales=(1.0, 2.0))`, `test_rest_agreement(rig)`, `test_pose_sensitivity(rig)`, `test_exact_directions(rig)`, `check_direction(rig, src, dst, seed, matcher)` |
+| `rig_tail_matchpose_test` | `run_all(force=False, global_scales=(1.0, 2.0))`, `test_global_scale(rig, root)`, `test_rest_agreement(rig)`, `test_pose_sensitivity(rig)`, `test_exact_directions(rig)`, `check_direction(rig, src, dst, seed, matcher)`, `test_undo(rig)`, `test_keys(rig)`, `test_refused(rig)`, `test_shared_switch()` |
 
 `rig_tail_build_test` also carries per-system checks (`test_matrix`,
 `test_ikfk_drive`, `test_override_routing`, `test_stretch`,
