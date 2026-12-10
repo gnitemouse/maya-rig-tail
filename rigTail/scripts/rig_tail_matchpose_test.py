@@ -52,7 +52,9 @@ FITTED DIRECTIONS
     FK -> each IK-family mode is a fit, not a solve: test_fit_directions
     holds it to FIT_BUDGET on smooth and kinked FK poses (see there).
     Into FK on a rig without Indiv FK, where variable FK must hold the
-    pose, is a fit as well: test_variable_fk holds it to VAR_FK_BUDGET.
+    pose, is a fit as well: test_variable_fk holds it to VAR_FK_BUDGET,
+    and test_long_tail repeats it on a 49-joint tail, with large and
+    stretched poses, to LONG_TAIL_BUDGET.
 
 TOLERANCES
 
@@ -96,6 +98,7 @@ Usage:
     rt_matchpose_test.test_refused(rig)
     rt_matchpose_test.test_shared_switch()      # builds its own two-tail rig
     rt_matchpose_test.test_variable_fk()        # builds its own, without Indiv FK
+    rt_matchpose_test.test_long_tail()          # the same on a 49-joint tail
 
 Headless:
     mayapy -c "import rig_tail_matchpose_test as t; t.run_all()"
@@ -144,6 +147,23 @@ VAR_FK_BUDGET = {('float', False): (0.055, 20.0, 16.0),
                  ('float', True): (0.02, 11.0, 8.0),
                  ('round trip', False): (0.0025, 2.0, 1.5),
                  ('round trip', True): (0.003, 3.0, 2.5)}
+
+# test_long_tail: a tail as long as the squid's, the variable FK poses it
+# must find again (each control's rotation; the running sums reach 360
+# degrees) and the Float arcs it must hold the shape of, in half turns.
+# Budgets as above; the large poses are found exactly. A stretched arc
+# keeps its bend (0.01 degrees) but not all its twist (7 to 17 degrees):
+# the spline twists a curled tail in a way three falloffs cannot share
+# out, more iterations change nothing. Its tip lands short or long by the
+# stretch (6 to 11%), which is not held to a budget
+LONG_TAIL_JOINTS = 49
+LONG_TAIL_POSES = (((0, 0, 60), (0, 0, 60), (0, 0, 60)),
+                   ((20, 30, 90), (-10, 40, 120), (30, -20, 150)),
+                   ((0, 0, 120), (0, 0, 120), (0, 0, 120)),
+                   ((-40, 20, 60), (60, -30, 80), (-20, 50, -90)))
+LONG_TAIL_CURLS = (0.5, 1.0, 1.5)
+LONG_TAIL_BUDGET = {'large': (1e-4, ROT_TOL, ROT_TOL),
+                    'stretched': (None, 1.0, 25.0)}
 
 IK_FAMILY = ('spline', 'ik', 'float')
 
@@ -649,6 +669,93 @@ def test_variable_fk(seeds=FIT_SEEDS):
     return not fails
 
 
+def test_long_tail(joints=LONG_TAIL_JOINTS):
+    '''
+    Into variable FK on a long tail, where a turn near the base swings the
+    tip furthest and a fit scored on joint positions alone settles on a
+    wrong branch: controls at hundreds of degrees and the tip flipped.
+
+        large      FK poses whose running sums reach 360 degrees, which
+                   variable FK can hold, so the fit must find them again.
+                   No other mode reproduces an FK pose exactly, so the
+                   captured pose is handed to the fit itself.
+        stretched  a Float pose curled into an arc, its bones stretched
+                   and squashed. No FK pose reaches its joints, so the
+                   budget is on shape alone: bend and twist.
+    '''
+    matcher = _matcher()
+    print(f'\n=== LONG TAIL ({joints} joints) ===')
+    if matcher is None:
+        print('  NOT IMPLEMENTED')
+        return False
+    rig = rt_fixture.build_fixture(('C_tail',), joints=joints + 1, indiv_fk=False,
+                                   num_ctrl_ik=5, force=True)['C_tail']
+    rt_fixture.reset_pose(rig)
+    rt_fixture.evaluate()
+    length = _segment(rig) * (len(rig.bn_joints) - 1)
+    fails = 0
+
+    def report(label, before, took, budget):
+        nonlocal fails
+        after = _frames(rig)
+        pos = _max_distance(before, after)
+        bend, twist = _bend_twist(before, after)
+        pos_max, bend_max, twist_max = budget
+        ok = ((pos_max is None or pos <= pos_max * length)
+              and bend <= bend_max and twist <= twist_max)
+        fails += not ok
+        print(f'  {"ok" if ok else "x "} {label:<46}  pos {pos / length:6.2%}  '
+              f'bend {bend:6.2f}  twist {twist:6.2f}  {took:.2f}s')
+
+    rig.set_mode('fk')
+    for rotations in LONG_TAIL_POSES:
+        for ctrl, value in zip(rig.varfk_ctrls, rotations):
+            cmds.setAttr(f'{ctrl}.rotate', *value)
+        rt_fixture.evaluate()
+        before = _frames(rig)
+        for ctrl in rig.varfk_ctrls:
+            cmds.setAttr(f'{ctrl}.rotate', 0, 0, 0)
+        start = time.perf_counter()
+        matcher._fit_variable_fk(rig, {'bn': [om.MMatrix(m) for m in before]},
+                                 {}, [], False)
+        report(f'large {rotations}', before, time.perf_counter() - start,
+               LONG_TAIL_BUDGET['large'])
+
+    for turns in LONG_TAIL_CURLS:
+        rt_fixture.reset_pose(rig)
+        rig.set_mode('float')
+        rt_fixture.evaluate()
+        _curl(rig, turns)
+        rt_fixture.evaluate()
+        before = _frames(rig)
+        start = time.perf_counter()
+        matcher.match_and_switch(rig, 'fk')
+        report(f'stretched, curled {turns} x 180 degrees', before,
+               time.perf_counter() - start, LONG_TAIL_BUDGET['stretched'])
+    print('RESULT:', 'PASS' if not fails else f'FAIL ({fails})')
+    return not fails
+
+
+def _curl(rig, turns):
+    '''
+    Put the Float controls on an arc through turns x 180 degrees, the first
+    left at rest, each as far along the arc as it was along the straight
+    tail. The spline through them is longer in places and shorter in
+    others than the tail at rest, so its bones stretch and squash.
+    '''
+    points = [om.MVector(cmds.xform(c, q=True, ws=True, t=True)) for c in rig.float_ctrls]
+    base = points[0]
+    axis = (points[-1] - base).normal()
+    side = om.MVector(0, 1, 0) if abs(axis.y) < 0.9 else om.MVector(1, 0, 0)
+    side = (side - axis * (side * axis)).normal()
+    radius = (points[-1] - base).length() / (turns * math.pi)
+    for ctrl, point in list(zip(rig.float_ctrls, points))[1:]:
+        angle = ((point - base) * axis) / radius
+        target = base + axis * (radius * math.sin(angle)) \
+            + side * (radius * (1 - math.cos(angle)))
+        cmds.xform(ctrl, ws=True, t=(target.x, target.y, target.z))
+
+
 def _max_distance(a, b):
     return max(math.dist((m[12], m[13], m[14]), (n[12], n[13], n[14]))
                for m, n in zip(a, b))
@@ -826,6 +933,7 @@ def run_all(force=False, global_scales=(1.0, 2.0)):
             results['refused'] = test_refused(rig)
             results['shared switch'] = test_shared_switch()
             results['variable fk'] = test_variable_fk()
+            results['long tail'] = test_long_tail()
     print('\n=== rig_tail_matchpose_test ===')
     for name, ok in results.items():
         print(f'  {"PASS" if ok else "FAIL"}  {name}')

@@ -56,13 +56,17 @@ HOW EACH DIRECTION IS SOLVED
     Into FK without Indiv FK. A fit.
         Only the variable FK controls can hold the pose: a few bends, each
         shared out over the joints under its falloff as Euler rotations.
-        There is no closed-form inverse, so the same solver fits their
-        rotations against the same joint error, after the switch. With
+        There is no closed-form inverse, so the same solver fits them after
+        the switch, in two stages: the chain's shape first, each joint's
+        turn from its parent, which converges from far off even on a long
+        tail; then the joints' world orientations and positions. With
         fit_layout a second pass also slides the controls and changes their
         falloff; off by default, since those are the animator's layout.
-        No FK mode stretches or moves the root joint, so a stretched IK
-        pose, or one whose base was moved, lands only as close as that
-        allows.
+
+        No FK mode stretches or moves the root joint. A stretched or
+        squashed pose is matched in shape at FK's own bone lengths, so the
+        tip lands short or long by the stretch; a pose whose base was moved
+        lands only as close as that allows.
 
     Refused with NotImplementedError: out of FK on a manifest without rest
     frames, and into FK on a rig with no FK controls.
@@ -96,6 +100,7 @@ Functions:
     can_match: whether a direction is supported, and whether it is exact
 '''
 
+import math
 from contextlib import contextmanager
 
 import maya.cmds as cmds
@@ -113,6 +118,14 @@ ROTATE = ('rotateX', 'rotateY', 'rotateZ')
 FIT_ITERATIONS = 8
 FIT_STEP = 1e-3
 FIT_STEP_DEGREES = 1e-2
+# How far one variable FK fit iteration may turn a control or move its
+# position or falloff dial (see _levenberg_marquardt)
+FIT_REACH_DEGREES = 30.0
+# The shape stage of that fit stops early once it stops improving; the cap
+# only matters on a far curl, which it walks to in FIT_REACH_DEGREES steps
+FIT_SHAPE_ITERATIONS = 48
+FIT_POLISH_ITERATIONS = 8
+FIT_REACH_DIAL = 0.5
 
 
 # ENTRY POINTS =========================================================
@@ -411,46 +424,178 @@ def _fit_variable_fk(rig, cap, written, skipped, fit_layout):
     out over the joints under its falloff as Euler rotations on its own SDK
     layer; there is no closed-form inverse, so the rig evaluates each trial.
 
-    The unknowns are every control's rotation, starting from whichever is
-    closer: the rotations as they are, or zeroed. With fit_layout a second
-    fit then frees position and falloff too, kept inside their attribute
-    limits, starting from the first fit's answer: fitted together from the
-    start they converge slower and can settle worse than rotation alone.
-    '''
-    error, _bone = _joint_error(rig.bn_joints, [_unscaled(m) for m in cap['bn']])
+    The unknowns are what each layer receives, the running sum of the
+    controls' rotations up to it, not the controls' own values: a layer's
+    sum turns only that layer, whereas a control's value turns every layer
+    after it, so the controls trade large opposite rotations at almost no
+    cost and the fit runs off to thousands of degrees. Values are written
+    back as differences of consecutive sums.
 
-    def fit(plugs, steps, limits, starts, iterations):
-        def residual(params):
-            for plug, value, (lo, hi) in zip(plugs, params, limits):
+    The target is the captured pose at the FK chain's bone lengths (see
+    _unstretched), and the fit starts from whichever is closer, the
+    controls as they are or zeroed, with steps capped at FIT_REACH_DEGREES.
+    With fit_layout a second fit then frees position and falloff too, kept
+    inside their attribute limits, starting from the first fit's answer:
+    fitted together from the start they converge slower and can settle
+    worse than rotation alone.
+    '''
+    joints = rig.bn_joints
+    goal = _unstretched([_unscaled(m) for m in cap['bn']], joints)
+    rotations = [f'{c}.{a}' for c in rig.varfk_ctrls for a in ROTATE]
+    n_rot = len(rotations)
+
+    def fit(plugs, steps, limits, starts, iterations, reach):
+        def apply(params):
+            values = _differences(params[:n_rot]) + list(params[n_rot:])
+            for plug, value, (lo, hi) in zip(plugs, values, limits):
                 if lo is not None:
                     value = max(value, lo)
                 if hi is not None:
                     value = min(value, hi)
                 _set(plug, value, written, skipped)
-            return error()
-        costs = [_dot(r, r) for r in map(residual, starts)]
-        x = starts[costs.index(min(costs))]
-        x = _levenberg_marquardt(residual, x, steps, iterations)
-        residual(x)
 
-    rotations = [f'{c}.{a}' for c in rig.varfk_ctrls for a in ROTATE]
-    current = [cmds.getAttr(p) for p in rotations]
-    starts = [current] if not any(current) else [current, [0.0] * len(current)]
-    fit(rotations, [FIT_STEP_DEGREES] * len(rotations),
-        [(None, None)] * len(rotations), starts, FIT_ITERATIONS)
+        local = _local_error(joints, goal)
+        world = _world_error(joints, goal)
+        costs = []
+        for s in starts:
+            apply(s)
+            r = local()
+            costs.append(_dot(r, r))
+        x = starts[costs.index(min(costs))]
+        # Shape first, in joint-local rotations: a layer turns only the
+        # joints under its falloff, almost linearly, so this converges from
+        # far away. Scored in world space from the start, a turn near the
+        # base swings a long tail's tip so far that the fit settles on a
+        # wrong branch, controls at hundreds of degrees and the tip flipped.
+        # Then polish in world space, where small turns left near the base
+        # would otherwise add up to a drifting tip.
+        for error, count in ((local, FIT_SHAPE_ITERATIONS), (world, iterations)):
+            def residual(params, error=error):
+                apply(params)
+                return error()
+            x = _levenberg_marquardt(residual, x, steps, count, reach)
+        apply(x)
+
+    current = _running([cmds.getAttr(p) for p in rotations])
+    starts = [current] if not any(current) else [current, [0.0] * n_rot]
+    fit(rotations, [FIT_STEP_DEGREES] * n_rot, [(None, None)] * n_rot,
+        starts, FIT_POLISH_ITERATIONS, [FIT_REACH_DEGREES] * n_rot)
     if not fit_layout:
         return
 
-    plugs, steps, limits = list(rotations), [FIT_STEP_DEGREES] * len(rotations), \
-        [(None, None)] * len(rotations)
+    plugs, steps = list(rotations), [FIT_STEP_DEGREES] * n_rot
+    limits, reach = [(None, None)] * n_rot, [FIT_REACH_DEGREES] * n_rot
     for ctrl in rig.varfk_ctrls:
         for attr in ('position', 'falloff'):
             if cmds.attributeQuery(attr, n=ctrl, ex=True):
                 plugs.append(f'{ctrl}.{attr}')
                 steps.append(FIT_STEP)
                 limits.append(_limits(ctrl, attr))
-    fit(plugs, steps, limits, [[cmds.getAttr(p) for p in plugs]],
-        3 * FIT_ITERATIONS)
+                reach.append(FIT_REACH_DIAL)
+    start = _running([cmds.getAttr(p) for p in rotations]) \
+        + [cmds.getAttr(p) for p in plugs[n_rot:]]
+    fit(plugs, steps, limits, [start], 3 * FIT_POLISH_ITERATIONS, reach)
+
+
+def _running(values):
+    '''Control rotations (x, y, z per control) -> each layer's running sum.'''
+    out = []
+    for i, v in enumerate(values):
+        out.append(v + (out[i - 3] if i >= 3 else 0.0))
+    return out
+
+
+def _differences(sums):
+    '''Running sums -> the control rotations that produce them.'''
+    return [s - (sums[i - 3] if i >= 3 else 0.0) for i, s in enumerate(sums)]
+
+
+def _unstretched(frames, joints):
+    '''
+    The target chain rebuilt from the root with its orientations but the
+    FK chain's own bones: each joint placed off its parent where the FK
+    chain places it. No FK mode stretches, so a stretched or squashed Float
+    or IK pose has joint positions FK cannot reach; fitted to them, the
+    chain coils to put its joints near targets its bones are too long or
+    short for. An unstretched pose comes back unchanged.
+    '''
+    have = [_world(j) for j in joints]
+    out = [om.MMatrix(frames[0])]
+    tip = om.MVector(frames[0][12], frames[0][13], frames[0][14])
+    for i in range(1, len(frames)):
+        bone = om.MVector(have[i][12] - have[i - 1][12], have[i][13] - have[i - 1][13],
+                          have[i][14] - have[i - 1][14])
+        bone *= _rotation_only(have[i - 1]).inverse()
+        tip = tip + bone * _rotation_only(frames[i - 1])
+        m = om.MTransformationMatrix(frames[i])
+        m.setTranslation(tip, om.MSpace.kWorld)
+        out.append(m.asMatrix())
+    return out
+
+
+def _local_error(joints, frames):
+    '''
+    Each joint's orientation relative to its parent joint, against the
+    target's, as rotation vectors in radians; the first joint is taken in
+    world space. Zero exactly when the chain has the target's shape,
+    wherever its root stands.
+    '''
+    def locals_of(world):
+        rot = [_rotation_only(m) for m in world]
+        return [rot[0]] + [rot[i] * rot[i - 1].inverse() for i in range(1, len(rot))]
+    want = locals_of(frames)
+
+    def error():
+        have = locals_of([_world(j) for j in joints])
+        out = []
+        for h, w in zip(have, want):
+            out += _rotation_vector(w * h.inverse())
+        return out
+    return error
+
+
+def _world_error(joints, frames):
+    '''
+    Each joint's world orientation against the target's, as a rotation
+    vector in radians, and its distance from the target in bone lengths,
+    so a radian of turn and a bone of drift cost alike.
+
+    _joint_error scores orientation through points off each joint's Y and
+    Z axes instead; on a long chain whose twist the controls cannot spread
+    as the pose has it, that lets the fit buy twist with bend, tens of
+    degrees of it.
+    '''
+    want = [(_rotation_only(f), om.MVector(f[12], f[13], f[14])) for f in frames]
+    bones = [(b[1] - a[1]).length() for a, b in zip(want, want[1:])]
+    bone = (sum(bones) / max(len(bones), 1)) or 1.0
+
+    def error():
+        out = []
+        for joint, (rot, point) in zip(joints, want):
+            have = _world(joint)
+            out += _rotation_vector(rot * _rotation_only(have).inverse())
+            out += [(have[12] - point.x) / bone, (have[13] - point.y) / bone,
+                    (have[14] - point.z) / bone]
+        return out
+    return error
+
+
+def _rotation_only(matrix):
+    tm = om.MTransformationMatrix(_unscaled(matrix))
+    tm.setTranslation(om.MVector(), om.MSpace.kWorld)
+    return tm.asMatrix()
+
+
+def _rotation_vector(matrix):
+    '''A rotation matrix as axis times angle, radians.'''
+    q = om.MTransformationMatrix(matrix).rotation(asQuaternion=True)
+    if q.w < 0:
+        q = om.MQuaternion(-q.x, -q.y, -q.z, -q.w)
+    s = (q.x * q.x + q.y * q.y + q.z * q.z) ** 0.5
+    if s < 1e-12:
+        return [2 * q.x, 2 * q.y, 2 * q.z]
+    angle = 2 * math.atan2(s, q.w)
+    return [q.x / s * angle, q.y / s * angle, q.z / s * angle]
 
 
 def _limits(node, attr):
@@ -486,12 +631,18 @@ def _turned(world, vector):
     return out.asMatrix()
 
 
-def _levenberg_marquardt(residual, x, steps, iterations=FIT_ITERATIONS):
+def _levenberg_marquardt(residual, x, steps, iterations=FIT_ITERATIONS, reach=None):
     '''
     Minimise |residual(x)|^2 with a forward-difference Jacobian, one step
     size per unknown. Small and dense (21 unknowns for five controls and
     two up-vectors), so it is solved directly here rather than pulling in
     numpy, which an animator's Maya may not ship.
+
+    reach, one per unknown, caps how far a single iteration may move it;
+    a longer step is shortened as a whole, keeping its direction. Far from
+    the answer the linear model behind each step is wrong, and an uncapped
+    first step can throw a rotation hundreds of degrees onto a branch the
+    fit never comes back from.
     '''
     r = residual(x)
     cost = _dot(r, r)
@@ -516,6 +667,10 @@ def _levenberg_marquardt(residual, x, steps, iterations=FIT_ITERATIONS):
             if dx is None:
                 damping *= 10.0
                 continue
+            if reach:
+                over = max(abs(d) / r for d, r in zip(dx, reach))
+                if over > 1.0:
+                    dx = [d / over for d in dx]
             trial = [a_ + d for a_, d in zip(x, dx)]
             rt = residual(trial)
             trial_cost = _dot(rt, rt)

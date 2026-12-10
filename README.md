@@ -199,7 +199,9 @@ intact, or the mesh is unbound and rebound from scratch.
   Out of FK the five-point curve is fitted to the FK joints by least
   squares: a smoothly posed tail lands within a quarter of a percent of its
   length. On a rig without Indiv FK, the variable FK controls are fitted
-  the same way.
+  to the pose's shape and then to its joints, which finds a variable FK pose
+  again exactly, even on a long tail. A stretched pose keeps its shape, and
+  its tip lands short or long by the stretch, since FK cannot stretch.
 
   ```python
   import rig_tail_matchpose as rt_matchpose
