@@ -26,7 +26,7 @@ import maya.mel as mel
 
 MODULE_NAME = 'rigTail'
 MOD_FILE = MODULE_NAME + '.mod'
-MODULE_VERSION = '1.0'
+MODULE_VERSION = '1.1'
 
 MANIFEST_FILE = MODULE_NAME + '.install.json'
 
