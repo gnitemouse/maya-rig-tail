@@ -89,7 +89,6 @@ Usage:
     import rig_tail_matchpose_test as rt_matchpose_test
     rt_matchpose_test.run_all()               # fixture build, every check (new scene)
     rt_matchpose_test.test_rest_agreement(rig)  # on a RigPart from rig_tail_meta
-    rt_matchpose_test.test_global_scale(rig, 'root_ctrl')
     rt_matchpose_test.test_pose_sensitivity(rig)
     rt_matchpose_test.test_exact_directions(rig)
     rt_matchpose_test.test_fit_directions(rig)  # FK -> IK family, to a budget
@@ -112,6 +111,7 @@ import time
 import maya.cmds as cmds
 import maya.api.OpenMaya as om
 
+import rig_tail_build_test as rt_build_test
 import rig_tail_meta as rt_meta
 import rig_tail_test_fixture as rt_fixture
 
@@ -307,41 +307,6 @@ def test_rest_agreement(rig):
         fails += not ok
         print(f'  {"ok" if ok else "x "} {rig.modes[src]:>8} -> '
               f'{rig.modes[dst]:<8} {_fmt(err)}')
-    print('RESULT:', 'PASS' if not fails else f'FAIL ({fails})')
-    return not fails
-
-
-def test_global_scale(rig, root, scales=(2.0, 0.5)):
-    '''
-    Scaling the rig's root control by g scales the unposed tail by g in
-    every mode: each joint g times further from the root's pivot and g
-    times thicker. The skeleton is never scaled through the hierarchy, so
-    this is the stretch network's job (rig_tail_stretch), and a mode that
-    misses g shows here before it shows as a pop.
-    '''
-    print(f'\n=== GLOBAL SCALE: {rig.rigname} ===')
-    rt_fixture.reset_pose(rig)
-    cmds.setAttr(f'{root}.scale', 1, 1, 1)
-    pivot = cmds.xform(root, q=True, ws=True, rp=True)
-    fails = 0
-    for mode in range(len(rig.modes)):
-        rig.set_mode(mode)
-        rt_fixture.evaluate()
-        base = [cmds.xform(j, q=True, ws=True, t=True) for j in rig.bn_joints]
-        for g in scales:
-            cmds.setAttr(f'{root}.scale', g, g, g)
-            rt_fixture.evaluate()
-            pos = max(
-                max(abs(pivot[i] + g * (b[i] - pivot[i]) - p[i]) for i in range(3))
-                for b, p in zip(base, (cmds.xform(j, q=True, ws=True, t=True)
-                                       for j in rig.bn_joints)))
-            thick = max(abs(cmds.getAttr(f'{j}.scale{a}') - g)
-                        for j in rig.bn_joints for a in 'YZ')
-            ok = pos <= REST_POS * max(g, 1) and thick <= SCALE_TOL
-            fails += not ok
-            print(f'  {"ok" if ok else "x "} {rig.modes[mode]:>8} x{g:<4} '
-                  f'position {pos:.2e}  thickness {thick:.2e}')
-            cmds.setAttr(f'{root}.scale', 1, 1, 1)
     print('RESULT:', 'PASS' if not fails else f'FAIL ({fails})')
     return not fails
 
@@ -918,7 +883,9 @@ def run_all(force=False, global_scales=(1.0, 2.0)):
         rig = rt_fixture.build_fixture(('C_tail',), indiv_fk=True,
                                        num_ctrl_ik=5, force=True)['C_tail']
         root = cmds.listRelatives(rig.cog, p=True)[0]
-        results['global scale'] = test_global_scale(rig, root)
+        # A mode that misses global scale pops at scale 2 before any
+        # matching, so the scaled passes below need it to hold first
+        results['global scale'] = rt_build_test.test_global_scale(rig.rigname)
         for scale in global_scales:
             cmds.setAttr(f'{root}.scale', scale, scale, scale)
             print(f'\n##### global scale {scale} ({root}) #####')
