@@ -24,6 +24,7 @@ Usage:
     rt_build_test.test_time_evaluation()  # time-varying FX across frames
     rt_build_test.test_twist_roll_offset('C_fintail')        # twist/roll/offset in FK and IK (MUTATES)
     rt_build_test.test_stretch('C_fintail')                  # Stretch lengthens, equally in FK and IK (MUTATES)
+    rt_build_test.test_global_scale('C_fintail')             # root_ctrl scale scales every mode (MUTATES)
     rt_build_test.test_override_routing('C_fintail')         # Override All gates the IKFK mode (MUTATES)
     rt_build_test.test_solver_curve_shape('L_sidetail')      # bending does not S-curve the solver curve (MUTATES)
     rt_build_test.report_bend('C_fintail')                   # current bend, read-only (manual before/after)
@@ -49,6 +50,7 @@ import rig_tail_naming as rt_naming
 import rig_tail_anim as rt_anim
 import rig_tail_cleanup as rt_cleanup
 import rig_tail_ctrlall as rt_ctrlall
+import rig_tail_meta as rt_meta
 import rig_tail_mirror as rt_mirror
 
 
@@ -2455,6 +2457,95 @@ def test_stretch(rigname='tail', amount=10.0, tolerance=0.02):
 
     print('RESULT:', 'PASS' if ok else 'FAIL')
     return ok
+
+
+def test_global_scale(rigname='tail', scales=(2.0, 0.5), tolerance=1e-3):
+    '''
+    Verify that scaling root_ctrl by g scales the tail by g in every mode:
+    each BN joint g times as far from root_ctrl's scale pivot, and g times
+    as thick (MUTATES, restores the mode and the root's scale).
+
+    The skeleton sits outside the control hierarchy, so global scale reaches
+    the joints only through the stretch network (rig_tail_stretch). A mode
+    that misses it pops on a switch at any scale but 1. Each scale is
+    compared against the same pose at scale 1, so a posed rig is checked
+    as well as a rest one.
+
+    Arguments
+        rigname (str): Rig part
+        scales (tuple): Global scales to try
+        tolerance (float): Allowed position error per unit of scale, and
+            allowed thickness error
+
+    Return
+        bool or None: None when there is no rig, or root_ctrl's scale or
+            the mode switch is keyed or locked, since the time change that
+            makes the rig evaluate would put the keyed value back
+    '''
+    print(f'\n=== GLOBAL SCALE: {rigname} ===')
+    rig = rt_meta.find_rig(rigname)
+    if rig is None:
+        print(f'  no rig tail manifest for {rigname}; build it first')
+        return None
+    root = rt_naming.fstr('', rt_constants.ROOT_CTRL)
+    if rig.namespace:
+        root = f'{rig.namespace}:{root}'
+    mode_plug = rig.mode_plug()
+    plugs = [f'{root}.scale{a}' for a in 'XYZ'] + ([mode_plug] if mode_plug else [])
+    if not cmds.objExists(root):
+        print(f'  {root} not found')
+        return None
+    # A keyed plug still reads as settable, so ask for its driver instead
+    fixed = [p for p in plugs if cmds.getAttr(p, lock=True)
+             or cmds.listConnections(p, s=True, d=False)]
+    if fixed:
+        print(f'  skipped: {", ".join(fixed)} keyed, driven or locked')
+        return None
+
+    def _eval():
+        t = cmds.currentTime(q=1)
+        cmds.currentTime(t + 0.01, e=1)
+        cmds.currentTime(t, e=1)
+
+    def _sample():
+        return ([cmds.xform(j, q=1, ws=1, t=1) for j in rig.bn_joints],
+                [cmds.getAttr(f'{j}.scale')[0][1:] for j in rig.bn_joints])
+
+    saved_scale = cmds.getAttr(f'{root}.scale')[0]
+    saved_mode = cmds.getAttr(mode_plug) if mode_plug else None
+    modes = range(len(rig.modes)) if mode_plug else [None]
+    fails = 0
+    try:
+        for mode in modes:
+            if mode is not None:
+                rig.set_mode(mode)
+            cmds.setAttr(f'{root}.scale', 1, 1, 1)
+            _eval()
+            pivot = cmds.xform(root, q=1, ws=1, sp=1)
+            base_pos, base_thick = _sample()
+            for g in scales:
+                cmds.setAttr(f'{root}.scale', g, g, g)
+                _eval()
+                pos, thick = _sample()
+                pos_err = max(
+                    max(abs(pivot[k] + g * (b[k] - pivot[k]) - p[k])
+                        for k in range(3))
+                    for b, p in zip(base_pos, pos))
+                thick_err = max(abs(t[k] - g * b[k])
+                                for b, t in zip(base_thick, thick)
+                                for k in range(2))
+                ok = pos_err <= tolerance * max(g, 1) and thick_err <= tolerance
+                fails += not ok
+                name = rig.modes[mode] if mode is not None else 'FK'
+                print(f'  {"ok" if ok else "x "} {name:>8} x{g:<4} '
+                      f'position {pos_err:.2e}  thickness {thick_err:.2e}')
+    finally:
+        cmds.setAttr(f'{root}.scale', *saved_scale)
+        if mode_plug:
+            cmds.setAttr(mode_plug, saved_mode)
+        _eval()
+    print('RESULT:', 'PASS' if not fails else f'FAIL ({fails})')
+    return not fails
 
 
 def test_matrix_opm(rigname='tail', count=0):

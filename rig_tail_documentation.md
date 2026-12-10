@@ -320,8 +320,18 @@ the same in both modes.
 
 `rig_tail_stretch`. One stretch ratio, current curve length over cached rest
 length, drives Length, which spreads joints along the tail, and Thickness,
-which scales BN scaleY/Z by `ratio^-0.5`, blended by `preserveVolume`,
-trimmed by `squash` and divided by global scale. The work is split across the
+which scales BN scaleY/Z by `ratio^-0.5`, blended by `preserveVolume` and
+trimmed by `squash`.
+
+Global scale travels the same two channels. The skeleton groups sit outside
+the control hierarchy and are never scaled, so scaling `root_ctrl` (or any
+control above the base) by g makes the bones g times longer by translate and
+the joints g times thicker by scaleY/Z. The ratio stays pure stretch: IK
+divides the curve length by its rest length times g, because the curve grows
+with the controls, and both modes multiply g back in for length. A global
+scale therefore never reaches the 0.1–2.0 stretch clamp, and IK and FK agree
+at any scale. `global_scale_plug` reads g off the part's scale group, which
+is scaleConstrained to the base control. The work is split across the
 build: `build_stretch` creates the nodes early, and
 `connect_stretch_to_joints` wires the basectrl sliders once they exist. The
 parent's squash would shear OPM children, so `rig_tail_matrix` cancels it
@@ -918,7 +928,8 @@ IK control spread.
 | `ik_control_groups` / `float_control_groups` / `spline_control_groups` | The groups each rule covers |
 | `create_stretch(...)` / `create_squash(...)` | The ratio and its inverse-square scale |
 | `connect_preserve_volume(...)` / `connect_joint_squash(...)` | Volume preservation and trim |
-| `create_world_scale(...)` / `connect_world_scale(...)` | Divide out global scale |
+| `create_world_scale(...)` / `connect_world_scale(...)` | Thickness at global scale, and the constraint that measures it |
+| `global_scale_plug(rigname)` / `stretch_length(rigname, typ)` | Global scale as one plug, and ratio × global scale for bone length |
 | `add_stretch_attributes_to_basectrl(...)` | The stretch dials |
 | `add_jntscale_attributes_to_basectrl(...)` | The thickness dials |
 | `set_curveinfo_stretch(...)` / `fallback_curve_length(...)` | Live and rest curve length |
@@ -1251,6 +1262,7 @@ main window through `get_maya_window()`.
 | `rig_tail_meta_test` | `run_all(force=False)`, `test_manifest_contents()`, `test_rebuild_refresh()`, `test_remove_rig()`, `test_dashboard_routing()`, `test_referenced_namespaces()`, `test_reference_isolation()`, `test_reader_containment()` |
 
 `rig_tail_build_test` also carries per-system checks (`test_matrix`,
-`test_ikfk_drive`, `test_override_routing`, `test_stretch`, `test_wave`,
-`test_curl`, `test_solver_curve_shape`, and others) plus scene inspection
+`test_ikfk_drive`, `test_override_routing`, `test_stretch`,
+`test_global_scale`, `test_wave`, `test_curl`, `test_solver_curve_shape`,
+and others) plus scene inspection
 helpers (`show_data_flow`, `print_chain`, `dump_chain`, `print_matrix`).

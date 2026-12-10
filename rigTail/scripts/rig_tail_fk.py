@@ -81,6 +81,7 @@ FUNCTIONS
     put_jnt_under_sdk_groups  Nest a joint into its stack, keeping its rest pose
     connect_twist_roll      Give the FK chain twist, roll and offset
     offset_unit_scale       Scene units per unit of offset, so FK matches IK
+    scale_root_offset       Grow the base joint's rest offset with global scale
 
 Credits:
 - Variable FK based on elephant trunk rig by Jeff Brodsky (vimeo.com/72424469)
@@ -97,6 +98,7 @@ import rig_tail_maya as rt_maya
 import rig_tail_math as rt_math
 import rig_tail_ctrlall as rt_ctrlall
 import rig_tail_mirror as rt_mirror
+import rig_tail_stretch as rt_stretch
 
 logger = logger_setup(__name__)
 
@@ -761,8 +763,73 @@ def connect_twist_roll(rigname, joints):
     # Translation sign, not the rotation one - see the docstring
     cmds.setAttr(f'{scale_node}.input2X',
                  offset_unit_scale(rigname) * trn_sign)
-    cmds.connectAttr(f'{scale_node}.outputX',
-                     f'{base_sdk}.translate{axis.upper()}', f=1)
+    # The unit scale is measured at build scale; IK's offset is a curve
+    # parameter, which grows with the curve, so FK's grows with the rig
+    offset_world = f'{rt_constants.TYPE_FK}_{rigname}_offset_world_multDoubleLinear'
+    if not cmds.objExists(offset_world):
+        rt_maya.create_node('multDoubleLinear', offset_world)
+    cmds.connectAttr(f'{scale_node}.outputX', f'{offset_world}.input1', f=1)
+    cmds.connectAttr(rt_stretch.global_scale_plug(rigname),
+                     f'{offset_world}.input2', f=1)
+
+    root = scale_root_offset(rigname, base_sdk)
+    # Maya refuses a compound connection while a child plug is driven,
+    # which is how this channel was wired before the root scaled
+    for child in 'XYZ':
+        rt_maya.break_connection(f'{base_sdk}.translate{child}')
+    cmds.connectAttr(f'{offset_world}.output',
+                     f'{root}.input3D[1].input3D{axis}', f=1)
+    cmds.connectAttr(f'{root}.output3D', f'{base_sdk}.translate', f=1)
+
+
+def scale_root_offset(rigname, base_sdk):
+    '''
+    The base joint's share of the rig's global scale, as a translate sum
+    the offset dial adds onto.
+
+    FK carries global scale in its bone lengths (rig_tail_stretch), which
+    covers every joint but the first: the base joint hangs from the FK
+    group at its rest offset, and the group follows the base control
+    without its scale. Under a global scale of g that offset has to grow
+    by (g - 1) times itself, as the IK chain's root does along with the
+    curve. The offset is read in the SDK group's own frame, like each
+    joint's stretch (rig_tail_stretch.sdk_rest_offset), and written to the
+    same layer-1 translate the offset dial uses.
+
+    Arguments
+        rigname (str): Name of rig component
+        base_sdk (str): The base joint's top SDK group
+
+    Return
+        str: plusMinusAverage whose output3D is that group's translate;
+            input3D[0] is the scaled rest offset, input3D[1] is free for
+            the offset dial
+    '''
+    typ = rt_constants.TYPE_FK
+    g = rt_stretch.global_scale_plug(rigname)
+    rest = rt_stretch.sdk_rest_offset(base_sdk) or (0.0, 0.0, 0.0)
+
+    growth = f'{typ}_{rigname}_root_growth_plusMinusAverage'
+    if not cmds.objExists(growth):
+        rt_maya.create_node('plusMinusAverage', growth)
+    cmds.setAttr(f'{growth}.operation', 2)  # subtract
+    cmds.connectAttr(g, f'{growth}.input1D[0]', f=1)
+    cmds.setAttr(f'{growth}.input1D[1]', 1)
+
+    offset = f'{typ}_{rigname}_root_offset_multiplyDivide'
+    if not cmds.objExists(offset):
+        rt_maya.create_node('multiplyDivide', offset)
+    cmds.setAttr(f'{offset}.operation', 1)  # multiply
+    cmds.setAttr(f'{offset}.input1', *rest, type='double3')
+    for child in 'XYZ':
+        cmds.connectAttr(f'{growth}.output1D', f'{offset}.input2{child}', f=1)
+
+    total = f'{typ}_{rigname}_root_translate_plusMinusAverage'
+    if not cmds.objExists(total):
+        rt_maya.create_node('plusMinusAverage', total)
+    cmds.setAttr(f'{total}.operation', 1)  # sum
+    cmds.connectAttr(f'{offset}.output', f'{total}.input3D[0]', f=1)
+    return total
 
 
 def offset_unit_scale(rigname):

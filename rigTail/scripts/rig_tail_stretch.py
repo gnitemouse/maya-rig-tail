@@ -30,8 +30,17 @@ channel instead, which sums to the same thing and leaves an untouched
 slider at the rig's built rest state.
 
 Thickness uses ratio^-0.5 (the taffy rule), blended by
-'preserveVolume', trimmed by 'squash', divided out by global scale,
+'preserveVolume', trimmed by 'squash', multiplied by global scale,
 and scaled per joint by 'jntScaleYZ'.
+
+Global scale reaches the joints only through this network. The skeleton
+groups sit outside the control hierarchy and are never scaled, so a
+global scale g is carried as length (bones g times longer, by translate)
+and thickness (scaleY/Z g times larger), the same channels stretch and
+squash use. The ratio itself is pure stretch in both modes: IK divides
+the curve length by its rest length times g, since scaling the controls
+grows the curve too, and both modes multiply g back in for length. One
+plug, global_scale_plug, is g everywhere.
 
 Architecture notes:
   - Build/connect split: build_stretch() runs early and only creates
@@ -55,7 +64,9 @@ Functions:
         fallback_curve_length: Joint-distance fallback when curve fails
         remap_stretch_attr / create_stretch / create_squash /
         create_world_scale / create_joint_mult: network pieces
-        fk_stretch_delta: Name of the FK (ratio - 1) node
+        global_scale_plug: The rig's global scale, relative to the build
+        stretch_length: Name of the (ratio x global scale) node
+        fk_stretch_delta: Name of the FK (length - 1) node
         sdk_rest_offset: Rest bone offset out of an SDK group's OPM
         driven_source: Whether a plug's driver is itself driven
     Connect phase (called from rig_tail_connect):
@@ -120,7 +131,7 @@ def build_stretch(rigname, curve, joints, typ):
     squash_blend, squash_pma = create_squash(rigname, curvelen, squash_remap, stretch_ratio, typ)
 
     # Create world scale nodes
-    scale_world, squash_world = create_world_scale(rigname, squash_pma)
+    squash_world = create_world_scale(rigname, squash_pma)
 
     # Create joint multiply nodes (prepare for connection)
     stretch_jnt_mult, squash_jnt_mult = create_joint_mult(rigname, joints, typ)
@@ -150,8 +161,10 @@ def connect_stretch_to_joints(rigname, basectrl, fk, ik):
     connect_preserve_volume(rigname, basectrl, squash_blend)
 
     # Connect world scale
-    scale_world = f'{rigname}_scale_world_multiplyDivide'
-    connect_world_scale(rigname, basectrl, scale_world)
+    connect_world_scale(rigname, basectrl)
+
+    if fk and ik:
+        connect_squash_to_active_mode(rigname)
 
     # Connect joint squash
     squash_world = f'{rigname}_squash_world_multiplyDivide'
@@ -159,8 +172,10 @@ def connect_stretch_to_joints(rigname, basectrl, fk, ik):
 
     # Apply stretch to joints
     if ik:
-        stretch_ratio = f'{rt_constants.TYPE_IK}_{rigname}_stretch_ratio'
-        connect_ik_stretch_to_joints(rigname, rt_constants.JOINTS_IK[rigname], stretch_ratio, rt_constants.TYPE_IK)
+        # Length, not the ratio: the ratio is pure stretch, and the bones
+        # also have to carry the rig's global scale
+        length = stretch_length(rigname, rt_constants.TYPE_IK)
+        connect_ik_stretch_to_joints(rigname, rt_constants.JOINTS_IK[rigname], length, rt_constants.TYPE_IK)
         # IK reads its ratio off the curve, so the dial reaches the joints
         # by moving the controls that shape it, not by a term of its own
         stretch_remap = f'{rigname}_stretch_remap_multiplyDivide'
@@ -200,9 +215,53 @@ def add_jntscale_attributes_to_basectrl(rigname, basectrl):
 
 # CREATE NODES =========================================================
 
+def global_scale_plug(rigname):
+    '''
+    The rig's global scale relative to the build, as one plug.
+
+    The scale group is scaleConstrained to the base control with its
+    offset kept (connect_world_scale), so it reads 1 at the scale the rig
+    was built at, which is also the scale every baked rest length was
+    measured at. Before the connect phase makes the constraint it reads 1
+    as well, so the build phase can wire it already.
+
+    Arguments
+        rigname (str): Name of rig component
+
+    Return
+        str: scaleX plug of the rig part's scale group
+    '''
+    return f'{rt_naming.fstr(rigname, rt_constants.SCALE_GRP)}.scaleX'
+
+
+def stretch_length(rigname, typ):
+    '''
+    Name of the node carrying (stretch ratio x global scale): how much
+    longer than at rest each bone is. Shared by the build and connect
+    sides like fk_stretch_delta.
+
+    Arguments
+        rigname (str): Name of rig component
+        typ (str): Rig type identifier (TYPE_FK or TYPE_IK)
+
+    Return
+        str: multDoubleLinear node name
+    '''
+    return f'{typ}_{rigname}_stretch_length_multDoubleLinear'
+
+
+def _connect_stretch_length(rigname, stretch_ratio, typ):
+    length = stretch_length(rigname, typ)
+    if not cmds.objExists(length):
+        rt_maya.create_node('multDoubleLinear', length)
+    cmds.connectAttr(f'{stretch_ratio}.outputR', f'{length}.input1', f=1)
+    cmds.connectAttr(global_scale_plug(rigname), f'{length}.input2', f=1)
+    return length
+
+
 def fk_stretch_delta(rigname, typ=rt_constants.TYPE_FK):
     '''
-    Name of the node carrying (stretch ratio - 1) for the FK chain.
+    Name of the node carrying (stretch length - 1) for the FK chain.
 
     Both phases resolve the node through here so the build and connect
     sides cannot drift apart on a rename.
@@ -352,7 +411,16 @@ def create_stretch(rigname, joints, curvelen, stretch_remap, typ):
             rt_maya.create_node('multiplyDivide', stretch_reactive)
         cmds.setAttr(f'{stretch_reactive}.operation', 2)  # divide
         cmds.connectAttr(crvlen, f'{stretch_reactive}.input1X', f=1)
-        cmds.setAttr(f'{stretch_reactive}.input2X', initial_len)
+
+        # The curve grows with the controls' scale, so the rest length is
+        # scaled with it; otherwise a global scale of 2 reads as a stretch
+        # of 2, which also sits on the clamp's ceiling
+        rest_world = f'{typ}_{rigname}_rest_world_multDoubleLinear'
+        if not cmds.objExists(rest_world):
+            rt_maya.create_node('multDoubleLinear', rest_world)
+        cmds.setAttr(f'{rest_world}.input1', initial_len)
+        cmds.connectAttr(global_scale_plug(rigname), f'{rest_world}.input2', f=1)
+        cmds.connectAttr(f'{rest_world}.output', f'{stretch_reactive}.input2X', f=1)
 
         # The reactive ratio IS the whole IK ratio. It already tracks
         # whatever the controls do to the curve, so the dial spreads those
@@ -378,6 +446,7 @@ def create_stretch(rigname, joints, curvelen, stretch_remap, typ):
         cmds.connectAttr(f'{stretch_reactive}.outputX', f'{stretch_ratio}.inputR', f=1)
         cmds.setAttr(f'{stretch_ratio}.minR', 0.1)
         cmds.setAttr(f'{stretch_ratio}.maxR', 2.0)
+        _connect_stretch_length(rigname, stretch_ratio, typ)
 
     elif typ == rt_constants.TYPE_FK:
         # Slider only. Nothing in variable FK pulls the tip, so there is no
@@ -409,18 +478,20 @@ def create_stretch(rigname, joints, curvelen, stretch_remap, typ):
         cmds.setAttr(f'{stretch_ratio}.maxR', 2.0)
 
         # The FK rest offset sits in an offsetParentMatrix, so the translate
-        # channel carries only what stretch adds on top: the ratio less its
-        # rest of 1 (see create_joint_mult).
+        # channel carries only what stretch adds on top: the length less
+        # its rest of 1 (see create_joint_mult).
         #
         # Read from the CLAMPED ratio and shared by every joint. The clamp
         # is what bounds how far the tail can stretch, and a delta taken
         # upstream of it would let length run past a bound that thickness
-        # still obeys.
+        # still obeys. Global scale comes in after the clamp, since it is
+        # not stretch.
+        length = _connect_stretch_length(rigname, stretch_ratio, typ)
         stretch_delta = fk_stretch_delta(rigname, typ)
         if not cmds.objExists(stretch_delta):
             rt_maya.create_node('plusMinusAverage', stretch_delta)
         cmds.setAttr(f'{stretch_delta}.operation', 2)  # subtract
-        cmds.connectAttr(f'{stretch_ratio}.outputR',
+        cmds.connectAttr(f'{length}.output',
                          f'{stretch_delta}.input1D[0]', f=1)
         cmds.setAttr(f'{stretch_delta}.input1D[1]', 1)
 
@@ -453,9 +524,10 @@ def create_squash(rigname, curvelen, squash_remap, stretch_ratio, typ):
         abort_build(logger, f'Unrecognized curvelen {curvelen}')
 
     # (multiplyDivide) squash_vol - Inverse sqrt for volume preservation
-    # Shared between FK and IK builds; the IK stretch ratio wins when both
-    # are built, since it reacts to curve length where FK's only follows a
-    # slider. FK yields to a LIVE IK ratio only. A rebuild that drops IK
+    # Shared between FK and IK builds. With both built, the connect phase
+    # replaces this input with a switch on the active mode
+    # (connect_squash_to_active_mode); here IK provisionally wins, and FK
+    # yields to a LIVE IK ratio only. A rebuild that drops IK
     # leaves its ratio node behind with nothing driving it, and a clamp
     # with no input holds its own minimum, which would peg thickness at a
     # constant and leave the squash dials dead.
@@ -488,16 +560,15 @@ def create_squash(rigname, curvelen, squash_remap, stretch_ratio, typ):
 
 def create_world_scale(rigname, squash_pma):
     '''
-    Create the world scale compensation nodes, so scaling the whole rig
-    does not read as a squash.
+    Create the node that scales thickness with the rig, so a global scale
+    of g makes the tail g times thicker as well as g times longer.
 
     Arguments
         rigname (str): Name of rig component
         squash_pma (str): Reactive squash + user squash
 
     Return
-        scale_world (str): World scale volume based on scale_grp
-        squash_world (str): World scale compensation node
+        squash_world (str): Thickness at the rig's global scale
     '''
     scale_grp = rt_naming.fstr(rigname, rt_constants.SCALE_GRP)
 
@@ -506,26 +577,21 @@ def create_world_scale(rigname, squash_pma):
         if cmds.attributeQuery(f'scale{axis}', n=scale_grp, ex=1):
             cmds.setAttr(f'{scale_grp}.scale{axis}', k=0, cb=1, l=0)
 
-    # (multiplyDivide) scale_world - Square scale value for volume compensation
-    scale_world = f'{rigname}_scale_world_multiplyDivide'
-    if not cmds.objExists(scale_world):
-        rt_maya.create_node('multiplyDivide', scale_world)
-        cmds.setAttr(f'{scale_world}.operation', 1)  # multiply
-        # Neutral output until the connect phase wires scale_grp in:
-        # squash_world divides by this, so it must not start at zero
-        cmds.setAttr(f'{scale_world}.input1X', 1)
-        # Connections made later in connect phase
+    # Rigs built before thickness followed global scale divided it by the
+    # square of the scale through this node
+    rt_maya.remove_nodes([f'{rigname}_scale_world_multiplyDivide'])
 
-    # (multiplyDivide) squash_world - Divide squash by scale world squared
+    # Operation and inputs set on every build, not only at creation, so an
+    # existing rig's node is brought up to date by a light rebuild
     squash_world = f'{rigname}_squash_world_multiplyDivide'
     if not cmds.objExists(squash_world):
         rt_maya.create_node('multiplyDivide', squash_world)
-        cmds.setAttr(f'{squash_world}.operation', 2)  # divide
-        cmds.connectAttr(f'{squash_pma}.output1D', f'{squash_world}.input1X', f=1)
-        cmds.connectAttr(f'{scale_world}.outputX', f'{squash_world}.input2X', f=1)
+    cmds.setAttr(f'{squash_world}.operation', 1)  # multiply
+    cmds.connectAttr(f'{squash_pma}.output1D', f'{squash_world}.input1X', f=1)
+    cmds.connectAttr(global_scale_plug(rigname), f'{squash_world}.input2X', f=1)
 
-    logger.trace(f"Created world scale nodes '{scale_world}' '{squash_world}'")
-    return scale_world, squash_world
+    logger.trace(f"Created world scale node '{squash_world}'")
+    return squash_world
 
 def create_joint_mult(rigname, joints, typ):
     '''
@@ -629,14 +695,14 @@ def connect_preserve_volume(rigname, basectrl, squash_blend):
         cmds.connectAttr(preservevol_src,
                          f'{squash_blend}.attributesBlender', f=1)
 
-def connect_world_scale(rigname, basectrl, scale_world):
+def connect_world_scale(rigname, basectrl):
     '''
-    Connect world scale compensation, constraining scale_grp to basectrl.
+    Constrain scale_grp to basectrl, which is what makes global_scale_plug
+    read the rig's global scale.
 
     Arguments
         rigname (str): Name of rig component
         basectrl (str): Name of basectrl
-        scale_world (str): World scale volume based on scale_grp
     '''
     logger.trace(f"{rigname}: Connect world scale")
     scale_grp = rt_naming.fstr(rigname, rt_constants.SCALE_GRP)
@@ -648,10 +714,36 @@ def connect_world_scale(rigname, basectrl, scale_world):
     if not scale_constr:
         scale_constr = cmds.scaleConstraint(basectrl, scale_grp, mo=1)[0]
 
-    # Connect scale_grp to scale_world node
-    if cmds.objExists(scale_world):
-        cmds.connectAttr(f'{scale_grp}.scaleX', f'{scale_world}.input1X', f=1)
-        cmds.connectAttr(f'{scale_grp}.scaleX', f'{scale_world}.input2X', f=1)
+def connect_squash_to_active_mode(rigname):
+    '''
+    Feed thickness the stretch ratio of the mode the tail is in: FK's in
+    FK mode, IK's in the three IK modes.
+
+    In FK mode nothing drives the IK curve, so its ratio describes a chain
+    the joints are not following - at a global scale other than 1 the idle
+    curve does not even sit at rest length. The switch reads the same plug
+    and threshold as the BN blend (rig_tail_matrix), so thickness changes
+    mode exactly when the joints do.
+
+    Arguments
+        rigname (str): Name of rig component
+    '''
+    fk_mode = rt_constants.ikfk_fk_mode_index()
+    fk_ratio = f'{rt_constants.TYPE_FK}_{rigname}_stretch_ratio'
+    ik_ratio = f'{rt_constants.TYPE_IK}_{rigname}_stretch_ratio'
+    squash_vol = f'{rigname}_squash_volume_multiplyDivide'
+    if fk_mode is None or not all(cmds.objExists(n) for n in
+                                  (fk_ratio, ik_ratio, squash_vol)):
+        return
+    select = f'{rigname}_squash_mode_condition'
+    if not cmds.objExists(select):
+        rt_maya.create_node('condition', select)
+    cmds.setAttr(f'{select}.operation', 2)  # greater than
+    cmds.setAttr(f'{select}.secondTerm', fk_mode - 0.5)
+    rt_maya.ensure_connect(rt_ctrlall.ikfk_driver(rigname), f'{select}.firstTerm')
+    cmds.connectAttr(f'{fk_ratio}.outputR', f'{select}.colorIfTrueR', f=1)
+    cmds.connectAttr(f'{ik_ratio}.outputR', f'{select}.colorIfFalseR', f=1)
+    cmds.connectAttr(f'{select}.outColorR', f'{squash_vol}.input1X', f=1)
 
 def connect_joint_squash(rigname, basectrl, squash_world):
     '''
@@ -689,19 +781,19 @@ def connect_joint_squash(rigname, basectrl, squash_world):
         cmds.connectAttr(f'{jnt_mult}.outputY', f'{jnt}.scaleY', f=1)
         cmds.connectAttr(f'{jnt_mult}.outputZ', f'{jnt}.scaleZ', f=1)
 
-def connect_ik_stretch_to_joints(rigname, joints, stretch_ratio, typ):
+def connect_ik_stretch_to_joints(rigname, joints, length, typ):
     '''
     Connect IK stretch to joints.
 
     Arguments
         rigname (str): Name of rig component
         joints (list): List of joint names to apply squash to
-        stretch_ratio (str): Stretch ratio multiplier
+        length (str): Stretch length node (see stretch_length)
         typ (str): Rig type identifier (TYPE_IK, TYPE_FK)
     '''
     logger.trace(f"{rigname}: Connect IK stretch to joints")
-    if not cmds.objExists(stretch_ratio):
-        abort_build(logger, f'Stretch ratio node not found: {stretch_ratio}')
+    if not cmds.objExists(length):
+        abort_build(logger, f'Stretch length node not found: {length}')
 
     for i, jnt in enumerate(joints[1:], 1):  # Skip first joint
         jnt_mult = f'{typ}_{rigname}_stretch_{i:02d}_multiplyDivide'
@@ -709,8 +801,7 @@ def connect_ik_stretch_to_joints(rigname, joints, stretch_ratio, typ):
             logger.warning(f'Joint multiply node not found: {jnt_mult}')
             continue
 
-        # Connect stretch ratio to multiply node
-        cmds.connectAttr(f'{stretch_ratio}.outputR', f'{jnt_mult}.input2X', f=1)
+        cmds.connectAttr(f'{length}.output', f'{jnt_mult}.input2X', f=1)
         # Connect to joint translateX
         cmds.connectAttr(f'{jnt_mult}.outputX', f'{jnt}.translateX', f=1)
 
