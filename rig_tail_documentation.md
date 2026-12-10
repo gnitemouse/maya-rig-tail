@@ -318,6 +318,15 @@ joints along the curve and a chain shaped by rotations has no exact analog,
 and `offset_unit_scale` converts between the two so the same dial value reads
 the same in both modes.
 
+`connect_root_turn` gives the up-vector base control FK's root joint as well.
+In IK it twists the root; in FK it turns the root, and with it the whole
+tail, so the tail has one handle at its base in every mode, and the control
+stays visible in FK. The control's local rotation `M` reaches the joint's own
+rotate channels as `C M C⁻¹`, where `C` is the rest relation between the
+joint and the control's parent space, measured at build. The rig must
+therefore be at rest when it is built. The control's translate does nothing
+in FK.
+
 ### 6. Stretch and squash
 
 `rig_tail_stretch`. One stretch ratio, current curve length over cached rest
@@ -936,6 +945,7 @@ by position and falloff.
 | `create_sdk_groups(rigname, ...)` / `get_sdk_groups(rigname, ...)` | The per-joint SDK stack |
 | `put_jnt_under_sdk_groups(rigname, ...)` | Parent each FK joint under its stack |
 | `connect_twist_roll(rigname, ...)` | FK-side twist, roll and offset |
+| `connect_root_turn(rigname, ctrl, joint)` | Turn FK's root joint with the up-vector base control |
 | `offset_unit_scale(rigname)` | Convert offset units between FK and IK |
 
 ### rig_tail_stretch.py (rt_stretch)
@@ -1272,6 +1282,11 @@ the fit drifts to thousands of degrees. The fit runs in two stages.
 Scored on world positions alone from the start, a turn near the base of a
 long tail swings the tip so far that the fit settles on a wrong branch:
 controls at hundreds of degrees and the tip flipped end over end.
+
+The root joint is not fitted. After every trial the up-vector base control,
+which turns FK's root, is solved for the root's orientation exactly. A twist
+the IK family left on that control, as an FK → IK → FK round trip does,
+therefore cannot turn the whole tail away from the pose.
 
 FK stretches every bone alike and never moves its root. The target is
 therefore the captured pose rebuilt at FK's own bone lengths, once the dial

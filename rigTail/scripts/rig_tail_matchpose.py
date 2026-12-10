@@ -565,6 +565,11 @@ def _fit_variable_fk(rig, cap, written, skipped, fit_layout):
     from the FIT_LAYOUT_STARTS best of them, and the closest result is
     kept. Fitted together from rest they converge slower and can settle
     worse than starting from a rotation fit.
+
+    The root joint is not among the unknowns: after every trial the
+    up-vector base control turns it to the target exactly (_turn_root), so
+    a twist the IK family left on that control, which FK's root follows,
+    cannot cost the fit its first joint.
     '''
     joints = rig.bn_joints
     goal = _unstretched([_unscaled(m) for m in cap['bn']], joints)
@@ -572,6 +577,7 @@ def _fit_variable_fk(rig, cap, written, skipped, fit_layout):
     n_rot = len(rotations)
     local = _local_error(joints, goal)
     world = _world_error(joints, goal)
+    turn = _root_turn(rig)
 
     def apply(plugs, limits, params):
         values = _differences(params[:n_rot]) + list(params[n_rot:])
@@ -581,6 +587,8 @@ def _fit_variable_fk(rig, cap, written, skipped, fit_layout):
             if hi is not None:
                 value = min(value, hi)
             _set(plug, value, written, skipped)
+        if turn:
+            _turn_root(rig, turn, goal[0], written, skipped)
 
     def fit(plugs, steps, limits, starts, iterations, reach):
         '''Fit from the closest start; return the answer and its world cost.'''
@@ -637,6 +645,50 @@ def _fit_variable_fk(rig, cap, written, skipped, fit_layout):
         if best is None or cost < best[0]:
             best = (cost, answer)
     apply(plugs, limits, best[1])
+
+
+def _root_turn(rig):
+    '''
+    (control, C) of the network turning FK's root joint with the up-vector
+    base control (rig_tail_fk.connect_root_turn), read off the joint's
+    rotate; None on a rig built without one.
+    '''
+    if not rig.fk_joints:
+        return None
+
+    def source(plug, kind):
+        found = cmds.listConnections(plug, s=True, d=False, type=kind) or []
+        return found[0] if found else None
+
+    turn = source(f'{rig.fk_joints[0]}.rotate', 'decomposeMatrix')
+    mult = turn and source(f'{turn}.inputMatrix', 'multMatrix')
+    pick = mult and source(f'{mult}.matrixIn[1]', 'pickMatrix')
+    ctrl = pick and source(f'{pick}.inputMatrix', 'transform')
+    if not ctrl:
+        return None
+    return ctrl, om.MMatrix(cmds.getAttr(f'{mult}.matrixIn[0]'))
+
+
+def _turn_root(rig, turn, goal, written, skipped):
+    '''
+    Rotate the base control so FK's root joint meets goal's orientation.
+    The network sets the joint's rotate to C M C^-1 from the control's
+    rotation M, so the rotate the joint wants, J, needs M = C^-1 J C. Any
+    turn between the BN and FK roots is kept.
+    '''
+    ctrl, c = turn
+    joint = rig.fk_joints[0]
+    offset = _rotation_only(_world(joint)) \
+        * _rotation_only(_world(rig.bn_joints[0])).inverse()
+    orient = om.MEulerRotation(
+        [om.MAngle(v, om.MAngle.kDegrees).asRadians()
+         for v in cmds.getAttr(f'{joint}.jointOrient')[0]]).asMatrix()
+    parent = _rotation_only(om.MMatrix(cmds.getAttr(f'{joint}.parentMatrix[0]')))
+    j = offset * _rotation_only(goal) * parent.inverse() * orient.inverse()
+    world = c.inverse() * j * c * _parent_space(ctrl)
+    rot = _local_euler(ctrl, world, cmds.getAttr(f'{ctrl}.rotate')[0])
+    for attr, value in zip(ROTATE, rot):
+        _set(f'{ctrl}.{attr}', value, written, skipped, optional=True)
 
 
 def _layouts(plugs, limits):

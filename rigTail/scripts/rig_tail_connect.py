@@ -529,6 +529,10 @@ def connect_ik(rigname, fk, ik):
     spline_constraints = constrain_spline_controls(rigname)
     setup_switch_ik(rigname, ikjnt_grp, spline_constraints)
     setup_switch_upvec(rigname)
+    if fk:
+        upvec_base = rt_naming.fstr(rigname, rt_constants.UPV_CTRL, TAG='base')
+        rt_fk.connect_root_turn(rigname, upvec_base,
+                                rt_constants.JOINTS_FK[rigname][0])
     connect_spline_ik(rigname)
 
     ik_controls, ik_ctrlgrps = get_cached_controls_ik(rigname)
@@ -938,9 +942,11 @@ def setup_switch_upvec(rigname, typ=rt_constants.TYPE_IK):
                 v = 1 if (mode == i and mode != fk_mode) else 0
                 rt_maya.sdk(ikfk_attr, f'{constr}.{parent}W{i}', dv=mode, v=v)
 
+    # The base control also turns FK's root (rt_fk.connect_root_turn), so
+    # it stays visible in FK; the end control is IK's alone
     for grp in (upvec_bsegrp, upvec_endgrp):
         for mode in range(len(rt_constants.IKFK_MODES)):
-            v = 0 if mode == fk_mode else 1
+            v = 0 if (mode == fk_mode and grp == upvec_endgrp) else 1
             rt_maya.sdk(ikfk_attr, f'{grp}.visibility', dv=mode, v=v)
 
     cluster_handle_bse = rt_naming.fstr(rigname, rt_constants.CLUSTER_UPV_HANDLE, typ, TAG='base')

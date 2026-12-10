@@ -923,6 +923,15 @@ def restore_fk_joint_chain(rigname):
 
     # One cmds.parent for the whole chain. A reparent is among the most
     # expensive commands there is, being a DAG restructure plus undo state.
+    # The root joint's rotate is driven by the root turn
+    # (rt_fk.connect_root_turn). Freed and zeroed first, so the lift below
+    # can keep the joint where it is; the build connects it again.
+    if joints and cmds.objExists(joints[0]):
+        for src in cmds.listConnections(f'{joints[0]}.rotate', s=True, d=False,
+                                        p=True) or []:
+            cmds.disconnectAttr(src, f'{joints[0]}.rotate')
+        cmds.setAttr(f'{joints[0]}.rotate', 0, 0, 0)
+
     loose = []
     for jnt in joints:
         if cmds.objExists(jnt):

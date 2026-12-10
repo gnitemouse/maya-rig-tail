@@ -39,6 +39,10 @@ ARCHITECTURE
         that drive the IK spline handle work in FK mode too. The BN chain
         blends between the FK and IK drivers (rig_tail_matrix), so there
         is no switching network here. See connect_twist_roll.
+    Root turn
+        The up-vector base control turns the root joint, so the tail has
+        one handle at its base in every mode: in IK it gives the root its
+        twist, in FK its whole orientation. See connect_root_turn.
 
 TWO METRICS, easily confused
     position   what the animator reads - a fraction of TAIL LENGTH, so 5
@@ -80,6 +84,7 @@ FUNCTIONS
     get_sdk_groups          Collect existing SDK groups, grouped by layer
     put_jnt_under_sdk_groups  Nest a joint into its stack, keeping its rest pose
     connect_twist_roll      Give the FK chain twist, roll and offset
+    connect_root_turn       Turn the root joint with the up-vector base control
     offset_unit_scale       Scene units per unit of offset, so FK matches IK
     scale_root_offset       Grow the base joint's rest offset with global scale
 
@@ -783,6 +788,67 @@ def connect_twist_roll(rigname, joints):
     cmds.connectAttr(f'{offset_world}.output',
                      f'{root}.input3D[1].input3D{axis}', f=1)
     cmds.connectAttr(f'{root}.output3D', f'{base_sdk}.translate', f=1)
+
+
+def connect_root_turn(rigname, ctrl, joint):
+    '''
+    Turn the FK chain at its root with the up-vector base control.
+
+    In the IK modes the root joint aims along the curve, so bending the
+    curve near the base turns the root with nothing at the root moving,
+    and this control gives it its twist. FK's root turns only with the
+    base control or a falloff that reaches it, which the variable FK layout
+    rarely gives, and a root left behind swings the whole tail. Driving
+    FK's root from the same control gives the tail one base handle in
+    every mode, and the matcher an exact way to turn FK's root.
+
+    The control's local rotation M becomes the same turn in world space on
+    the joint's own rotate channels, which nothing else drives:
+
+        rotate = C M C^-1,   C = joint rest x control parent space^-1
+
+    (rotations only, row vectors as Maya multiplies them). C is the rest
+    relation between the two frames, measured here, so the rig must be at
+    rest when it is built. Both frames follow the base control in FK, so C
+    holds while the tail moves. The control's translate does nothing in
+    FK: it moves the curve's first point, which only IK reads.
+
+    Arguments
+        rigname (str): Name of rig component
+        ctrl (str): The up-vector base control
+        joint (str): The FK root joint
+    '''
+    import maya.api.OpenMaya as om
+
+    typ = rt_constants.TYPE_FK
+    pick = f'{typ}_{rigname}_root_turn_pickMatrix'
+    mult = f'{typ}_{rigname}_root_turn_multMatrix'
+    turn = f'{typ}_{rigname}_root_turn_decomposeMatrix'
+    for node, kind in ((pick, 'pickMatrix'), (mult, 'multMatrix'),
+                       (turn, 'decomposeMatrix')):
+        if not cmds.objExists(node):
+            rt_maya.create_node(kind, node)
+    for attr in ('useTranslate', 'useScale', 'useShear'):
+        cmds.setAttr(f'{pick}.{attr}', 0)
+
+    def rotation(matrix):
+        tm = om.MTransformationMatrix(om.MMatrix(matrix))
+        return tm.rotation(asQuaternion=True).asMatrix()
+
+    orient = om.MEulerRotation(
+        [om.MAngle(v, om.MAngle.kDegrees).asRadians()
+         for v in cmds.getAttr(f'{joint}.jointOrient')[0]]).asMatrix()
+    rest = orient * rotation(cmds.getAttr(f'{joint}.parentMatrix[0]'))
+    frame = rotation(om.MMatrix(cmds.getAttr(f'{ctrl}.offsetParentMatrix'))
+                     * om.MMatrix(cmds.getAttr(f'{ctrl}.parentMatrix[0]')))
+    c = rest * frame.inverse()
+    cmds.setAttr(f'{mult}.matrixIn[0]', list(c), type='matrix')
+    cmds.setAttr(f'{mult}.matrixIn[2]', list(c.inverse()), type='matrix')
+    rt_maya.ensure_connect(f'{ctrl}.matrix', f'{pick}.inputMatrix')
+    rt_maya.ensure_connect(f'{pick}.outputMatrix', f'{mult}.matrixIn[1]')
+    rt_maya.ensure_connect(f'{mult}.matrixSum', f'{turn}.inputMatrix')
+    rt_maya.ensure_connect(f'{joint}.rotateOrder', f'{turn}.inputRotateOrder')
+    rt_maya.ensure_connect(f'{turn}.outputRotate', f'{joint}.rotate')
 
 
 def scale_root_offset(rigname, base_sdk):
