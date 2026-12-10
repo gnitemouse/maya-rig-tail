@@ -25,6 +25,7 @@ Usage:
     rt_build_test.test_twist_roll_offset('C_fintail')        # twist/roll/offset in FK and IK (MUTATES)
     rt_build_test.test_stretch('C_fintail')                  # Stretch lengthens, equally in FK and IK (MUTATES)
     rt_build_test.test_global_scale('C_fintail')             # root_ctrl scale scales every mode (MUTATES)
+    rt_build_test.test_indiv_fk_gain('L_sidetail')           # Indiv FK controls turn their joints fully (MUTATES)
     rt_build_test.test_override_routing('C_fintail')         # Override All gates the IKFK mode (MUTATES)
     rt_build_test.test_solver_curve_shape('L_sidetail')      # bending does not S-curve the solver curve (MUTATES)
     rt_build_test.report_bend('C_fintail')                   # current bend, read-only (manual before/after)
@@ -2544,6 +2545,71 @@ def test_global_scale(rigname='tail', scales=(2.0, 0.5), tolerance=1e-3):
         if mode_plug:
             cmds.setAttr(mode_plug, saved_mode)
         _eval()
+    print('RESULT:', 'PASS' if not fails else f'FAIL ({fails})')
+    return not fails
+
+
+def test_indiv_fk_gain(rigname='tail', amount=10.0, tolerance=1e-3):
+    '''
+    Verify that turning an Indiv FK control turns its joint's SDK_JNT layer
+    by the same angle on each axis (MUTATES, restores the controls).
+
+    A mirrored control reaches its layer through a sign multiply and the
+    twist/roll sum, and every hop between an angle and a plain number gets
+    a unit conversion. One conversion too many leaves the control turning
+    its joint 1/57 as far, which looks like a dead control rather than an
+    error. The sign is the mirror's business; only the size is checked.
+
+    Arguments
+        rigname (str): Rig part
+        amount (float): Degrees to turn each control on each axis
+        tolerance (float): Allowed error, in degrees
+
+    Return
+        bool or None: None when the rig has no Indiv FK controls or every
+            one is keyed, driven or locked
+    '''
+    print(f'\n=== INDIV FK GAIN: {rigname} ===')
+    rig = rt_meta.find_rig(rigname)
+    ctrls = rig.indivfk_ctrls if rig is not None else []
+    if not ctrls:
+        print('  no Indiv FK controls')
+        return None
+
+    def _eval():
+        t = cmds.currentTime(q=1)
+        cmds.currentTime(t + 0.01, e=1)
+        cmds.currentTime(t, e=1)
+
+    fails = checked = 0
+    for ctrl, jnt in zip(ctrls, rig.fk_joints):
+        layer = cmds.listRelatives(jnt, p=True)[0]
+        plugs = [f'{ctrl}.rotate{a}' for a in 'XYZ']
+        if any(cmds.getAttr(p, lock=True) or cmds.listConnections(p, s=True, d=False)
+               for p in plugs):
+            continue
+        checked += 1
+        worst = 0.0
+        for plug, k in zip(plugs, range(3)):
+            saved = cmds.getAttr(plug)
+            _eval()
+            before = cmds.getAttr(f'{layer}.rotate')[0][k]
+            try:
+                cmds.setAttr(plug, saved + amount)
+                _eval()
+                turned = cmds.getAttr(f'{layer}.rotate')[0][k] - before
+            finally:
+                cmds.setAttr(plug, saved)
+            worst = max(worst, abs(abs(turned) - amount))
+        ok = worst <= tolerance
+        fails += not ok
+        if not ok:
+            print(f'  x  {ctrl}: off by up to {worst:.3f} of {amount} degrees')
+    _eval()
+    if not checked:
+        print('  skipped: every control keyed, driven or locked')
+        return None
+    print(f'  {checked} controls checked')
     print('RESULT:', 'PASS' if not fails else f'FAIL ({fails})')
     return not fails
 

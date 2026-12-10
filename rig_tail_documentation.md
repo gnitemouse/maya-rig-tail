@@ -1276,6 +1276,6 @@ main window through `get_maya_window()`.
 
 `rig_tail_build_test` also carries per-system checks (`test_matrix`,
 `test_ikfk_drive`, `test_override_routing`, `test_stretch`,
-`test_global_scale`, `test_wave`, `test_curl`, `test_solver_curve_shape`,
+`test_global_scale`, `test_indiv_fk_gain`, `test_wave`, `test_curl`, `test_solver_curve_shape`,
 and others) plus scene inspection
 helpers (`show_data_flow`, `print_chain`, `dump_chain`, `print_matrix`).

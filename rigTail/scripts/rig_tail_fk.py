@@ -732,9 +732,12 @@ def connect_twist_roll(rigname, joints):
         # Reroute whatever currently drives this SDK_JNT layer through the
         # sum node instead of overwriting it. Skip if it is already this
         # sum node (rebuild-safe: re-running must not feed the node's own
-        # output back into itself).
+        # output back into itself). The source is found past any unit
+        # conversion: a mirrored control's multiplyDivide reaches the layer
+        # through one into radians, and moving that conversion onto the sum
+        # would convert the rotation twice.
         existing = cmds.listConnections(f'{sdk_jnt}.rotate', s=True,
-                                        d=False, p=True) or []
+                                        d=False, p=True, scn=True) or []
         if existing and existing[0].split('.')[0] != sum_node:
             cmds.connectAttr(existing[0], f'{sum_node}.input3D[0]', f=1)
 
