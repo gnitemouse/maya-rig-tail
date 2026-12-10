@@ -80,6 +80,7 @@ import rig_tail_mirror as rt_mirror
 import rig_tail_stretch as rt_stretch
 import rig_tail_anim as rt_anim
 import rig_tail_fk as rt_fk
+import rig_tail_meta as rt_meta
 import re
 
 logger = logger_setup(__name__)
@@ -161,6 +162,14 @@ def connect_rig_tail(fk, ik):
     if rt_constants.COLOR_SKELETON:
         with rt_maya.timed('connect.color'):
             rt_maya.color_skeletons()
+
+    # Last, once every node it records exists under its final name: the
+    # manifest is how tools in an animator's scene find this rig without
+    # the build session (rig_tail_meta)
+    with rt_maya.timed('connect.manifest'):
+        for rigname in parts:
+            if rigname in rt_constants.JOINTS_BN:
+                rt_meta.write_manifest(rigname, fk, ik)
 
     logger.debug('DONE Connected Rig Components')
     logger.debug('-----------------------------------------------------')

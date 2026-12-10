@@ -89,6 +89,9 @@ Tail Build:
 | `rig_tail_anim` | `rt_anim` | Curl, wave, noise and loop FX |
 | `rig_tail_ctrlall` | `rt_ctrlall` | Main Controller dashboard |
 | `rig_tail_build_test` | `rt_build_test` | Diagnostics for a built rig |
+| `rig_tail_meta_test` | `rt_meta_test` | Tests for the rig manifest |
+| `rig_tail_matchpose_test` | `rt_matchpose_test` | Specification for match and switch |
+| `rig_tail_test_fixture` | `rt_fixture` | Synthetic chains and a fresh build for tests |
 
 Tail Setup:
 
@@ -120,6 +123,7 @@ Shared:
 | `rig_tail_mirror` | `rt_mirror` | L/R mirror signs for controls and FX |
 | `rig_tail_cache` | `rt_cache` | Joint and control caching |
 | `rig_tail_restpose` | `rt_rest` | Rest pose the IK curve is built from |
+| `rig_tail_meta` | `rt_meta` | Rig manifest: find a built tail and its parts |
 | `rig_tail_qt` | `rt_qt` | Qt binding: PySide6 or PySide2 |
 | `logger_config` | (none) | Shared logging setup |
 
@@ -710,14 +714,38 @@ currently in effect.
 
 ## Testing
 
-Three test modules, one per tool. None is needed to run the rig, since they
-are for changing it. Each prints a PASS/FAIL summary and returns a bool.
+Five test modules. None is needed to run the rig, since they are for
+changing it. Each prints a PASS/FAIL summary and returns a bool.
 
 | Module | Covers | Needs a scene |
 |--------|--------|---------------|
 | `rig_tail_chain_test` | Joint Chain Build | math half no, scene half yes |
 | `rig_tail_setup_test` | Tail Setup | yes |
 | `rig_tail_build_test` | A built rig | yes |
+| `rig_tail_meta_test` | The rig manifest | builds its own |
+| `rig_tail_matchpose_test` | Match and switch | builds its own |
+
+The last two need no skeleton. `rig_tail_test_fixture.build_fixture` opens a
+new scene, draws synthetic curved chains and builds them, so the tests run
+the same in a GUI session and headless:
+
+```powershell
+$env:MAYA_SKIP_USERSETUP_PY = '1'
+& "C:\Program Files\Autodesk\Maya2025\bin\mayapy.exe" -c "import sys; sys.path.insert(0, 'rigTail/scripts'); import maya.standalone; maya.standalone.initialize(); import rig_tail_meta_test as t; t.run_all()"
+```
+
+In a GUI session both refuse to replace a scene with unsaved changes unless
+called with `force=True`. Constants are restored after every build.
+
+**`rig_tail_matchpose_test` is a specification.** It was written before the
+matcher and fails with NOT IMPLEMENTED until `rig_tail_matchpose` exists. It
+holds the exact directions (every pair within SplineIK, IK and Float, and
+Float into Indiv FK on an unstretched pose) to 1e-3 units, 0.01° and 1e-4
+scale, there and back, at global scale 1 and 2. Two checks run without the
+matcher: every pose moves the joints by whole units on a raw switch, so a
+missing matcher cannot pass by accident, and a raw switch of an unposed rig
+does not pop. The module docstring explains why each direction is or is not
+exact.
 
 ```python
 import rig_tail_chain_test as rt_chain_test
@@ -1085,6 +1113,46 @@ The build touches this module in two places: `build_rig_tail` calls
 `curve_source_positions` to decide what the IK curve is built from.
 `curve_source_positions` always falls back to live positions.
 
+### rig_tail_meta.py (rt_meta)
+
+The rig manifest. An animator's shot references the rig under a namespace
+and never ran a build, so `rig_tail_constants` says nothing about the rig in
+front of them. The build therefore leaves one `network` node per rig part,
+`{rigname}_rigTail_meta`, that records the rig's nodes by message connection
+and its facts (modes, switch attributes, control counts, side and mirror
+partner) as plain attributes. Message connections survive namespaces,
+references and renames, where stored names would not.
+
+| Function | Purpose |
+|----------|---------|
+| `write_manifest(rigname, fk, ik)` | Create or refresh one part's manifest; `connect_rig_tail` calls it last |
+| `remove_manifest(rigname)` / `rename_manifest(old, new)` | Follow a teardown or a rig part rename |
+| `find_rigs(namespace=None)` | Every manifest in the scene, or in one namespace (`''` for the root) |
+| `find_rig(rigname, namespace=None)` | One part; raises when the name is ambiguous across namespaces |
+| `rig_from_node(node)` | The part a control or joint belongs to |
+| `RigPart` | Typed access: node lists base to tip, `mode_controls(mode)`, `mode_index(mode)`, `mode_plug()`, `mode()`, `set_mode(mode)` |
+
+Modes are recorded by kind as well as by name (`spline`, `ik`, `float`,
+`fk`), because the build gives a mode its behavior by position, so a renamed
+mode keeps its kind. `mode_plug()` returns the attribute that decides the
+mode now: `cog_ctrl.all_ikfk` while the Main Controller is built and the
+part's override follows ALL, otherwise the part's own switch.
+
+The writer imports the build modules inside its functions. The reader imports
+only `maya.cmds` and never reads `rig_tail_constants`.
+`rig_tail_meta_test.test_reader_containment` holds both rules.
+
+### rig_tail_test_fixture.py (rt_fixture)
+
+| Function | Purpose |
+|----------|---------|
+| `build_fixture(parts=('C_tail',), joints=12, ...)` | New scene, synthetic chains, a build; returns `{part: RigPart}` |
+| `isolated_constants()` | Context manager that restores every constant a build changes |
+| `guard_unsaved(force=False)` | Refuse to replace a GUI scene with unsaved changes |
+| `reset_pose(rig)` | Every free keyable channel back to its default |
+| `bn_matrices(rig)` / `compare_matrices(a, b)` | Joint world matrices, and their worst position, rotation and scale error |
+| `evaluate()` | Force the graph to evaluate |
+
 ### rig_tail_joint.py (rt_joint)
 
 Joint chain utilities.
@@ -1182,6 +1250,8 @@ main window through `get_maya_window()`.
 | `rig_tail_chain_test` | `run_math()`, `run_scene(chain='C_tail')`, `run_all()` |
 | `rig_tail_setup_test` | `run_math()`, `run_scene(base='fintail', chain='C_tail')`, `check_mirror(base='fintail')`, `check_skin(rigname='C_tail')`, `run_all()` |
 | `rig_tail_build_test` | `run_all(rigname='tail')`, `report_bend(rigparts)`, `probe(stage, rigname)`, `measure_rebuild_degradation(rigparts, rebuilds=2)`, `test_build_exclusion(rigname)`, `test_remove_rig(tolerance=0.001)`, `profile_build(...)`, `profile_cmds()` |
+| `rig_tail_meta_test` | `run_all(force=False)`, `test_manifest_contents()`, `test_rebuild_refresh()`, `test_remove_rig()`, `test_dashboard_routing()`, `test_referenced_namespaces()`, `test_reference_isolation()`, `test_reader_containment()` |
+| `rig_tail_matchpose_test` | `run_all(force=False, global_scales=(1.0, 2.0))`, `test_rest_agreement(rig)`, `test_pose_sensitivity(rig)`, `test_exact_directions(rig)`, `check_direction(rig, src, dst, seed, matcher)` |
 
 `rig_tail_build_test` also carries per-system checks (`test_matrix`,
 `test_ikfk_drive`, `test_override_routing`, `test_stretch`, `test_wave`,

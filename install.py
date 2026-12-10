@@ -218,12 +218,16 @@ import rig_tail_joint as rt_joint
 import rig_tail_math as rt_math
 import rig_tail_matrix as rt_matrix
 import rig_tail_maya as rt_maya
+import rig_tail_meta as rt_meta
 import rig_tail_mirror as rt_mirror
 import rig_tail_naming as rt_naming
 import rig_tail_qt as rt_qt
 import rig_tail_restpose as rt_rest
 import rig_tail_stretch as rt_stretch
 import rig_tail_build_test as rt_build_test
+import rig_tail_meta_test as rt_meta_test
+import rig_tail_matchpose_test as rt_matchpose_test
+import rig_tail_test_fixture as rt_fixture
 '''
 
 # rig_tail_setup ships with Chain as well as Setup, so bind it whenever the
@@ -264,6 +268,9 @@ RELOAD_TEST_BUILD = '''#rt_build_test.run_all('squid')                          
 #rt_build_test.report_bend(rt_constants.RIGPARTS)        # per-chain bend angles
 #rt_build_test.probe('after build', 'C_fintail')         # quick joint probe
 #rt_build_test.measure_rebuild_degradation(rt_constants.RIGPARTS, rebuilds=2)
+#rt_meta.find_rigs()                                     # every built tail in the scene
+#rt_meta_test.run_all()                                  # manifest tests (new scene)
+#rt_matchpose_test.run_all()                             # pose-match spec (new scene)
 '''
 
 

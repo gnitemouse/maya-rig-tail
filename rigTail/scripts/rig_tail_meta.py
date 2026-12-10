@@ -1,0 +1,543 @@
+'''
+# rig_tail_meta.py
+author: Daisy Jane @gnitemouse
+
+The rig manifest: what a built tail is made of, stored in the scene.
+
+The build knows its rig through rig_tail_constants - RIGPARTS, the joint
+caches, the control counts, the mode list - and all of that lives in the
+builder's Python session and its JSON config. An animator has neither.
+Their shot file references the rig, usually under a namespace, and their
+session never ran a build. Every tool that runs there (pose matching,
+space switching, the picker) needs another way to find the controls.
+
+So the build leaves one `network` node per rig part that answers the
+question from inside the scene. Nodes are recorded by message connection
+rather than by name, which is what makes the manifest survive a namespace,
+a reference and a rename. Facts that are not nodes (the mode list, the
+switch attribute names, the control counts) are plain attributes.
+
+Two halves with different rules:
+
+    Writer (build side): write_manifest, remove_manifest. Reads the
+        build session, so it imports the build modules - lazily, inside
+        the functions.
+    Reader (animator side): find_rigs, find_rig, rig_from_node and
+        RigPart. Reads the scene only. Nothing at module level imports a
+        rig_tail module, and nothing in the reader consults
+        rig_tail_constants, whose values in an animator's session describe
+        whatever their last config held rather than the rig in front of
+        them. rig_tail_meta_test.test_reader_containment enforces this.
+
+The manifest is rewritten at the end of every build and deleted by a full
+teardown, so it always describes the rig as last built. MANIFEST_VERSION
+goes up whenever the layout changes; a reader meeting a newer version
+refuses rather than guessing.
+
+Functions:
+    Writer:
+        write_manifest: create or refresh one rig part's manifest
+        remove_manifest: delete one rig part's manifest
+        rename_manifest: follow a rig part rename
+        manifest_name: node name of a rig part's manifest
+    Reader:
+        find_rigs: every manifest in the scene, optionally per namespace
+        find_rig: one rig part by name
+        rig_from_node: the rig part a control (or joint) belongs to
+        RigPart: typed access to one manifest
+'''
+
+import maya.cmds as cmds
+
+MANIFEST_VERSION = 1
+
+# Marker attribute: a network node carrying it is a manifest. Discovery
+# goes by this rather than by node name, so a renamed or namespaced
+# manifest is still found.
+MARKER = 'rigTailManifest'
+NAME_TEMPLATE = '{rigname}_rigTail_meta'
+
+# Mode kinds, positional like rig_tail_constants.IKFK_MODES_ALL: the build
+# maps behavior to a mode by its position, so the manifest records the
+# kind of each slot and a custom mode name never changes what it means.
+MODE_KINDS = ('spline', 'ik', 'float', 'fk')
+
+# Multi message attributes, one per list of nodes. Order within each list
+# is the build's order (base to tip), kept by the multi index.
+NODE_LISTS = (
+    'bnJoints', 'fkJoints', 'ikJoints',
+    'splineCtrls', 'ikCtrls', 'floatCtrls', 'upvecCtrls',
+    'varFkCtrls', 'indivFkCtrls',
+    'clusters', 'upvecClusters',
+)
+# Single message attributes
+NODE_SINGLES = ('cog', 'baseCtrl')
+# String attributes
+STRINGS = ('rigName', 'modes', 'modeKinds', 'switchAttr', 'resolvedAttr',
+           'overrideAttr', 'allAttr', 'side', 'mirrorPartner')
+# Integer attributes
+INTS = ('version', 'numCtrlIk', 'numCtrlFk')
+BOOLS = ('buildFk', 'buildIk', 'indivFk')
+
+
+# WRITER ===============================================================
+
+def manifest_name(rigname):
+    '''Node name of a rig part's manifest.'''
+    return NAME_TEMPLATE.format(rigname=rigname)
+
+
+def _ensure_attrs(node):
+    if not cmds.attributeQuery(MARKER, n=node, ex=True):
+        cmds.addAttr(node, ln=MARKER, at='bool', dv=True)
+    for attr in NODE_LISTS:
+        if not cmds.attributeQuery(attr, n=node, ex=True):
+            cmds.addAttr(node, ln=attr, at='message', multi=True,
+                         indexMatters=True)
+    for attr in NODE_SINGLES:
+        if not cmds.attributeQuery(attr, n=node, ex=True):
+            cmds.addAttr(node, ln=attr, at='message')
+    for attr in STRINGS:
+        if not cmds.attributeQuery(attr, n=node, ex=True):
+            cmds.addAttr(node, ln=attr, dt='string')
+    for attr in INTS:
+        if not cmds.attributeQuery(attr, n=node, ex=True):
+            cmds.addAttr(node, ln=attr, at='long')
+    for attr in BOOLS:
+        if not cmds.attributeQuery(attr, n=node, ex=True):
+            cmds.addAttr(node, ln=attr, at='bool')
+
+
+def _clear_connections(node):
+    '''Drop every recorded node, so a rebuild cannot leave a stale index.'''
+    for attr in NODE_LISTS:
+        for i in cmds.getAttr(f'{node}.{attr}', multiIndices=True) or []:
+            cmds.removeMultiInstance(f'{node}.{attr}[{i}]', b=True)
+    for attr in NODE_SINGLES:
+        for src in cmds.listConnections(f'{node}.{attr}', s=True, d=False,
+                                        p=True) or []:
+            cmds.disconnectAttr(src, f'{node}.{attr}')
+
+
+def _record(node, attr, nodes):
+    '''Connect each existing node's message into node.attr[i], in order.'''
+    for i, item in enumerate(n for n in nodes if n and cmds.objExists(n)):
+        cmds.connectAttr(f'{item}.message', f'{node}.{attr}[{i}]', f=True)
+
+
+def write_manifest(rigname, fk, ik):
+    '''
+    Create or refresh one rig part's manifest. Runs at the end of the
+    connect phase, when every node it records exists and carries its
+    final name.
+
+    The node is reused across rebuilds, so anything another tool hangs on
+    it survives, but every recorded connection is cleared and rewritten:
+    a rebuild that changed a control count must not leave the old count's
+    last controls listed.
+
+    Arguments
+        rigname (str): Rig part name
+        fk (bool): FK was built
+        ik (bool): IK was built
+
+    Return
+        str: the manifest node
+    '''
+    import rig_tail_constants as rt_constants
+    import rig_tail_naming as rt_naming
+    import rig_tail_control as rt_control
+    import rig_tail_ctrlall as rt_ctrlall
+
+    node = manifest_name(rigname)
+    if not cmds.objExists(node):
+        node = cmds.createNode('network', n=node, ss=True)
+    _ensure_attrs(node)
+    _clear_connections(node)
+
+    cog = rt_naming.fstr('', rt_constants.COG_CTRL)
+    basectrl = rt_naming.fstr(rigname, rt_constants.BASECTRL)
+    for attr, target in (('cog', cog), ('baseCtrl', basectrl)):
+        if cmds.objExists(target):
+            cmds.connectAttr(f'{target}.message', f'{node}.{attr}', f=True)
+
+    _record(node, 'bnJoints', rt_constants.JOINTS_BN.get(rigname, []))
+    _record(node, 'fkJoints', rt_constants.JOINTS_FK.get(rigname, []) if fk else [])
+    _record(node, 'ikJoints', rt_constants.JOINTS_IK.get(rigname, []) if ik else [])
+
+    if ik:
+        controls, _ = rt_control.get_controls_ik(rigname)
+        _record(node, 'splineCtrls', controls['spline'])
+        _record(node, 'ikCtrls', controls['ik'])
+        _record(node, 'floatCtrls', controls['float'])
+        _record(node, 'upvecCtrls', controls['upvec'])
+        _record(node, 'clusters', [
+            rt_naming.fstr(rigname, rt_constants.CLUSTER_HANDLE,
+                           rt_constants.TYPE_IK, NN)
+            for NN in range(1, rt_constants.NUM_CTRL_IK + 1)])
+        _record(node, 'upvecClusters', [
+            rt_naming.fstr(rigname, rt_constants.CLUSTER_UPV_HANDLE,
+                           rt_constants.TYPE_IK, TAG=tag)
+            for tag in ('base', 'end')])
+    if fk:
+        # The variable-FK controls carry no type prefix and count from 1;
+        # the per-joint ones carry FK and count from 0, one per joint
+        _record(node, 'varFkCtrls', [
+            rt_naming.fstr(rigname, rt_constants.CONTROL, '', NN)
+            for NN in range(1, rt_constants.NUM_CTRL_FK + 1)])
+        if rt_constants.INDIV_FK:
+            _record(node, 'indivFkCtrls', [
+                rt_naming.fstr(rigname, rt_constants.CONTROL,
+                               rt_constants.TYPE_FK, i)
+                for i in range(len(rt_constants.JOINTS_FK.get(rigname, [])))])
+
+    # The switch only exists when IK was built; an FK-only rig has one mode
+    modes = list(rt_constants.IKFK_MODES) if ik else []
+    switch = rt_naming.fstr(rigname, rt_constants.IKFK)
+    resolved = rt_naming.fstr(rigname, rt_constants.IKFK_RESOLVED)
+    override = rt_naming.fstr(rigname, rt_constants.OVERRIDE)
+    all_ikfk = rt_ctrlall.all_attr('ikfk')
+
+    def on_cog(attr):
+        return attr if (cmds.objExists(cog)
+                        and cmds.attributeQuery(attr, n=cog, ex=True)) else ''
+
+    partner, side = '', ''
+    pairs, _ = rt_naming.find_mirror_pairs(rt_constants.RIGPARTS)
+    for a, b in pairs:
+        if rigname in (a, b):
+            partner = b if rigname == a else a
+    m = rt_naming.SIDE_RE.match(rigname)
+    if m:
+        side = m.group(1).upper()
+
+    strings = {
+        'rigName': rigname,
+        'modes': ':'.join(modes),
+        'modeKinds': ':'.join(MODE_KINDS[:len(modes)]),
+        'switchAttr': on_cog(switch),
+        'resolvedAttr': on_cog(resolved),
+        'overrideAttr': on_cog(override),
+        'allAttr': on_cog(all_ikfk),
+        'side': side,
+        'mirrorPartner': partner,
+    }
+    for attr, value in strings.items():
+        cmds.setAttr(f'{node}.{attr}', value, type='string')
+    ints = {'version': MANIFEST_VERSION,
+            'numCtrlIk': rt_constants.NUM_CTRL_IK if ik else 0,
+            'numCtrlFk': rt_constants.NUM_CTRL_FK if fk else 0}
+    for attr, value in ints.items():
+        cmds.setAttr(f'{node}.{attr}', value)
+    bools = {'buildFk': bool(fk), 'buildIk': bool(ik),
+             'indivFk': bool(fk and rt_constants.INDIV_FK)}
+    for attr, value in bools.items():
+        cmds.setAttr(f'{node}.{attr}', value)
+    return node
+
+
+def remove_manifest(rigname):
+    '''
+    Delete one rig part's manifest. Called from the full teardown, so a
+    torn-down part is never described by a manifest pointing at nothing.
+    '''
+    node = manifest_name(rigname)
+    if cmds.objExists(node):
+        cmds.delete(node)
+
+
+def rename_manifest(old, new):
+    '''
+    Bring a manifest's rigName in step after rig_tail_cleanup.rename_rigpart
+    has renamed its node. The node name follows the rename on its own; the
+    string attribute does not.
+    '''
+    node = manifest_name(new)
+    if cmds.objExists(node) and cmds.attributeQuery('rigName', n=node, ex=True):
+        if cmds.getAttr(f'{node}.rigName') == old:
+            cmds.setAttr(f'{node}.rigName', new, type='string')
+
+
+# READER ===============================================================
+
+def _is_manifest(node):
+    return (cmds.objExists(node) and cmds.nodeType(node) == 'network'
+            and cmds.attributeQuery(MARKER, n=node, ex=True))
+
+
+def _namespace(node):
+    '''The namespace a node sits in, '' for the root namespace.'''
+    leaf = node.split('|')[-1]
+    return leaf.rpartition(':')[0]
+
+
+def find_rigs(namespace=None):
+    '''
+    Every rig part manifest in the scene.
+
+    Arguments
+        namespace (str): Only manifests in this namespace ('' for the root
+            namespace); None for every namespace
+
+    Return
+        list: RigPart per manifest, sorted by namespace then rig name
+    '''
+    rigs = [RigPart(n) for n in cmds.ls(type='network') or []
+            if cmds.attributeQuery(MARKER, n=n, ex=True)]
+    if namespace is not None:
+        namespace = namespace.strip(':')
+        rigs = [r for r in rigs if r.namespace == namespace]
+    return sorted(rigs, key=lambda r: (r.namespace, r.rigname))
+
+
+def find_rig(rigname, namespace=None):
+    '''
+    One rig part by its name.
+
+    Arguments
+        rigname (str): Rig part name as it was built ('C_tail')
+        namespace (str): Namespace to look in; None accepts any, as long as
+            only one namespace holds that rig part
+
+    Return
+        RigPart or None
+
+    Raises
+        ValueError: the rig part exists in more than one namespace and none
+            was named - two referenced characters each with a 'C_tail'
+    '''
+    matches = [r for r in find_rigs(namespace) if r.rigname == rigname]
+    if len(matches) > 1:
+        spaces = ', '.join(repr(r.namespace) for r in matches)
+        raise ValueError(f"'{rigname}' is in several namespaces ({spaces}); "
+                         f'name one')
+    return matches[0] if matches else None
+
+
+def rig_from_node(node):
+    '''
+    The rig part a node belongs to: any control, joint or cluster the
+    manifest records, or the manifest itself.
+
+    Return
+        RigPart or None
+    '''
+    if not cmds.objExists(node):
+        return None
+    if _is_manifest(node):
+        return RigPart(node)
+    for dst in cmds.listConnections(f'{node}.message', s=False, d=True,
+                                    type='network') or []:
+        if _is_manifest(dst):
+            return RigPart(dst)
+    return None
+
+
+class RigPart(object):
+    '''
+    One rig part as its manifest describes it.
+
+    Every accessor reads the scene when called, so a RigPart held across a
+    rebuild still answers with the rebuilt rig.
+    '''
+
+    def __init__(self, node):
+        if not _is_manifest(node):
+            raise ValueError(f"'{node}' is not a rig tail manifest")
+        version = cmds.getAttr(f'{node}.version')
+        if version > MANIFEST_VERSION:
+            raise ValueError(
+                f"'{node}' was written by a newer rig tail (manifest "
+                f'version {version}, this reader knows {MANIFEST_VERSION})')
+        self.node = node
+
+    def __repr__(self):
+        return f'RigPart({self.node!r})'
+
+    def __eq__(self, other):
+        return isinstance(other, RigPart) and other.node == self.node
+
+    def __hash__(self):
+        return hash(self.node)
+
+    # Plain values ---------------------------------------------------------
+
+    def _str(self, attr):
+        return cmds.getAttr(f'{self.node}.{attr}') or ''
+
+    @property
+    def namespace(self):
+        return _namespace(self.node)
+
+    @property
+    def rigname(self):
+        return self._str('rigName')
+
+    @property
+    def version(self):
+        return cmds.getAttr(f'{self.node}.version')
+
+    @property
+    def modes(self):
+        '''Mode names in switch order, [] for an FK-only rig.'''
+        value = self._str('modes')
+        return value.split(':') if value else []
+
+    @property
+    def mode_kinds(self):
+        '''What each mode is ('spline', 'ik', 'float', 'fk'), in switch order.'''
+        value = self._str('modeKinds')
+        return value.split(':') if value else []
+
+    @property
+    def build_fk(self):
+        return bool(cmds.getAttr(f'{self.node}.buildFk'))
+
+    @property
+    def build_ik(self):
+        return bool(cmds.getAttr(f'{self.node}.buildIk'))
+
+    @property
+    def indiv_fk(self):
+        return bool(cmds.getAttr(f'{self.node}.indivFk'))
+
+    @property
+    def num_ctrl_ik(self):
+        return cmds.getAttr(f'{self.node}.numCtrlIk')
+
+    @property
+    def num_ctrl_fk(self):
+        return cmds.getAttr(f'{self.node}.numCtrlFk')
+
+    @property
+    def side(self):
+        return self._str('side')
+
+    @property
+    def mirror_partner(self):
+        '''The partner side's RigPart in the same namespace, or None.'''
+        name = self._str('mirrorPartner')
+        return find_rig(name, self.namespace) if name else None
+
+    # Nodes ----------------------------------------------------------------
+
+    def nodes(self, attr):
+        '''The nodes recorded under one list attribute, in build order.'''
+        out = []
+        for i in cmds.getAttr(f'{self.node}.{attr}', multiIndices=True) or []:
+            src = cmds.listConnections(f'{self.node}.{attr}[{i}]', s=True,
+                                       d=False) or []
+            if src:
+                out.append(src[0])
+        return out
+
+    def single(self, attr):
+        src = cmds.listConnections(f'{self.node}.{attr}', s=True, d=False) or []
+        return src[0] if src else None
+
+    cog = property(lambda self: self.single('cog'))
+    basectrl = property(lambda self: self.single('baseCtrl'))
+    bn_joints = property(lambda self: self.nodes('bnJoints'))
+    fk_joints = property(lambda self: self.nodes('fkJoints'))
+    ik_joints = property(lambda self: self.nodes('ikJoints'))
+    spline_ctrls = property(lambda self: self.nodes('splineCtrls'))
+    ik_ctrls = property(lambda self: self.nodes('ikCtrls'))
+    float_ctrls = property(lambda self: self.nodes('floatCtrls'))
+    upvec_ctrls = property(lambda self: self.nodes('upvecCtrls'))
+    varfk_ctrls = property(lambda self: self.nodes('varFkCtrls'))
+    indivfk_ctrls = property(lambda self: self.nodes('indivFkCtrls'))
+    clusters = property(lambda self: self.nodes('clusters'))
+    upvec_clusters = property(lambda self: self.nodes('upvecClusters'))
+
+    def mode_controls(self, mode):
+        '''
+        The controls an animator poses in one mode. The up-vector pair is
+        shared by every IK mode and listed with each of them.
+
+        Arguments
+            mode (int or str): Mode index, name or kind
+        '''
+        kind = self.mode_kinds[self.mode_index(mode)] if self.modes else 'fk'
+        if kind == 'fk':
+            return self.varfk_ctrls + self.indivfk_ctrls
+        lists = {'spline': self.spline_ctrls, 'ik': self.ik_ctrls,
+                 'float': self.float_ctrls}
+        return lists[kind] + self.upvec_ctrls
+
+    def controls(self):
+        '''Every animator control of this rig part, base control first.'''
+        out = [self.basectrl] if self.basectrl else []
+        for attr in ('splineCtrls', 'ikCtrls', 'floatCtrls', 'upvecCtrls',
+                     'varFkCtrls', 'indivFkCtrls'):
+            out.extend(self.nodes(attr))
+        return out
+
+    # Mode -----------------------------------------------------------------
+
+    def mode_index(self, mode):
+        '''
+        Index of a mode given as an index, a mode name or a mode kind.
+
+        Raises
+            ValueError: no such mode on this rig
+        '''
+        modes, kinds = self.modes, self.mode_kinds
+        if isinstance(mode, int) and not isinstance(mode, bool):
+            if 0 <= mode < len(modes):
+                return mode
+        elif isinstance(mode, str):
+            key = mode.strip().lower()
+            for i, (name, kind) in enumerate(zip(modes, kinds)):
+                if key in (name.lower(), kind):
+                    return i
+        raise ValueError(f'{self.rigname}: no mode {mode!r} in {modes}')
+
+    def _cog_plug(self, attr_slot):
+        attr = self._str(attr_slot)
+        cog = self.cog
+        if not (attr and cog and cmds.attributeQuery(attr, n=cog, ex=True)):
+            return None
+        return f'{cog}.{attr}'
+
+    def mode_plug(self):
+        '''
+        The plug that decides this tail's mode right now, which is the one
+        to write to switch it.
+
+        With the Main Controller dashboard, a tail whose override flag reads
+        Cog follows the ALL switch, and writing ALL switches every tail that
+        follows it. Without the dashboard, or with the flag on Basectrl, it
+        is the tail's own switch on the cog.
+
+        Return
+            str or None: None for an FK-only rig, which has no switch
+        '''
+        own = self._cog_plug('switchAttr')
+        override = self._cog_plug('overrideAttr')
+        all_plug = self._cog_plug('allAttr')
+        if override and all_plug and self._cog_plug('resolvedAttr'):
+            # OVERRIDE_ENUM 'Cog:Basectrl': 0 follows ALL, 1 uses its own
+            if cmds.getAttr(override) == 0:
+                return all_plug
+        return own
+
+    def mode(self):
+        '''
+        The mode the rig is in, as the joints see it: the resolved driver
+        when the dashboard built one, the tail's own switch otherwise.
+
+        Return
+            int or None: None for an FK-only rig
+        '''
+        plug = self._cog_plug('resolvedAttr') or self._cog_plug('switchAttr')
+        return int(round(cmds.getAttr(plug))) if plug else None
+
+    def set_mode(self, mode):
+        '''
+        Switch the mode with no matching: the raw switch, as the channel box
+        does it. Pose matching lives in rig_tail_matchpose.
+        '''
+        plug = self.mode_plug()
+        if plug is None:
+            raise ValueError(f'{self.rigname}: FK-only rig has no mode switch')
+        cmds.setAttr(plug, self.mode_index(mode))

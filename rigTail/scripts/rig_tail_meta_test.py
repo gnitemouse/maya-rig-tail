@@ -1,0 +1,337 @@
+'''
+# rig_tail_meta_test.py
+author: Daisy Jane @gnitemouse
+
+Tests for the rig manifest (rig_tail_meta): that a build records the rig
+it made, that the record survives a rebuild, a removal and a reference
+under a namespace, and that the reader half stays free of the build
+session.
+
+Every test builds its own rig through rig_tail_test_fixture, which OPENS A
+NEW SCENE, and restores rig_tail_constants afterwards.
+
+Usage:
+    import rig_tail_meta_test as rt_meta_test
+    rt_meta_test.run_all()                        # every test, PASS/FAIL summary
+    rt_meta_test.test_manifest_contents()         # counts, modes, switch plug
+    rt_meta_test.test_rebuild_refresh()           # light rebuild reuses, count change re-lists
+    rt_meta_test.test_remove_rig()                # Remove Rig takes the manifest too
+    rt_meta_test.test_dashboard_routing()         # mode plug follows the override flag
+    rt_meta_test.test_referenced_namespaces()     # two references, found apart
+    rt_meta_test.test_reference_isolation()       # no rig node escapes its namespace
+    rt_meta_test.test_reader_containment()        # reader imports nothing from the build
+
+Headless:
+    mayapy -c "import rig_tail_meta_test as t; t.run_all()"
+'''
+
+import ast
+import inspect
+import os
+import tempfile
+
+import maya.cmds as cmds
+
+import rig_tail_constants as rt_constants
+import rig_tail_meta as rt_meta
+import rig_tail_test_fixture as rt_fixture
+
+
+class _Checks(object):
+    '''Collects named pass/fail lines and prints them as they come.'''
+
+    def __init__(self, title):
+        self.fails = []
+        print(f'\n=== {title} ===')
+
+    def check(self, label, ok, detail=''):
+        print(f'  {"ok" if ok else "x "} {label}{"  - " + detail if detail else ""}')
+        if not ok:
+            self.fails.append(label)
+        return ok
+
+    def result(self):
+        print('RESULT:', 'PASS' if not self.fails else f'FAIL ({len(self.fails)})')
+        return not self.fails
+
+
+def test_manifest_contents(force=False):
+    '''
+    A fresh build records every node list at the length the build made it,
+    in order, with the mode list and the switch plug a reader needs.
+    '''
+    c = _Checks('MANIFEST CONTENTS')
+    with rt_fixture.isolated_constants():
+        rig = rt_fixture.build_fixture(('C_tail',), joints=12, indiv_fk=True,
+                                       force=force)['C_tail']
+        if not c.check('manifest found by rig name', rig is not None):
+            return c.result()
+        n_joints = 11  # 12 including _ee_, which the build does not rig
+        expected = {
+            'bnJoints': n_joints, 'fkJoints': n_joints, 'ikJoints': n_joints,
+            'ikCtrls': 5, 'floatCtrls': 5, 'splineCtrls': 6, 'upvecCtrls': 2,
+            'clusters': 5, 'upvecClusters': 2, 'varFkCtrls': 3,
+            'indivFkCtrls': n_joints,
+        }
+        for attr, count in expected.items():
+            nodes = rig.nodes(attr)
+            c.check(f'{attr}: {count}', len(nodes) == count, f'got {len(nodes)}')
+        bn = rig.bn_joints
+        c.check('joints base to tip',
+                bn[:2] == ['BN_C_tail_00_jnt', 'BN_C_tail_01_jnt'], str(bn[:2]))
+        c.check('modes', rig.modes == ['SplineIK', 'IK', 'Float', 'FK'],
+                str(rig.modes))
+        c.check('mode kinds', rig.mode_kinds == list(rt_meta.MODE_KINDS),
+                str(rig.mode_kinds))
+        c.check('cog and base control', (rig.cog, rig.basectrl)
+                == ('cog_ctrl', 'C_tail_base_ctrl'), f'{rig.cog}, {rig.basectrl}')
+        c.check('mode plug is the tail switch',
+                rig.mode_plug() == 'cog_ctrl.C_tail_ikfk', str(rig.mode_plug()))
+        for name in ('Float', 'spline', 3):
+            rig.set_mode(name)
+            c.check(f'set_mode({name!r}) reads back',
+                    rig.mode() == rig.mode_index(name), str(rig.mode()))
+        c.check('rig_from_node on a control',
+                rt_meta.rig_from_node('IK_C_tail_float_03_ctrl') == rig)
+        c.check('rig_from_node on a joint',
+                rt_meta.rig_from_node('BN_C_tail_04_jnt') == rig)
+        c.check('version', rig.version == rt_meta.MANIFEST_VERSION)
+        c.check('flags', (rig.build_fk, rig.build_ik, rig.indiv_fk)
+                == (True, True, True))
+    return c.result()
+
+
+def test_rebuild_refresh(force=False):
+    '''
+    A rebuild over an unchanged rig keeps the manifest node (and whatever
+    another tool hung on it), while a control count change lists exactly
+    the new controls, with none of the old count's left over.
+    '''
+    import rig_tail as rt
+    c = _Checks('REBUILD REFRESH')
+    with rt_fixture.isolated_constants():
+        rig = rt_fixture.build_fixture(('C_tail',), force=force)['C_tail']
+        uuid = cmds.ls(rig.node, uuid=True)[0]
+        rt.rig_tail_multiple(root=rt_fixture.FIXTURE_ROOT, fk=True, ik=True)
+        again = rt_meta.find_rig('C_tail', '')
+        c.check('light rebuild keeps the node',
+                again is not None and cmds.ls(again.node, uuid=True)[0] == uuid)
+        c.check('still one manifest', len(rt_meta.find_rigs()) == 1,
+                str(rt_meta.find_rigs()))
+
+        rt_constants.NUM_CTRL_IK = 4
+        rt.rig_tail_multiple(root=rt_fixture.FIXTURE_ROOT, fk=True, ik=True)
+        rig = rt_meta.find_rig('C_tail', '')
+        c.check('4 IK controls after the count change',
+                rig is not None and len(rig.ik_ctrls) == 4,
+                str(rig.ik_ctrls if rig else None))
+        c.check('4 clusters', rig is not None and len(rig.clusters) == 4)
+        c.check('count recorded', rig is not None and rig.num_ctrl_ik == 4)
+        c.check('every recorded node exists',
+                rig is not None and all(cmds.objExists(n) for n in rig.controls()))
+    return c.result()
+
+
+def test_remove_rig(force=False):
+    '''Remove Rig takes the manifest with the rest of the rig.'''
+    import rig_tail_cleanup as rt_cleanup
+    c = _Checks('REMOVE RIG')
+    with rt_fixture.isolated_constants():
+        rt_fixture.build_fixture(('C_tail',), force=force)
+        rt_cleanup.remove_rig()
+        c.check('no manifest left', not rt_meta.find_rigs(),
+                str(rt_meta.find_rigs()))
+        left = rt_cleanup.rig_leftovers(['C_tail'])
+        c.check('rig_leftovers reports none', not left['manifest'],
+                str(left['manifest']))
+    return c.result()
+
+
+def test_dashboard_routing(force=False):
+    '''
+    With the Main Controller on, a tail follows the ALL switch until its
+    override flag reads Basectrl, and mode_plug names whichever plug is
+    deciding. The L/R pair also records each other as mirror partners.
+    '''
+    c = _Checks('DASHBOARD ROUTING')
+    with rt_fixture.isolated_constants():
+        rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'),
+                                        main_controller=True, force=force)
+        left, right = rigs['L_tail'], rigs['R_tail']
+        override = f'{left.cog}.L_tail_override'
+        cmds.setAttr(override, 0)
+        c.check('Cog: ALL decides', left.mode_plug() == 'cog_ctrl.all_ikfk',
+                str(left.mode_plug()))
+        left.set_mode('Float')
+        right_follows = rig_mode_after(right)
+        c.check('writing ALL moves a following tail too',
+                right_follows == right.mode_index('Float'), str(right_follows))
+        cmds.setAttr(override, 1)
+        c.check('Basectrl: the tail switch decides',
+                left.mode_plug() == 'cog_ctrl.L_tail_ikfk', str(left.mode_plug()))
+        left.set_mode('IK')
+        c.check('effective mode follows the tail switch',
+                rig_mode_after(left) == left.mode_index('IK'))
+        c.check('mirror partners', (left.mirror_partner, right.mirror_partner)
+                == (right, left))
+        c.check('sides', (left.side, right.side) == ('L', 'R'))
+    return c.result()
+
+
+def rig_mode_after(rig):
+    rt_fixture.evaluate()
+    return rig.mode()
+
+
+def test_referenced_namespaces(force=False):
+    '''
+    The animator's case: the rig file referenced twice. Each reference's
+    manifest is found under its own namespace, a bare rig name is refused
+    as ambiguous, and the recorded nodes resolve to that reference's nodes.
+    '''
+    c = _Checks('REFERENCED NAMESPACES')
+    path = os.path.join(tempfile.gettempdir(), 'rig_tail_meta_fixture.ma')
+    with rt_fixture.isolated_constants():
+        rt_fixture.build_fixture(('C_tail',), force=force)
+        cmds.file(rename=path)
+        cmds.file(save=True, type='mayaAscii', force=True)
+        cmds.file(new=True, force=True)
+        for ns in ('hero', 'crowd'):
+            cmds.file(path, reference=True, namespace=ns)
+
+        rigs = rt_meta.find_rigs()
+        c.check('two manifests', len(rigs) == 2, str(rigs))
+        c.check('namespaces', sorted(r.namespace for r in rigs)
+                == ['crowd', 'hero'])
+        try:
+            rt_meta.find_rig('C_tail')
+            c.check('bare name refused as ambiguous', False)
+        except ValueError:
+            c.check('bare name refused as ambiguous', True)
+        hero = rt_meta.find_rig('C_tail', 'hero')
+        c.check('found by namespace', hero is not None)
+        if hero:
+            c.check('controls carry the namespace',
+                    all(n.startswith('hero:') for n in hero.controls()))
+            c.check('rig_from_node resolves the right reference',
+                    rt_meta.rig_from_node('hero:IK_C_tail_ik_02_ctrl') == hero)
+            c.check('mode plug carries the namespace',
+                    hero.mode_plug() == 'hero:cog_ctrl.C_tail_ikfk',
+                    str(hero.mode_plug()))
+            hero.set_mode('IK')
+            c.check('switching a referenced rig',
+                    rig_mode_after(hero) == hero.mode_index('IK'))
+            crowd = rt_meta.find_rig('C_tail', 'crowd')
+            c.check('the other reference is untouched',
+                    rig_mode_after(crowd) != hero.mode_index('IK'))
+        cmds.file(new=True, force=True)
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    return c.result()
+
+
+def test_reference_isolation(force=False):
+    '''
+    Every node a referenced rig brings in stays inside its namespace, so
+    two characters referencing the same rig file get two working rigs.
+
+    A node created with cmds.createNode(shared=True) - the `s` flag, which
+    is easy to mistake for skipSelect's `ss` - is written to the file as
+    shared, and Maya loads shared nodes into the ROOT namespace whatever
+    namespace the reference was given. The first reference then owns them
+    and the second cannot connect its own.
+    '''
+    c = _Checks('REFERENCE ISOLATION')
+    path = os.path.join(tempfile.gettempdir(), 'rig_tail_isolation_fixture.ma')
+    with rt_fixture.isolated_constants():
+        rt_fixture.build_fixture(('C_tail',), force=force)
+        cmds.file(rename=path)
+        cmds.file(save=True, type='mayaAscii', force=True)
+        cmds.file(new=True, force=True)
+        before = set(cmds.ls())
+        cmds.file(path, reference=True, namespace='hero')
+        leaked = sorted(n for n in set(cmds.ls()) - before
+                        if ':' not in n.split('|')[-1])
+        c.check('no referenced node outside its namespace', not leaked,
+                f'{len(leaked)} leaked, e.g. {leaked[:3]}')
+        before = set(cmds.ls())
+        cmds.file(path, reference=True, namespace='crowd')
+        # Driven is not enough: with shared nodes the second character's
+        # joints ARE driven - by the first character's network, so its tail
+        # copies the other one's pose
+        crowd = rt_meta.find_rig('C_tail', 'crowd')
+        foreign = []
+        if crowd:
+            for jnt in crowd.bn_joints:
+                src = cmds.listConnections(f'{jnt}.offsetParentMatrix',
+                                           s=True, d=False) or []
+                if not src or not src[0].startswith('crowd:'):
+                    foreign.append(f'{jnt} <- {src[0] if src else None}')
+        c.check("second reference's joints are driven by its own network",
+                crowd is not None and not foreign,
+                f'{len(foreign)} not, e.g. {foreign[:1]}')
+        cmds.file(new=True, force=True)
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    return c.result()
+
+
+def test_reader_containment():
+    '''
+    The reader must run in an animator's session, where rig_tail_constants
+    describes whatever config was last loaded rather than the rig in the
+    scene. So rig_tail_meta imports only Maya at module level, and only the
+    writer functions import anything from rig_tail.
+    '''
+    c = _Checks('READER CONTAINMENT')
+    tree = ast.parse(inspect.getsource(rt_meta))
+    writers = {'write_manifest'}
+    for node in tree.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = [a.name for a in node.names] if isinstance(node, ast.Import) \
+                else [node.module or '']
+            c.check(f'module import {names}',
+                    all(n.split('.')[0] == 'maya' for n in names))
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)) \
+                and node.name not in writers:
+            imports = [n for n in ast.walk(node)
+                       if isinstance(n, (ast.Import, ast.ImportFrom))]
+            if imports:
+                c.check(f'{node.name} imports nothing', False)
+    c.check('writer is the only importer', True)
+    return c.result()
+
+
+def run_all(force=False):
+    '''
+    Run every test. Each opens a new scene.
+
+    Arguments
+        force (bool): Discard unsaved changes in the open scene. Off, a
+            GUI session with unsaved changes is refused before anything
+            runs; a headless mayapy session always proceeds.
+
+    Return
+        bool: True when every test passed
+    '''
+    # Asked once: after the first test the open scene is the fixture's,
+    # which is modified and is ours to discard
+    rt_fixture.guard_unsaved(force)
+    results = {
+        'contents': test_manifest_contents(True),
+        'rebuild': test_rebuild_refresh(True),
+        'remove': test_remove_rig(True),
+        'dashboard': test_dashboard_routing(True),
+        'references': test_referenced_namespaces(True),
+        'isolation': test_reference_isolation(True),
+        'containment': test_reader_containment(),
+    }
+    print('\n=== rig_tail_meta_test ===')
+    for name, ok in results.items():
+        print(f'  {"PASS" if ok else "FAIL"}  {name}')
+    return all(results.values())

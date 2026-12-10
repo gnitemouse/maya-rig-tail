@@ -1,0 +1,410 @@
+'''
+# rig_tail_matchpose_test.py
+author: Daisy Jane @gnitemouse
+
+The specification for pose matching, written before the matcher.
+
+A mode switch on this rig is a hard enum: set-driven keys snap the
+cluster constraints and the BN blend at whole values, so a posed tail
+pops onto whatever the new mode's controls hold. Match and switch is the
+promise that it does not: pose the controls of the mode being switched to
+so the joints stay where they are, then switch.
+
+This module holds rig_tail_matchpose to that promise for the directions
+where it can be kept exactly. It expects one function:
+
+    rig_tail_matchpose.match_and_switch(rig, mode)
+        rig   rig_tail_meta.RigPart
+        mode  target mode, as an index, a mode name or a mode kind
+        Poses the target mode's controls to hold the current BN pose, then
+        switches through rig.mode_plug().
+
+Until that module exists every case reports NOT IMPLEMENTED and fails.
+The checks that do not need it (rest agreement, the sensitivity of the
+poses) run now.
+
+EXACT DIRECTIONS
+
+    IK family: every ordered pair of SplineIK, IK and Float.
+        All three drive the same clusters through per-mode constraints,
+        so the curve - and with it every joint - is fixed by where the
+        clusters sit and how the two up-vector controls are oriented.
+        A matcher that reproduces those reproduces the pose. Into SplineIK
+        this holds only while NUM_CTRL_IK is 5, where its five main
+        controls map one to one onto the clusters; at any other count the
+        target has fewer controls than the curve has clusters, which makes
+        it a fit. Cases into SplineIK are skipped then, not failed.
+
+    Float -> FK, with Indiv FK built.
+        Per-joint FK controls can hold any joint orientation, and joint
+        positions follow from orientations and bone lengths, so the match
+        is exact while the two modes agree on bone length and on the root.
+        The pose is therefore built to keep them agreeing: the first
+        Float control stays at rest (FK cannot move the root joint) and
+        the curve is held at its rest length (FK takes its length from the
+        stretch dial and its thickness from the IK ratio, so a stretched
+        IK pose has no exact FK counterpart). Shared dials are left at
+        zero, since FK's twist and offset are approximations of IK's.
+
+    Anything into variable FK, and FK -> IK, are fits, not solves. They
+    belong in a separate approximate suite with an error budget.
+
+TOLERANCES
+
+    POS_TOL    1e-3 scene units   joint world positions
+    ROT_TOL    0.01 degrees       joint world orientations
+    SCALE_TOL  1e-4               joint axis lengths (squash)
+    CTRL_TOL   1e-4               control channel values on a round trip
+
+    An exact match has no floor to stand on but float noise: the matcher
+    places controls from where the joints ARE, so how far the modes
+    disagree at rest drops out. That disagreement is a separate question,
+    the pop an animator sees on a raw switch of an unposed rig, and
+    test_rest_agreement bounds it on its own looser scale (REST_POS,
+    REST_ROT): on the fixture it is about 3e-3 units and 0.09 degrees,
+    because SplineIK's controls rest on joints rather than on clusters and
+    FK rests on joints the IK spline only approximates.
+
+    The poses move the joints by whole units when switched without
+    matching (test_pose_sensitivity), three orders of magnitude over
+    POS_TOL, so a missing or broken matcher cannot pass by accident.
+
+ROUND TRIP
+
+    Each IK-family case matches there and back and checks the joints again.
+    Control values are compared on return only when the source is Float:
+    Float's translates are fixed by the cluster positions, whereas an IK or
+    SplineIK control's rotation can be a free choice (it moves nothing but
+    children the matcher places in world space anyway), so a matcher may
+    legitimately return different, equivalent values.
+
+Usage:
+    import rig_tail_matchpose_test as rt_matchpose_test
+    rt_matchpose_test.run_all()               # fixture build, every check (new scene)
+    rt_matchpose_test.test_rest_agreement(rig)  # on a RigPart from rig_tail_meta
+    rt_matchpose_test.test_pose_sensitivity(rig)
+    rt_matchpose_test.test_exact_directions(rig)
+
+Headless:
+    mayapy -c "import rig_tail_matchpose_test as t; t.run_all()"
+'''
+
+import itertools
+import random
+
+import maya.cmds as cmds
+
+import rig_tail_meta as rt_meta
+import rig_tail_test_fixture as rt_fixture
+
+POS_TOL = 1e-3
+ROT_TOL = 0.01
+SCALE_TOL = 1e-4
+CTRL_TOL = 1e-4
+
+# Raw-switch disagreement at rest that still reads as no pop: a tenth of a
+# millimetre and half a degree, in a centimetre scene
+REST_POS = 1e-2
+REST_ROT = 0.5
+
+# A pose that a raw switch moves by less than this much is too small to
+# tell a working matcher from a missing one
+SENSITIVITY = 10 * POS_TOL
+
+SEEDS = (1, 2, 3)
+IK_FAMILY = ('spline', 'ik', 'float')
+
+
+def _matcher():
+    try:
+        import rig_tail_matchpose
+        return rig_tail_matchpose
+    except ImportError:
+        return None
+
+
+def _within(err):
+    return (err['pos'] <= POS_TOL and err['rot'] <= ROT_TOL
+            and err['scale'] <= SCALE_TOL)
+
+
+def _fmt(err):
+    return f"pos {err['pos']:.2e}  rot {err['rot']:.2e}  scale {err['scale']:.2e}"
+
+
+# POSES ================================================================
+
+def _segment(rig):
+    pts = [cmds.xform(j, q=True, ws=True, t=True) for j in rig.bn_joints]
+    total = sum(sum((b[i] - a[i]) ** 2 for i in range(3)) ** 0.5
+                for a, b in zip(pts, pts[1:]))
+    return total / max(len(pts) - 1, 1)
+
+
+def _jitter(ctrl, rng, move, turn):
+    '''Random values on a control's own keyable translate and rotate.'''
+    for attr in cmds.listAttr(ctrl, k=True) or []:
+        plug = f'{ctrl}.{attr}'
+        if cmds.getAttr(plug, lock=True):
+            continue
+        if attr.startswith('translate') and move:
+            cmds.setAttr(plug, rng.uniform(-move, move))
+        elif attr.startswith('rotate') and turn:
+            cmds.setAttr(plug, rng.uniform(-turn, turn))
+
+
+def _set_dial(rig, attr, value):
+    plug = f'{rig.basectrl}.{attr}'
+    if cmds.attributeQuery(attr, n=rig.basectrl, ex=True) \
+            and not cmds.listConnections(plug, s=True, d=False):
+        cmds.setAttr(plug, value)
+
+
+def pose_ik_family(rig, kind, seed):
+    '''
+    A random pose in one IK-family mode, with the shared parts randomized
+    too: the base control, the twist, roll and stretch dials, and the
+    up-vector pair. Shared parts are the same in every IK mode, so they
+    test that the matcher leaves them alone rather than that it moves them.
+    '''
+    rng = random.Random(seed)
+    seg = _segment(rig)
+    _jitter(rig.basectrl, rng, seg, 20)
+    for attr, span in (('twist', 40), ('roll', 25), ('stretch', 2)):
+        _set_dial(rig, attr, rng.uniform(-span, span))
+    controls = {'spline': rig.spline_ctrls, 'ik': rig.ik_ctrls,
+                'float': rig.float_ctrls}[kind]
+    for ctrl in controls:
+        _jitter(ctrl, rng, 0.6 * seg, 25)
+    for ctrl in rig.upvec_ctrls:
+        _jitter(ctrl, rng, 0.2 * seg, 20)
+
+
+def _ik_length(rig):
+    pts = [cmds.xform(j, q=True, ws=True, t=True) for j in rig.ik_joints]
+    return sum(sum((b[i] - a[i]) ** 2 for i in range(3)) ** 0.5
+               for a, b in zip(pts, pts[1:]))
+
+
+def pose_float_unstretched(rig, seed, passes=8):
+    '''
+    A Float pose FK can reproduce exactly: the first control at rest, every
+    other one moved, then the whole row scaled about the first until the
+    IK chain is back at its rest length. Bone lengths in IK follow the
+    curve's length, so a chain at rest length is a chain with rest bones.
+    '''
+    rng = random.Random(seed)
+    seg = _segment(rig)
+    rt_fixture.evaluate()
+    rest = _ik_length(rig)
+    floats = rig.float_ctrls
+    for ctrl in floats[1:]:
+        _jitter(ctrl, rng, 0.6 * seg, 0)
+    for ctrl in rig.upvec_ctrls:
+        _jitter(ctrl, rng, 0, 15)
+    anchor = cmds.xform(floats[0], q=True, ws=True, t=True)
+    for _ in range(passes):
+        rt_fixture.evaluate()
+        ratio = _ik_length(rig) / rest
+        if abs(ratio - 1.0) < 1e-9:
+            break
+        for ctrl in floats[1:]:
+            p = cmds.xform(ctrl, q=True, ws=True, t=True)
+            q = [anchor[i] + (p[i] - anchor[i]) / ratio for i in range(3)]
+            cmds.xform(ctrl, ws=True, t=q)
+    rt_fixture.evaluate()
+    return _ik_length(rig) / rest
+
+
+def _snapshot(controls):
+    values = {}
+    for ctrl in controls:
+        for attr in cmds.listAttr(ctrl, k=True) or []:
+            if attr.startswith(('translate', 'rotate', 'scale')):
+                values[f'{ctrl}.{attr}'] = cmds.getAttr(f'{ctrl}.{attr}')
+    return values
+
+
+def _snapshot_error(a, b):
+    return max((abs(a[k] - b.get(k, a[k])) for k in a), default=0.0)
+
+
+# CHECKS ===============================================================
+
+def test_rest_agreement(rig):
+    '''
+    With nothing posed, a raw switch between any two modes does not pop:
+    the joints stay within REST_POS and REST_ROT. Not a floor for matching
+    (see the module docstring), but the same rig property seen from the
+    other side, and the check that catches a mode which ignores part of
+    the hierarchy, such as a global scale only one chain follows.
+    '''
+    print(f'\n=== REST AGREEMENT: {rig.rigname} ===')
+    rt_fixture.reset_pose(rig)
+    fails = 0
+    for src, dst in itertools.permutations(range(len(rig.modes)), 2):
+        rig.set_mode(src)
+        rt_fixture.evaluate()
+        before = rt_fixture.bn_matrices(rig)
+        rig.set_mode(dst)
+        rt_fixture.evaluate()
+        err = rt_fixture.compare_matrices(before, rt_fixture.bn_matrices(rig))
+        ok = err['pos'] <= REST_POS and err['rot'] <= REST_ROT \
+            and err['scale'] <= REST_POS
+        fails += not ok
+        print(f'  {"ok" if ok else "x "} {rig.modes[src]:>8} -> '
+              f'{rig.modes[dst]:<8} {_fmt(err)}')
+    print('RESULT:', 'PASS' if not fails else f'FAIL ({fails})')
+    return not fails
+
+
+def _cases(rig):
+    '''(src kind, dst kind, exact?, reason) for every direction this rig has.'''
+    kinds = rig.mode_kinds
+    cases = []
+    for src, dst in itertools.permutations([k for k in kinds if k in IK_FAMILY], 2):
+        if dst == 'spline' and rig.num_ctrl_ik != 5:
+            cases.append((src, dst, False,
+                          f'NUM_CTRL_IK is {rig.num_ctrl_ik}, so SplineIK is a fit'))
+        else:
+            cases.append((src, dst, True, ''))
+    if 'fk' in kinds and 'float' in kinds:
+        if rig.indiv_fk:
+            cases.append(('float', 'fk', True, ''))
+        else:
+            cases.append(('float', 'fk', False,
+                          'no Indiv FK, so variable FK is a fit'))
+    return cases
+
+
+def _pose(rig, src, dst, seed):
+    rt_fixture.reset_pose(rig)
+    rig.set_mode(src)
+    rt_fixture.evaluate()
+    if dst == 'fk':
+        return pose_float_unstretched(rig, seed)
+    pose_ik_family(rig, src, seed)
+    rt_fixture.evaluate()
+    return None
+
+
+def test_pose_sensitivity(rig, seeds=SEEDS):
+    '''
+    Every pose the exact suite uses moves the joints well past tolerance
+    when switched WITHOUT matching. Without this a missing matcher could
+    pass on poses too small to show a pop.
+    '''
+    print(f'\n=== POSE SENSITIVITY: {rig.rigname} ===')
+    fails = 0
+    for src, dst, exact, _ in _cases(rig):
+        if not exact:
+            continue
+        for seed in seeds:
+            ratio = _pose(rig, src, dst, seed)
+            before = rt_fixture.bn_matrices(rig)
+            rig.set_mode(dst)
+            rt_fixture.evaluate()
+            err = rt_fixture.compare_matrices(before, rt_fixture.bn_matrices(rig))
+            ok = err['pos'] > SENSITIVITY
+            if ratio is not None and abs(ratio - 1.0) > 1e-6:
+                ok = False
+            fails += not ok
+            extra = f'  length ratio {ratio:.9f}' if ratio is not None else ''
+            print(f'  {"ok" if ok else "x "} {src:>6} -> {dst:<6} seed {seed}  '
+                  f'raw switch moves {err["pos"]:.3f}{extra}')
+    print('RESULT:', 'PASS' if not fails else f'FAIL ({fails})')
+    return not fails
+
+
+def check_direction(rig, src, dst, seed, matcher):
+    '''
+    One case: pose src, match into dst, then (IK family) match back.
+
+    Return
+        (bool, str): passed, and the line to print
+    '''
+    _pose(rig, src, dst, seed)
+    before = rt_fixture.bn_matrices(rig)
+    snap = _snapshot(rig.mode_controls(src))
+
+    matcher.match_and_switch(rig, dst)
+    rt_fixture.evaluate()
+    if rig.mode() != rig.mode_index(dst):
+        return False, f'mode is {rig.mode()} after matching into {dst}'
+    there = rt_fixture.compare_matrices(before, rt_fixture.bn_matrices(rig))
+    ok = _within(there)
+    line = f'there {_fmt(there)}'
+    if dst == 'fk':
+        return ok, line
+
+    matcher.match_and_switch(rig, src)
+    rt_fixture.evaluate()
+    back = rt_fixture.compare_matrices(before, rt_fixture.bn_matrices(rig))
+    ok = ok and _within(back)
+    line += f' | back {_fmt(back)}'
+    if src == 'float':
+        drift = _snapshot_error(snap, _snapshot(rig.mode_controls(src)))
+        ok = ok and drift <= CTRL_TOL
+        line += f' | controls {drift:.2e}'
+    return ok, line
+
+
+def test_exact_directions(rig, seeds=SEEDS):
+    '''
+    Every exact direction, every seed, within tolerance there and back.
+    Fails per case with NOT IMPLEMENTED while rig_tail_matchpose is absent.
+    '''
+    print(f'\n=== EXACT DIRECTIONS: {rig.rigname} ===')
+    matcher = _matcher()
+    if matcher is None:
+        print('  rig_tail_matchpose not found: every case below is waiting on it')
+    fails = 0
+    for src, dst, exact, reason in _cases(rig):
+        if not exact:
+            print(f'  -  {src:>6} -> {dst:<6} skipped: {reason}')
+            continue
+        for seed in seeds:
+            label = f'{src:>6} -> {dst:<6} seed {seed}'
+            if matcher is None:
+                print(f'  x  {label}  NOT IMPLEMENTED')
+                fails += 1
+                continue
+            try:
+                ok, line = check_direction(rig, src, dst, seed, matcher)
+            except Exception as exc:
+                ok, line = False, f'raised {exc!r}'
+            fails += not ok
+            print(f'  {"ok" if ok else "x "} {label}  {line}')
+    print('RESULT:', 'PASS' if not fails else f'FAIL ({fails})')
+    return not fails
+
+
+def run_all(force=False, global_scales=(1.0, 2.0)):
+    '''
+    Build the fixture and run every check, at each global scale: a matcher
+    that mixes world and local units passes at scale 1 and fails at 2.
+    Opens a new scene.
+
+    Arguments
+        force (bool): Discard unsaved changes in the open scene
+        global_scales (tuple): Uniform scales to put on the root control
+
+    Return
+        bool: True when every check passed
+    '''
+    rt_fixture.guard_unsaved(force)
+    results = {}
+    with rt_fixture.isolated_constants():
+        rig = rt_fixture.build_fixture(('C_tail',), indiv_fk=True,
+                                       num_ctrl_ik=5, force=True)['C_tail']
+        root = cmds.listRelatives(rig.cog, p=True)[0]
+        for scale in global_scales:
+            cmds.setAttr(f'{root}.scale', scale, scale, scale)
+            print(f'\n##### global scale {scale} ({root}) #####')
+            results[f'rest agreement x{scale}'] = test_rest_agreement(rig)
+            results[f'sensitivity x{scale}'] = test_pose_sensitivity(rig)
+            results[f'exact x{scale}'] = test_exact_directions(rig)
+    print('\n=== rig_tail_matchpose_test ===')
+    for name, ok in results.items():
+        print(f'  {"PASS" if ok else "FAIL"}  {name}')
+    return all(results.values())

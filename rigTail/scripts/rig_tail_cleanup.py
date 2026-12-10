@@ -63,6 +63,7 @@ import rig_tail_control as rt_control
 import rig_tail_connect as rt_connect
 import rig_tail_ctrlall as rt_ctrlall
 import rig_tail_mirror as rt_mirror
+import rig_tail_meta as rt_meta
 
 logger = logger_setup(__name__)
 
@@ -835,7 +836,8 @@ def rig_leftovers(parts=None):
         parts (list): Rig parts to check, defaulting to RIGPARTS
 
     Return
-        dict: {'root': [...], 'prefixed': [...], 'utility': [...]}
+        dict: {'root': [...], 'prefixed': [...], 'utility': [...],
+               'manifest': [...]}
     '''
     parts = list(parts if parts is not None else rt_constants.RIGPARTS)
     root_grp = rt_naming.fstr('', rt_constants.ROOT_GRP)
@@ -848,6 +850,8 @@ def rig_leftovers(parts=None):
         'root': cmds.ls(root_grp, long=True) or [],
         'prefixed': sorted(dict.fromkeys(prefixed)),
         'utility': _sweep_rig_leftovers(parts, delete=False),
+        'manifest': [r.node for r in rt_meta.find_rigs('')
+                     if r.rigname in parts],
     }
 
 
@@ -1056,6 +1060,9 @@ def cleanup_rigname(rigname, fk, ik, utility_nodes=None):
 
     # Clean up animation effects
     cleanup_anim_effects(rigname, fk, ik)
+
+    # The manifest describes nodes this teardown just deleted
+    rt_meta.remove_manifest(rigname)
 
     # Delete scale group
     scale_grp = rt_naming.fstr(rigname, rt_constants.SCALE_GRP)
@@ -2135,6 +2142,7 @@ def rename_rigpart(old, new):
         return False, f'Rename failed and was reverted: {e}'
 
     _migrate_rigpart_state(old, new, old_token)
+    rt_meta.rename_manifest(old, new)
     logger.debug(f"Renamed rig part '{old}' -> '{new}' ({len(done)} nodes)")
     return True, f"Renamed rig part '{old}' -> '{new}' ({len(done)} nodes)."
 
