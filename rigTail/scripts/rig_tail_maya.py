@@ -44,6 +44,8 @@ Functions:
     finalize_joint_channels: Apply set_joint_channels to all rig joints
     set_joint_color: Colour a joint's wireframe via the drawing override
     color_skeletons: Colour BN/IK/FK skeletons by type
+    create_node: Create a named node unless the name is taken
+    shared_node_names: Names of shared nodes, which break referencing
     create_group: Create transform group
     create_condition: Create condition node
     create_condition_multi: Create multi-output condition
@@ -1492,6 +1494,53 @@ def swap_shapes(target, source):
 
 # CREATE NODES =========================================================
 
+def create_node(node_type, name, **kwargs):
+    """
+    Create a named node unless a node by that name already exists.
+
+    A light rebuild finds the build's utility nodes by name and re-wires
+    them, so creation has to be a no-op on a name that is taken. Not
+    createNode(shared=True), which does the same but also marks the node
+    shared: a shared node in a rig file loads into the ROOT namespace of
+    whatever scene references it, so a second reference of the rig finds
+    the first one's nodes and wires its joints into them.
+
+    Arguments:
+        node_type (str): Maya node type
+        name (str): Node name
+        **kwargs: Passed to cmds.createNode, e.g. p= for a DAG parent
+
+    Return:
+        str or None: The new node, or None when the name was taken
+    """
+    if cmds.objExists(name):
+        return None
+    return cmds.createNode(node_type, n=name, ss=True, **kwargs)
+
+
+def shared_node_names():
+    """
+    Names of the scene's own shared nodes, skipping referenced ones.
+
+    Nodes are shared only at creation and the flag cannot be cleared, so a
+    rig built before create_node existed keeps its shared nodes through
+    every light rebuild. The build looks for them to know when a part needs
+    a full teardown instead. Maya's own defaults are shared as well; callers
+    filter by name.
+
+    Return:
+        list: Node names
+    """
+    names = []
+    it = om.MItDependencyNodes()
+    while not it.isDone():
+        fn = om.MFnDependencyNode(it.thisNode())
+        if fn.isShared and not fn.isFromReferencedFile:
+            names.append(fn.name())
+        it.next()
+    return names
+
+
 def create_group(group, parent=None):
     """
     Create transform group.
@@ -1504,7 +1553,7 @@ def create_group(group, parent=None):
         str: Group name
     """
     if not cmds.objExists(group):
-        group = cmds.createNode('transform', n=group, s=1, ss=1)
+        group = create_node('transform', group)
         set_group_visibility(group)
 
     if parent and cmds.objExists(parent):
@@ -1527,7 +1576,7 @@ def create_condition(node, firstTerm=None, secondTerm=0, op=0):
     Return:
         str: Condition node name
     """
-    cmds.createNode('condition', n=node, s=1, ss=1)
+    create_node('condition', node)
     cmds.setAttr(f"{node}.operation", op)
     cmds.setAttr(f"{node}.secondTerm", secondTerm)
     cmds.setAttr(f"{node}.colorIfTrueR", 1)
@@ -1556,9 +1605,9 @@ def create_condition_multi(driveattr, drivenattrs, node=None, secondTerm=0, op=0
     driveattr_nn = driveattr.replace('.', '_')
     driven_nn = drivenattrs[0].replace('.', '_')
     if node:
-        cond = cmds.createNode('condition', n=node, s=1, ss=1)
+        cond = create_node('condition', node)
     else:
-        cond = cmds.createNode('condition', n=f"{driveattr_nn}_{driven_nn}", s=1, ss=1)
+        cond = create_node('condition', f"{driveattr_nn}_{driven_nn}")
     if cond:
         cmds.setAttr(f"{cond}.operation", op)
         cmds.setAttr(f"{cond}.secondTerm", secondTerm)
@@ -1619,7 +1668,7 @@ def create_curveinfo(rigname, curve, typ=''):
             cmds.rename(cnt, curveinfo)
             bool_create_curveinfo = False
     if bool_create_curveinfo:
-        cmds.createNode('curveInfo', n=curveinfo, s=1, ss=1)
+        create_node('curveInfo', curveinfo)
         cmds.connectAttr(f"{crvshape}.worldSpace[0]", f"{curveinfo}.inputCurve", f=1)
     return curveinfo
 

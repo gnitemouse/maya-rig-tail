@@ -303,7 +303,7 @@ def build_override_conditions(rigname, fk, ik):
     for attr, local_plug, all_plug in routed:
         cond = condition_node(rigname, attr)
         if not cmds.objExists(cond):
-            cmds.createNode('condition', n=cond, s=1, ss=1)
+            rt_maya.create_node('condition', cond)
         cmds.setAttr(f'{cond}.operation', 0)  # equal
         cmds.setAttr(f'{cond}.secondTerm', 1)
         rt_maya.ensure_connect(override_plug, f'{cond}.firstTerm')

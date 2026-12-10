@@ -293,14 +293,14 @@ def remap_stretch_attr(rigname):
     # Stretch remap: -10 to 10 -> -0.5 to 0.5
     stretch_remap = f'{rigname}_stretch_remap_multiplyDivide'
     if not cmds.objExists(stretch_remap):
-        cmds.createNode('multiplyDivide', n=stretch_remap, s=1, ss=1)
+        rt_maya.create_node('multiplyDivide', stretch_remap)
         cmds.setAttr(f'{stretch_remap}.operation', 1)  # multiply
         cmds.setAttr(f'{stretch_remap}.input2X', 0.05)
 
     # Squash remap: -10 to 10 -> -0.5 to 0.5
     squash_remap = f'{rigname}_squash_remap_multiplyDivide'
     if not cmds.objExists(squash_remap):
-        cmds.createNode('multiplyDivide', n=squash_remap, s=1, ss=1)
+        rt_maya.create_node('multiplyDivide', squash_remap)
         cmds.setAttr(f'{squash_remap}.operation', 1)  # multiply
         cmds.setAttr(f'{squash_remap}.input2X', 0.05)
 
@@ -349,7 +349,7 @@ def create_stretch(rigname, joints, curvelen, stretch_remap, typ):
         # (multiplyDivide) reactive stretch ratio (current_len / initial_len)
         stretch_reactive = f'{typ}_{rigname}_stretch_reactive_multiplyDivide'
         if not cmds.objExists(stretch_reactive):
-            cmds.createNode('multiplyDivide', n=stretch_reactive, s=1, ss=1)
+            rt_maya.create_node('multiplyDivide', stretch_reactive)
         cmds.setAttr(f'{stretch_reactive}.operation', 2)  # divide
         cmds.connectAttr(crvlen, f'{stretch_reactive}.input1X', f=1)
         cmds.setAttr(f'{stretch_reactive}.input2X', initial_len)
@@ -374,7 +374,7 @@ def create_stretch(rigname, joints, curvelen, stretch_remap, typ):
         # (clamp) stretch_ratio - 0.1 to 2.0
         stretch_ratio = f'{typ}_{rigname}_stretch_ratio'
         if not cmds.objExists(stretch_ratio):
-            cmds.createNode('clamp', n=stretch_ratio, s=1, ss=1)
+            rt_maya.create_node('clamp', stretch_ratio)
         cmds.connectAttr(f'{stretch_reactive}.outputX', f'{stretch_ratio}.inputR', f=1)
         cmds.setAttr(f'{stretch_ratio}.minR', 0.1)
         cmds.setAttr(f'{stretch_ratio}.maxR', 2.0)
@@ -395,7 +395,7 @@ def create_stretch(rigname, joints, curvelen, stretch_remap, typ):
         # stretch in either mode.
         stretch_pma = f'{typ}_{rigname}_stretch_user_plusMinusAverage'
         if not cmds.objExists(stretch_pma):
-            cmds.createNode('plusMinusAverage', n=stretch_pma, s=1, ss=1)
+            rt_maya.create_node('plusMinusAverage', stretch_pma)
         cmds.setAttr(f'{stretch_pma}.operation', 1)  # sum
         cmds.setAttr(f'{stretch_pma}.input1D[0]', 1)  # Base ratio = 1
         cmds.connectAttr(f'{stretch_remap}.outputX', f'{stretch_pma}.input1D[1]', f=1)
@@ -403,7 +403,7 @@ def create_stretch(rigname, joints, curvelen, stretch_remap, typ):
         # (clamp) stretch_ratio
         stretch_ratio = f'{typ}_{rigname}_stretch_ratio'
         if not cmds.objExists(stretch_ratio):
-            cmds.createNode('clamp', n=stretch_ratio, s=1, ss=1)
+            rt_maya.create_node('clamp', stretch_ratio)
         cmds.connectAttr(f'{stretch_pma}.output1D', f'{stretch_ratio}.inputR', f=1)
         cmds.setAttr(f'{stretch_ratio}.minR', 0.1)
         cmds.setAttr(f'{stretch_ratio}.maxR', 2.0)
@@ -418,7 +418,7 @@ def create_stretch(rigname, joints, curvelen, stretch_remap, typ):
         # still obeys.
         stretch_delta = fk_stretch_delta(rigname, typ)
         if not cmds.objExists(stretch_delta):
-            cmds.createNode('plusMinusAverage', n=stretch_delta, s=1, ss=1)
+            rt_maya.create_node('plusMinusAverage', stretch_delta)
         cmds.setAttr(f'{stretch_delta}.operation', 2)  # subtract
         cmds.connectAttr(f'{stretch_ratio}.outputR',
                          f'{stretch_delta}.input1D[0]', f=1)
@@ -461,7 +461,7 @@ def create_squash(rigname, curvelen, squash_remap, stretch_ratio, typ):
     # constant and leave the squash dials dead.
     squash_vol = f'{rigname}_squash_volume_multiplyDivide'
     if not cmds.objExists(squash_vol):
-        cmds.createNode('multiplyDivide', n=squash_vol, s=1, ss=1)
+        rt_maya.create_node('multiplyDivide', squash_vol)
         cmds.setAttr(f'{squash_vol}.operation', 3)  # power
         cmds.setAttr(f'{squash_vol}.input2X', -0.5)
     if typ == rt_constants.TYPE_IK or not driven_source(f'{squash_vol}.input1X'):
@@ -470,7 +470,7 @@ def create_squash(rigname, curvelen, squash_remap, stretch_ratio, typ):
     # (blendTwoAttr) squash_blend - Blend volume preservation on/off
     squash_blend = f'{rigname}_squash_volume_blendTwoAttr'
     if not cmds.objExists(squash_blend):
-        cmds.createNode('blendTwoAttr', n=squash_blend, s=1, ss=1)
+        rt_maya.create_node('blendTwoAttr', squash_blend)
         cmds.setAttr(f'{squash_blend}.input[0]', 1.0)
         cmds.connectAttr(f'{squash_vol}.outputX', f'{squash_blend}.input[1]', f=1)
         # preserveVolume connection made later in connect phase
@@ -478,7 +478,7 @@ def create_squash(rigname, curvelen, squash_remap, stretch_ratio, typ):
     # (plusMinusAverage) squash_pma - Add user squash control
     squash_pma = f'{rigname}_squash_user_plusMinusAverage'
     if not cmds.objExists(squash_pma):
-        cmds.createNode('plusMinusAverage', n=squash_pma, s=1, ss=1)
+        rt_maya.create_node('plusMinusAverage', squash_pma)
         cmds.setAttr(f'{squash_pma}.operation', 1)  # sum
         cmds.connectAttr(f'{squash_blend}.output', f'{squash_pma}.input1D[0]', f=1)
         cmds.connectAttr(f'{squash_remap}.outputX', f'{squash_pma}.input1D[1]', f=1)
@@ -509,7 +509,7 @@ def create_world_scale(rigname, squash_pma):
     # (multiplyDivide) scale_world - Square scale value for volume compensation
     scale_world = f'{rigname}_scale_world_multiplyDivide'
     if not cmds.objExists(scale_world):
-        cmds.createNode('multiplyDivide', n=scale_world, s=1, ss=1)
+        rt_maya.create_node('multiplyDivide', scale_world)
         cmds.setAttr(f'{scale_world}.operation', 1)  # multiply
         # Neutral output until the connect phase wires scale_grp in:
         # squash_world divides by this, so it must not start at zero
@@ -519,7 +519,7 @@ def create_world_scale(rigname, squash_pma):
     # (multiplyDivide) squash_world - Divide squash by scale world squared
     squash_world = f'{rigname}_squash_world_multiplyDivide'
     if not cmds.objExists(squash_world):
-        cmds.createNode('multiplyDivide', n=squash_world, s=1, ss=1)
+        rt_maya.create_node('multiplyDivide', squash_world)
         cmds.setAttr(f'{squash_world}.operation', 2)  # divide
         cmds.connectAttr(f'{squash_pma}.output1D', f'{squash_world}.input1X', f=1)
         cmds.connectAttr(f'{scale_world}.outputX', f'{squash_world}.input2X', f=1)
@@ -554,7 +554,7 @@ def create_joint_mult(rigname, joints, typ):
         for i, jnt in enumerate(joints[1:], 1):  # Skip first joint
             jnt_mult = f'{typ}_{rigname}_stretch_{i:02d}_multiplyDivide'
             if not cmds.objExists(jnt_mult):
-                cmds.createNode('multiplyDivide', n=jnt_mult, s=1, ss=1)
+                rt_maya.create_node('multiplyDivide', jnt_mult)
                 cmds.setAttr(f'{jnt_mult}.operation', 1)  # multiply
             cmds.setAttr(f'{jnt_mult}.input1X', cmds.getAttr(f'{jnt}.translateX'))
             stretch_jnt_mult.append(jnt_mult)
@@ -571,7 +571,7 @@ def create_joint_mult(rigname, joints, typ):
             NN = rt_naming.get_index_from_name(jnt)
             first_sdk = rt_naming.fstr(rigname, rt_constants.SDK_GRP, typ, NN, 1)
             if not cmds.objExists(jnt_mult):
-                cmds.createNode('multiplyDivide', n=jnt_mult, s=1, ss=1)
+                rt_maya.create_node('multiplyDivide', jnt_mult)
                 cmds.setAttr(f'{jnt_mult}.operation', 1)  # multiply
             if not cmds.objExists(first_sdk):
                 logger.warning(f'SDK group {first_sdk} does not exist')
@@ -592,7 +592,7 @@ def create_joint_mult(rigname, joints, typ):
     for i, jnt in enumerate(rt_constants.JOINTS_BN[rigname]):
         jnt_mult = f'{rigname}_squash_{i:02d}_multiplyDivide'
         if not cmds.objExists(jnt_mult):
-            cmds.createNode('multiplyDivide', n=jnt_mult, s=1, ss=1)
+            rt_maya.create_node('multiplyDivide', jnt_mult)
             cmds.setAttr(f'{jnt_mult}.operation', 1)  # multiply
         squash_jnt_mult.append(jnt_mult)
 
@@ -811,7 +811,7 @@ def spread_factor_node(rigname, stretch_remap, typ=rt_constants.TYPE_IK):
     '''
     node = f'{typ}_{rigname}_spread_factor_plusMinusAverage'
     if not cmds.objExists(node):
-        cmds.createNode('plusMinusAverage', n=node, s=1, ss=1)
+        rt_maya.create_node('plusMinusAverage', node)
     cmds.setAttr(f'{node}.operation', 1)  # sum
     cmds.setAttr(f'{node}.input1D[0]', 1)
     cmds.connectAttr(f'{stretch_remap}.outputX', f'{node}.input1D[1]', f=1)
@@ -845,7 +845,7 @@ def spread_nested(rigname, setname, ctrlgrps, factor, typ=rt_constants.TYPE_IK):
     for i, ctrlgrp in enumerate(ctrlgrps, 1):
         mult = f'{typ}_{rigname}_spread_{setname}_{i:02d}_multiplyDivide'
         if not cmds.objExists(mult):
-            cmds.createNode('multiplyDivide', n=mult, s=1, ss=1)
+            rt_maya.create_node('multiplyDivide', mult)
             cmds.setAttr(f'{mult}.operation', 1)  # multiply
         cmds.setAttr(f'{mult}.input1', *spread_rest(ctrlgrp), type='double3')
         for axis in 'XYZ':
@@ -895,7 +895,7 @@ def spread_flat(rigname, setname, ctrlgrps, factor, typ=rt_constants.TYPE_IK):
 
         mult = f'{typ}_{rigname}_spread_{setname}_{i:02d}_multiplyDivide'
         if not cmds.objExists(mult):
-            cmds.createNode('multiplyDivide', n=mult, s=1, ss=1)
+            rt_maya.create_node('multiplyDivide', mult)
             cmds.setAttr(f'{mult}.operation', 1)  # multiply
         cmds.setAttr(f'{mult}.input1', *span, type='double3')
         for axis in 'XYZ':
@@ -903,7 +903,7 @@ def spread_flat(rigname, setname, ctrlgrps, factor, typ=rt_constants.TYPE_IK):
 
         pma = f'{typ}_{rigname}_spread_{setname}_{i:02d}_plusMinusAverage'
         if not cmds.objExists(pma):
-            cmds.createNode('plusMinusAverage', n=pma, s=1, ss=1)
+            rt_maya.create_node('plusMinusAverage', pma)
         cmds.setAttr(f'{pma}.operation', 1)  # sum
         cmds.connectAttr(f'{mult}.output', f'{pma}.input3D[0]', f=1)
         cmds.setAttr(f'{pma}.input3D[1]', *anchor, type='double3')
@@ -1094,7 +1094,7 @@ def set_curveinfo_stretch(rigname, curve, typ=''):
     # Create curveInfo on curve (reused on re-run)
     scale_crvinfo = f'{typ}_{rigname}_scale_curveInfo'
     if not cmds.objExists(scale_crvinfo):
-        cmds.createNode('curveInfo', n=scale_crvinfo, s=1, ss=1)
+        rt_maya.create_node('curveInfo', scale_crvinfo)
 
     # Connect curve's worldSpace to curveInfo
     curve_shape = cmds.listRelatives(curve, s=1, ni=1)[0]
@@ -1142,7 +1142,7 @@ def fallback_curve_length(rigname, typ):
 
     # Create remapValue node that outputs total joint chain length
     fallback_crvlen = f'{typ}_{rigname}_fallback_length'
-    cmds.createNode('remapValue', n=fallback_crvlen, s=1, ss=1)
+    rt_maya.create_node('remapValue', fallback_crvlen)
 
     # Calculate total distance between joints
     total_distance = 0.0

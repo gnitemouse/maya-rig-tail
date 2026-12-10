@@ -175,6 +175,15 @@ position triggers a full teardown of that part. **Force Rebuild** skips the
 comparison and tears down unconditionally. It is a per-click action and is
 never saved to a config.
 
+Nodes are found by name because the build creates them through
+`rt_maya.create_node`, which does nothing when the name is taken. Earlier
+builds got that behavior from `createNode(shared=True)`, which also marks
+the node shared, and Maya loads shared nodes from a referenced file into the
+root namespace, so the second reference of such a rig wired its joints into
+the first one's network. The flag cannot be cleared and both teardown paths
+reuse nodes, so `remove_shared_nodes` deletes any a part still carries before
+the caches are checked, and that part is rebuilt in full.
+
 `rig_tail_cache.active_parts()` returns the included parts in `RIGPARTS`
 order, and every phase iterates that rather than `RIGPARTS` itself.
 
@@ -829,6 +838,7 @@ Teardown of a previous rig, plus the group structure a build needs.
 |----------|---------|
 | `cleanup_rig(fk, ik)` / `cleanup_rigname(rigname, fk, ik)` | Tear down all parts, or one |
 | `cleanup_connections(rigname, fk, ik)` | Light path: break connections, keep nodes |
+| `remove_shared_nodes(parts)` | Delete the shared nodes an older build left, and send those parts down the full path |
 | `cleanup_anim_effects(rigname)` | Remove the FX network for a part |
 | `excluded_sdk_curves()` | SDK curves the sweep must spare |
 | `cleanup_dangling_curveinfo()` / `cleanup_dangling_unit_conversions()` | Drop orphaned utility nodes |
@@ -1044,7 +1054,7 @@ Maya scene operations, node creation and geometry binding, grouped by area.
 | Channels | `set_channel_flags`, `has_non_default_locked_attributes`, `set_joint_channels`, `finalize_joint_channels` |
 | Visibility | `set_visibility`, `set_transform_visibility`, `set_curve_visibility`, `set_group_visibility` |
 | Color | `set_joint_color`, `color_skeletons` |
-| Node creation | `create_group`, `create_condition`, `create_condition_multi`, `create_curveinfo`, `get_num_cv`, `sdk`, `swap_shapes` |
+| Node creation | `create_node`, `shared_node_names`, `create_group`, `create_condition`, `create_condition_multi`, `create_curveinfo`, `get_num_cv`, `sdk`, `swap_shapes` |
 | Attributes | `add_attribute_enum`, `set_attr_value`, `remove_attribute`, `attribute_is_reusable`, `attribute_is_proxy` |
 | Binding | `bind_geometry`, `unbind_geometry`, `unbind_geometry_all`, `geometry_transforms`, `find_geometry_for_rigname`, `geometry_matches_rigname`, `report_missing_geometry` |
 | Skin preservation | `bind_enabled`, `keep_weights`, `joints_missing_from_skin`, `find_skincluster`, `skin_influence_indices`, `add_missing_influences`, `rebaseline_skin`, `bind_skincluster`, `unbind_skincluster` |

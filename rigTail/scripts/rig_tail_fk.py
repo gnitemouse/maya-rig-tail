@@ -175,7 +175,7 @@ def set_curveinfo_fk(rigname, curve, controls, typ=rt_constants.TYPE_FK):
 
         # Create pointOnCurveInfo node
         poci = f'{ctrl_name}_pointOnCurveInfo'
-        cmds.createNode('pointOnCurveInfo', n=poci, s=1, ss=1)
+        rt_maya.create_node('pointOnCurveInfo', poci)
         cmds.setAttr(f'{poci}.turnOnPercentage', 1)
         cmds.connectAttr(f'{crvshape}.worldSpace[0]', f'{poci}.inputCurve', f=1)
 
@@ -188,7 +188,7 @@ def set_curveinfo_fk(rigname, curve, controls, typ=rt_constants.TYPE_FK):
 
         # multDoubleLinear: Scale control position to range(0,1)
         ctrlpos = f'{ctrl_name}_control_position_multDoubleLinear'
-        cmds.createNode('multDoubleLinear', n=ctrlpos, s=1, ss=1)
+        rt_maya.create_node('multDoubleLinear', ctrlpos)
         cmds.connectAttr(f'{ctrl}.position', f'{ctrlpos}.input1', f=1)
         cmds.setAttr(f'{ctrlpos}.input2', 0.1)
         # Output: f'{ctrlpos}.output' = scaled position (0-1)
@@ -197,7 +197,7 @@ def set_curveinfo_fk(rigname, curve, controls, typ=rt_constants.TYPE_FK):
         # One ramp point per joint, linear between them.
         remap = f'{ctrl_name}_position_remapValue'
         if not cmds.objExists(remap):
-            cmds.createNode('remapValue', n=remap, s=1, ss=1)
+            rt_maya.create_node('remapValue', remap)
         for idx, (in_v, out_v) in enumerate(zip(ramp_in, ramp_out)):
             cmds.setAttr(f'{remap}.value[{idx}].value_Position', in_v)
             cmds.setAttr(f'{remap}.value[{idx}].value_FloatValue', out_v)
@@ -212,7 +212,7 @@ def set_curveinfo_fk(rigname, curve, controls, typ=rt_constants.TYPE_FK):
 
         # pointMatrixMult: Convert world position to local space
         pmm = f'{ctrl_name}_pointMatrixMult'
-        cmds.createNode('pointMatrixMult', n=pmm, s=1, ss=1)
+        rt_maya.create_node('pointMatrixMult', pmm)
         cmds.connectAttr(f'{basectrl}.worldInverseMatrix[0]', f'{pmm}.inMatrix', f=1)
         cmds.connectAttr(f'{poci}.position', f'{pmm}.inPoint', f=1)
         cmds.connectAttr(f'{pmm}.output', f'{ctrlgrp}.translate', f=1)
@@ -279,7 +279,7 @@ def falloff_rotation(rigname, n, joints, sdks, typ=rt_constants.TYPE_FK):
     # Scale control position to range(0,1)
     ctrlpos = f'{control}_control_position_multDoubleLinear'
     if not cmds.objExists(ctrlpos):
-        cmds.createNode('multDoubleLinear', n=ctrlpos, s=1, ss=1)
+        rt_maya.create_node('multDoubleLinear', ctrlpos)
         cmds.connectAttr(f'{ctrl}.position', f'{ctrlpos}.input1', f=1)
         cmds.setAttr(f'{ctrlpos}.input2', 0.1)
     # The plug to COMPARE against joint_pos is the remap's output, not this
@@ -290,14 +290,14 @@ def falloff_rotation(rigname, n, joints, sdks, typ=rt_constants.TYPE_FK):
     # Scale control falloff to range(0,1)
     falloff = f'{control}_control_falloff_multDoubleLinear'
     if not cmds.objExists(falloff):
-        cmds.createNode('multDoubleLinear', n=falloff, s=1, ss=1)
+        rt_maya.create_node('multDoubleLinear', falloff)
         cmds.connectAttr(f'{ctrl}.falloff', f'{falloff}.input1', f=1)
         cmds.setAttr(f'{falloff}.input2', 0.1)
     # Output: f'{falloff}.output' = scaled falloff (0-1)
 
     # Remap falloff range(0,1) to num_joints range(1, len(joints))
     setrange = f'{control}_setRange'
-    cmds.createNode('setRange', n=setrange, s=1, ss=1)
+    rt_maya.create_node('setRange', setrange)
     cmds.setAttr(f'{setrange}.oldMinX', 0)
     cmds.setAttr(f'{setrange}.oldMaxX', 1)
     cmds.setAttr(f'{setrange}.minX', 1)
@@ -307,7 +307,7 @@ def falloff_rotation(rigname, n, joints, sdks, typ=rt_constants.TYPE_FK):
 
     # Calculate rotation sum (this control + all parent controls)
     rotsum = f'{control}_rotsum_plusMinusAverage'
-    cmds.createNode('plusMinusAverage', n=rotsum, s=1, ss=1)
+    rt_maya.create_node('plusMinusAverage', rotsum)
     cmds.setAttr(f'{rotsum}.operation', 1) # Add
     cmds.connectAttr(f'{ctrl}.rotate', f'{rotsum}.input3D[0]', f=1)
     # Add rotations from all parent controls
@@ -324,7 +324,7 @@ def falloff_rotation(rigname, n, joints, sdks, typ=rt_constants.TYPE_FK):
     signs = rt_mirror.control_signs(rigname)
     if signs:
         mirror_node = f'{control}_rotmirror_multiplyDivide'
-        cmds.createNode('multiplyDivide', n=mirror_node, s=1, ss=1)
+        rt_maya.create_node('multiplyDivide', mirror_node)
         cmds.setAttr(f'{mirror_node}.operation', 1)  # multiply
         cmds.connectAttr(rotation_plug, f'{mirror_node}.input1', f=1)
         cmds.setAttr(f'{mirror_node}.input2',
@@ -335,7 +335,7 @@ def falloff_rotation(rigname, n, joints, sdks, typ=rt_constants.TYPE_FK):
     # rather than needing a divide per joint
     inv_numjnt = f'{control}_inv_num_joints_multiplyDivide'
     if not cmds.objExists(inv_numjnt):
-        cmds.createNode('multiplyDivide', n=inv_numjnt, s=1, ss=1)
+        rt_maya.create_node('multiplyDivide', inv_numjnt)
         cmds.setAttr(f'{inv_numjnt}.operation', 2) # divide
         cmds.setAttr(f'{inv_numjnt}.input1X', 1)
     # setRange holds num_joints at a minimum of 1, so this cannot divide by 0
@@ -346,13 +346,13 @@ def falloff_rotation(rigname, n, joints, sdks, typ=rt_constants.TYPE_FK):
     # scaled by 0.1 above, holds (max - min) at 0.02 or more, so the
     # normalisation inside every remapValue below has a non-zero divisor.
     falloff_min = f'{control}_falloff_min_plusMinusAverage'
-    cmds.createNode('plusMinusAverage', n=falloff_min, s=1, ss=1)
+    rt_maya.create_node('plusMinusAverage', falloff_min)
     cmds.setAttr(f'{falloff_min}.operation', 2) # subtract
     cmds.connectAttr(ctrlpos_plug, f'{falloff_min}.input1D[0]', f=1)
     cmds.connectAttr(f'{falloff}.output', f'{falloff_min}.input1D[1]', f=1)
 
     falloff_max = f'{control}_falloff_max_plusMinusAverage'
-    cmds.createNode('plusMinusAverage', n=falloff_max, s=1, ss=1)
+    rt_maya.create_node('plusMinusAverage', falloff_max)
     cmds.setAttr(f'{falloff_max}.operation', 1) # add
     cmds.connectAttr(ctrlpos_plug, f'{falloff_max}.input1D[0]', f=1)
     cmds.connectAttr(f'{falloff}.output', f'{falloff_max}.input1D[1]', f=1)
@@ -374,7 +374,7 @@ def falloff_rotation(rigname, n, joints, sdks, typ=rt_constants.TYPE_FK):
         # outputMin + (outputMax - outputMin) * ramp with outputMin at 0, so
         # the weight arrives already divided.
         weight = f'{sdk_name}_weight_remapValue'
-        cmds.createNode('remapValue', n=weight, s=1, ss=1)
+        rt_maya.create_node('remapValue', weight)
         # value is a compound of (position, floatValue, interp), so a ramp
         # point is one setAttr rather than three. Interp 1 is linear.
         for r_idx, (r_pos, r_val) in enumerate(((0, 0), (0.5, 1), (1, 0))):
@@ -388,7 +388,7 @@ def falloff_rotation(rigname, n, joints, sdks, typ=rt_constants.TYPE_FK):
         # The joint's share. Out of range the weight is already 0, which
         # zeroes the product, so no gate node is needed.
         rotmult = f'{sdk_name}_rotmult_multiplyDivide'
-        cmds.createNode('multiplyDivide', n=rotmult, s=1, ss=1)
+        rt_maya.create_node('multiplyDivide', rotmult)
         cmds.setAttr(f'{rotmult}.operation', 1) # multiply
         cmds.connectAttr(rotation_plug, f'{rotmult}.input1', f=1)
         for axis in 'XYZ':
@@ -490,8 +490,7 @@ def create_sdk_groups(rigname, joints, typ=rt_constants.TYPE_FK):
                 # there outright; and falloff_rotation connects onto rotate
                 # further down, which a locked plug refuses.
                 kwargs = {'p': prev_sdk_grp} if prev_sdk_grp else {}
-                sdk_grp = cmds.createNode('transform', n=sdk_grp, s=1, ss=1,
-                                          **kwargs)
+                sdk_grp = rt_maya.create_node('transform', sdk_grp, **kwargs)
                 rt_maya.set_channel_flags(
                     sdk_grp, ['translate', 'rotate', 'scale'],
                     k=False, cb=False)
@@ -698,7 +697,7 @@ def connect_twist_roll(rigname, joints):
     # The mirror sign rides on the divisor rather than a node of its own.
     twist_step = f'{rt_constants.TYPE_FK}_{rigname}_twist_step_multiplyDivide'
     if not cmds.objExists(twist_step):
-        cmds.createNode('multiplyDivide', n=twist_step, s=1, ss=1)
+        rt_maya.create_node('multiplyDivide', twist_step)
         cmds.setAttr(f'{twist_step}.operation', 2)  # divide
     cmds.connectAttr(twist_src, f'{twist_step}.input1X', f=1)
     cmds.setAttr(f'{twist_step}.input2X', n * rot_sign)
@@ -709,7 +708,7 @@ def connect_twist_roll(rigname, joints):
     roll_mult = f'{rt_constants.TYPE_FK}_{rigname}_roll_mirror_multiplyDivide'
     if rot_sign < 0:
         if not cmds.objExists(roll_mult):
-            cmds.createNode('multiplyDivide', n=roll_mult, s=1, ss=1)
+            rt_maya.create_node('multiplyDivide', roll_mult)
             cmds.setAttr(f'{roll_mult}.operation', 1)  # multiply
         cmds.connectAttr(roll_src, f'{roll_mult}.input1X', f=1)
         cmds.setAttr(f'{roll_mult}.input2X', rot_sign)
@@ -725,7 +724,7 @@ def connect_twist_roll(rigname, joints):
 
         sum_node = f'{rt_constants.TYPE_FK}_{rigname}_{NN}_twistroll_plusMinusAverage'
         if not cmds.objExists(sum_node):
-            cmds.createNode('plusMinusAverage', n=sum_node, s=1, ss=1)
+            rt_maya.create_node('plusMinusAverage', sum_node)
             cmds.setAttr(f'{sum_node}.operation', 1)  # add
 
         # Reroute whatever currently drives this SDK_JNT layer through the
@@ -756,7 +755,7 @@ def connect_twist_roll(rigname, joints):
         return
     scale_node = f'{rt_constants.TYPE_FK}_{rigname}_offset_scale_multiplyDivide'
     if not cmds.objExists(scale_node):
-        cmds.createNode('multiplyDivide', n=scale_node, s=1, ss=1)
+        rt_maya.create_node('multiplyDivide', scale_node)
         cmds.setAttr(f'{scale_node}.operation', 1)  # multiply
     cmds.connectAttr(offset_src, f'{scale_node}.input1X', f=1)
     # Translation sign, not the rotation one - see the docstring

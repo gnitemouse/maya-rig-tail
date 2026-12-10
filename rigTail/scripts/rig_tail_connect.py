@@ -471,7 +471,7 @@ def connect_fk(rigname, fk, ik):
             mirror_node = f'{rt_constants.TYPE_FK}_{rigname}_{i:02d}_ctrlmirror_multiplyDivide'
             if signs:
                 if not cmds.objExists(mirror_node):
-                    cmds.createNode('multiplyDivide', n=mirror_node, s=1, ss=1)
+                    rt_maya.create_node('multiplyDivide', mirror_node)
                     cmds.setAttr(f'{mirror_node}.operation', 1)  # multiply
                 cmds.connectAttr(rotation_plug, f'{mirror_node}.input1', f=1)
                 cmds.setAttr(f'{mirror_node}.input2',
@@ -609,7 +609,7 @@ def connect_twist_roll_ik(rigname, spline_handle):
         mirror_node = f'{rt_constants.TYPE_IK}_{rigname}_{attr}_mirror_multiplyDivide'
         if sign < 0:
             if not cmds.objExists(mirror_node):
-                cmds.createNode('multiplyDivide', n=mirror_node, s=1, ss=1)
+                rt_maya.create_node('multiplyDivide', mirror_node)
                 cmds.setAttr(f'{mirror_node}.operation', 1)  # multiply
             cmds.connectAttr(src, f'{mirror_node}.input1X', f=1)
             cmds.setAttr(f'{mirror_node}.input2X', sign)

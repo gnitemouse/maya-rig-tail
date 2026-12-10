@@ -210,6 +210,10 @@ def compare_matrices(a, b):
 
 
 def _is_proxy(plug):
+    # addAttr queries print an error on a static attribute before raising
+    node, attr = plug.split('.', 1)
+    if attr not in (cmds.listAttr(node, userDefined=True) or []):
+        return False
     try:
         return bool(cmds.addAttr(plug, q=True, usedAsProxy=True))
     except RuntimeError:

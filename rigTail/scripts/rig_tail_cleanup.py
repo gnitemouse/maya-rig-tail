@@ -17,6 +17,7 @@ and the joint helpers detect or (re)build the BN/FK/IK chains for RIGPARTS.
 
 Functions:
     cleanup_rig: entry point; per part choose full vs light teardown
+    remove_shared_nodes: delete an older build's shared nodes
     remove_rig: strip the rig back to bare skeleton + geometry
     unique_path: resolve a name to one unambiguous full DAG path
     _rescue_from_root: move skeleton/geometry out before deleting the root
@@ -283,6 +284,8 @@ def cleanup_rig(fk, ik):
     # The mirror measurement is memoized per build, and Setup can re-orient
     # a chain between two builds of one session
     rt_mirror.clear_sign_cache()
+    # Before the caches are validated, since this can delete cached joints
+    legacy_parts = remove_shared_nodes(rt_cache.active_parts())
     # Validate cache
     rt_cache.validate_cache()
     # Control count and build-mode changes invalidate the node layout for
@@ -315,7 +318,8 @@ def cleanup_rig(fk, ik):
             with rt_maya.timed('cleanup.unbind'):
                 rt_maya.unbind_geometry(rigname)
 
-            if rt_constants.FORCE_REBUILD or joints_changed or structure_changed:
+            if (rt_constants.FORCE_REBUILD or joints_changed
+                    or structure_changed or rigname in legacy_parts):
                 with rt_maya.timed('cleanup.teardown_full'):
                     cleanup_rigname(rigname, fk=True, ik=True,
                                     utility_nodes=utility_nodes)
@@ -335,6 +339,45 @@ def cleanup_rig(fk, ik):
     # referencing its override conditions are already gone.
     with rt_maya.timed('cleanup.ctrlall'):
         rt_ctrlall.cleanup_ctrlall(fk, ik)
+
+def remove_shared_nodes(parts):
+    '''
+    Delete the shared nodes an older build left on these parts, and return
+    the parts that had any, which then need a full teardown.
+
+    A rig file carrying shared nodes cannot be referenced twice (see
+    rt_maya.create_node). The flag cannot be cleared, and both rebuild
+    paths reuse nodes by name - the full teardown too keeps the per-joint
+    matrix network and the FK system group - so the nodes have to go for
+    the build to make unshared ones in their place. Everything here is a
+    node the build creates when missing, as it does on a new scene.
+
+    A node belongs to a part when it carries the part's name as a whole
+    underscore-delimited run, which also leaves out Maya's own shared
+    defaults. A part whose name sits inside another's (tail, C_tail) may
+    take the other's nodes as well, which only costs the other a full
+    rebuild of its own.
+
+    Arguments
+        parts (list): Rig part names
+
+    Return
+        set: The parts that had shared nodes
+    '''
+    shared = rt_maya.shared_node_names()
+    if not shared:
+        return set()
+    legacy = set()
+    for rigname in parts:
+        token = re.compile(rf'(^|_){re.escape(rigname)}(_|$)')
+        nodes = [n for n in shared if token.search(n) and cmds.objExists(n)]
+        if nodes:
+            logger.info(f'{rigname}: replacing {len(nodes)} shared nodes '
+                        f'from an older build with a full rebuild')
+            cmds.delete(nodes)
+            legacy.add(rigname)
+    return legacy
+
 
 def remove_rig():
     '''

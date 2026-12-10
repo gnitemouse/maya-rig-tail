@@ -268,7 +268,7 @@ def base_up_node(rigname, typ, basectrl):
     '''
     node = f'{typ}_{rigname}_restup_pointMatrixMult'
     if not cmds.objExists(node):
-        cmds.createNode('pointMatrixMult', n=node, s=1, ss=1)
+        rt_maya.create_node('pointMatrixMult', node)
     cmds.setAttr(f'{node}.vectorMultiply', 1)
     cmds.setAttr(f'{node}.inPoint', *AIM_SECONDARY_AXIS, type='double3')
     rt_maya.ensure_connect(f'{basectrl}.worldMatrix[0]', f'{node}.inMatrix')
@@ -438,7 +438,7 @@ def connect_driver_to_solver_curve(rigname, driver_curve, solver_curve, typ,
         # Create pointOnCurveInfo node to sample driver curve
         poci = f'{typ}_{rigname}_poci_{cv_i:02d}_pointOnCurveInfo'
         if not cmds.objExists(poci):
-            cmds.createNode('pointOnCurveInfo', n=poci, s=1, ss=1)
+            rt_maya.create_node('pointOnCurveInfo', poci)
         rt_maya.ensure_connect(f'{driver_shape}.worldSpace[0]', f'{poci}.inputCurve')
 
         # Solver CV position mapped evenly onto the driver curve's parameters
@@ -460,14 +460,14 @@ def connect_driver_to_solver_curve(rigname, driver_curve, solver_curve, typ,
             # aimMatrix: the driver curve's frame at this parameter
             restaim = f'{typ}_{rigname}_restaim_{cv_i:02d}_aimMatrix'
             if not cmds.objExists(restaim):
-                cmds.createNode('aimMatrix', n=restaim, s=1, ss=1)
+                rt_maya.create_node('aimMatrix', restaim)
             wire_aim_frame(restaim, f'{poci}.normalizedTangent',
                            f'{up_node}.output', f'{basectrl}.worldMatrix[0]')
 
             # pointMatrixMult, vectorMultiply: local offset back out to world
             restvec = f'{typ}_{rigname}_restfix_{cv_i:02d}_pointMatrixMult'
             if not cmds.objExists(restvec):
-                cmds.createNode('pointMatrixMult', n=restvec, s=1, ss=1)
+                rt_maya.create_node('pointMatrixMult', restvec)
             cmds.setAttr(f'{restvec}.vectorMultiply', 1)
             cmds.setAttr(f'{restvec}.inPoint', *local, type='double3')
             rt_maya.ensure_connect(f'{restaim}.outputMatrix',
@@ -475,7 +475,7 @@ def connect_driver_to_solver_curve(rigname, driver_curve, solver_curve, typ,
 
             restfix = f'{typ}_{rigname}_restfix_{cv_i:02d}_plusMinusAverage'
             if not cmds.objExists(restfix):
-                cmds.createNode('plusMinusAverage', n=restfix, s=1, ss=1)
+                rt_maya.create_node('plusMinusAverage', restfix)
             cmds.setAttr(f'{restfix}.operation', 1) # add
             rt_maya.ensure_connect(f'{poci}.position', f'{restfix}.input3D[0]')
             rt_maya.ensure_connect(f'{restvec}.output', f'{restfix}.input3D[1]')

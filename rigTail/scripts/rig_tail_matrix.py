@@ -196,7 +196,7 @@ def _get_parent_squash_inverse(rigname, parent_index):
 
     inv = f'{rigname}_{parent_index:02d}_squashInv_multiplyDivide'
     if not cmds.objExists(inv):
-        cmds.createNode('multiplyDivide', n=inv, s=1, ss=1)
+        rt_maya.create_node('multiplyDivide', inv)
         cmds.setAttr(f'{inv}.operation', 2)  # divide
         cmds.setAttr(f'{inv}.input1', 1, 1, 1, type='double3')
         cmds.setAttr(f'{inv}.input2', 1, 1, 1, type='double3')
@@ -205,7 +205,7 @@ def _get_parent_squash_inverse(rigname, parent_index):
 
     compose = f'{rigname}_{parent_index:02d}_squashInv_composeMatrix'
     if not cmds.objExists(compose):
-        cmds.createNode('composeMatrix', n=compose, s=1, ss=1)
+        rt_maya.create_node('composeMatrix', compose)
         cmds.connectAttr(f'{inv}.outputY', f'{compose}.inputScaleY', f=1)
         cmds.connectAttr(f'{inv}.outputZ', f'{compose}.inputScaleZ', f=1)
     return _get_compose_output_attr(compose)
@@ -237,7 +237,7 @@ def create_matrix_nodes_for_joint(
     # Create BlendMatrix for IK/FK switching
     blend_mtx = f'{rigname}_{NN:02d}_ikfk_blendMatrix'
     if not cmds.objExists(blend_mtx):
-        cmds.createNode('blendMatrix', n=blend_mtx, s=1, ss=1)
+        rt_maya.create_node('blendMatrix', blend_mtx)
 
     # Connect IK or FK driver worldMatrix (based on _get_driver_joint logic)
     cmds.connectAttr(f'{driver_jnt}.worldMatrix[0]', f'{blend_mtx}.inputMatrix', f=1)
@@ -256,7 +256,7 @@ def create_matrix_nodes_for_joint(
     if blending:
         # Condition remaps the switch enum to FK weight (1 in FK mode)
         if not cmds.objExists(ikfk_remap):
-            cmds.createNode('condition', n=ikfk_remap, s=1, ss=1)
+            rt_maya.create_node('condition', ikfk_remap)
             cmds.setAttr(f'{ikfk_remap}.operation', 2)
             cmds.setAttr(f'{ikfk_remap}.colorIfTrueR', 1)
             cmds.setAttr(f'{ikfk_remap}.colorIfFalseR', 0)
@@ -288,7 +288,7 @@ def create_matrix_nodes_for_joint(
     # Driver's worldMatrix already includes its jointOrient, no cancellation needed
     baselocal_mult = f'{rigname}_{NN:02d}_baseLocal_multMatrix'
     if not cmds.objExists(baselocal_mult):
-        cmds.createNode('multMatrix', n=baselocal_mult, s=1, ss=1)
+        rt_maya.create_node('multMatrix', baselocal_mult)
 
     if index == 0:
         # Root: parent is skeleton. OPM = fx * driver.world * skeleton.worldInverse
@@ -302,7 +302,7 @@ def create_matrix_nodes_for_joint(
         parent_blend = f'{rigname}_{parent_NN:02d}_ikfk_blendMatrix'
         parent_inv = f'{rigname}_{NN:02d}_driverParentInv_inverseMatrix'
         if not cmds.objExists(parent_inv):
-            cmds.createNode('inverseMatrix', n=parent_inv, s=1, ss=1)
+            rt_maya.create_node('inverseMatrix', parent_inv)
             cmds.connectAttr(f'{parent_blend}.outputMatrix', f'{parent_inv}.inputMatrix', f=1)
         cmds.connectAttr(f'{parent_inv}.outputMatrix', f'{baselocal_mult}.matrixIn[1]', f=1)
 
@@ -314,7 +314,7 @@ def create_matrix_nodes_for_joint(
     for fx_name in fx_list:
         fx_compose = f'{rigname}_{NN:02d}_{fx_name}_composeMatrix'
         if not cmds.objExists(fx_compose):
-            cmds.createNode('composeMatrix', n=fx_compose, s=1, ss=1)
+            rt_maya.create_node('composeMatrix', fx_compose)
             cmds.setAttr(f'{fx_compose}.inputTranslate', 0, 0, 0, type='double3')
             cmds.setAttr(f'{fx_compose}.inputScale', 1, 1, 1, type='double3')
         matrix_plugs.append(_get_compose_output_attr(fx_compose))
@@ -336,7 +336,7 @@ def create_matrix_nodes_for_joint(
     else:
         final_mult = f'{rigname}_{NN:02d}_final_multMatrix'
         if not cmds.objExists(final_mult):
-            cmds.createNode('multMatrix', n=final_mult, s=1, ss=1)
+            rt_maya.create_node('multMatrix', final_mult)
         for idx, plug in enumerate(matrix_plugs):
             cmds.connectAttr(plug, f'{final_mult}.matrixIn[{idx}]', f=1)
         # Re-run safety: drop stale inputs left over when FX/squash
