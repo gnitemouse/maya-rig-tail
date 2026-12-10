@@ -196,12 +196,14 @@ intact, or the mesh is unbound and rebound from scratch.
   target mode's controls to hold the pose first, then switches. Within
   SplineIK, IK and Float, and from them into Indiv FK, the joints stay put to
   within float precision, also on a referenced rig and under global scale.
-  Out of FK the five-point curve is fitted to the FK joints by least
-  squares: a smoothly posed tail lands within a quarter of a percent of its
-  length. On a rig without Indiv FK, the variable FK controls are fitted
-  to the pose's shape and then to its joints, which finds a variable FK pose
-  again exactly, even on a long tail. A stretched pose keeps its shape, and
-  its tip lands short or long by the stretch, since FK cannot stretch.
+  Out of FK the five-point curve is fitted to the FK joints' orientations
+  and positions by least squares: a smoothly posed tail lands within a
+  third of a percent of its length and 3° at the worst joint, stretched or
+  not. On a rig without Indiv FK, the variable FK controls are fitted to
+  the pose's shape and then to its joints, which finds a variable FK pose
+  again exactly, even on a long tail. Into FK, the matcher sets the stretch
+  dial for the pose's length; a dial shared by several tails is set only
+  when they all want the same value, and the animator is told otherwise.
 
   ```python
   import rig_tail_matchpose as rt_matchpose

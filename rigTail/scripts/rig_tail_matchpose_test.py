@@ -38,19 +38,25 @@ EXACT DIRECTIONS
     Float -> FK, with Indiv FK built.
         Per-joint FK controls can hold any joint orientation, and joint
         positions follow from orientations and bone lengths, so the match
-        is exact while the two modes agree on bone length and on the root.
-        The pose is therefore built to keep them agreeing: the first
-        Float control stays at rest (FK cannot move the root joint) and
-        the curve is held at its rest length (FK takes its length and
-        thickness from the stretch dial, which spreads the IK controls
-        as well, so a stretched IK pose has no exact FK counterpart).
-        Shared dials are left at
-        zero, since FK's twist and offset are approximations of IK's.
+        is exact while the two modes agree on the root: the first Float
+        control stays at rest, since FK cannot move the root joint. The
+        curve is held at its rest length, and test_fk_length repeats the
+        match stretched and squashed: FK lengthens only through its
+        stretch dial, which the matcher sets, and the spline spreads a
+        stretch evenly over the bones, so the match stays exact. Shared
+        dials are left at zero, since FK's twist and offset are
+        approximations of IK's.
+
+    Shared stretch. Under the Main Controller every tail following ALL
+    takes its FK length from one dial on the cog. test_shared_length
+    holds the matcher to setting it only when every tail sharing it
+    wants the same value, and to warning, and leaving it, otherwise.
 
 FITTED DIRECTIONS
 
     FK -> each IK-family mode is a fit, not a solve: test_fit_directions
-    holds it to FIT_BUDGET on smooth and kinked FK poses (see there).
+    holds it to FIT_BUDGET on smooth, kinked and stretched FK poses (see
+    there).
     Into FK on a rig without Indiv FK, where variable FK must hold the
     pose, is a fit as well: test_variable_fk holds it to VAR_FK_BUDGET,
     and test_long_tail repeats it on a 49-joint tail, with large and
@@ -95,7 +101,9 @@ Usage:
     rt_matchpose_test.test_undo(rig)           # workflow: undo, keys, refusals,
     rt_matchpose_test.test_keys(rig)            # and a switch shared by two tails
     rt_matchpose_test.test_refused(rig)
+    rt_matchpose_test.test_fk_length(rig)       # Float -> FK, stretched and squashed
     rt_matchpose_test.test_shared_switch()      # builds its own two-tail rig
+    rt_matchpose_test.test_shared_length()      # and its own, sharing one stretch dial
     rt_matchpose_test.test_variable_fk()        # builds its own, without Indiv FK
     rt_matchpose_test.test_long_tail()          # the same on a 49-joint tail
 
@@ -137,7 +145,8 @@ SEEDS = (1, 2, 3)
 # noisy 1.6%, 13.6, 10.8), so a regression in the solver shows while the
 # noise floor of a kinked pose does not
 FIT_BUDGET = {'smooth': (0.004, 4.5, 3.0),
-              'noisy': (0.025, 20.0, 16.0)}
+              'noisy': (0.025, 20.0, 16.0),
+              'stretched': (0.004, 4.5, 3.0)}
 
 # Into variable FK, on a rig without Indiv FK (test_variable_fk), by case
 # and fit_layout; again about 1.5 times what the fixture measures
@@ -145,8 +154,21 @@ FIT_BUDGET = {'smooth': (0.004, 4.5, 3.0),
 # round trip 0.14%, 1.1, 0.9 and 0.18%, 2.1, 1.6)
 VAR_FK_BUDGET = {('float', False): (0.055, 20.0, 16.0),
                  ('float', True): (0.02, 11.0, 8.0),
+                 ('stretched', False): (0.055, 20.0, 16.0),
+                 ('stretched', True): (0.03, 11.0, 8.0),
                  ('round trip', False): (0.0025, 2.0, 1.5),
-                 ('round trip', True): (0.003, 3.0, 2.5)}
+                 ('round trip', True): (0.003, 3.0, 2.5),
+                 ('narrow', False): (0.08, 20.0, 21.0),
+                 ('narrow', True): (0.02, 11.0, 8.0)}
+# The stretched Float poses, the narrowed falloff, and how far the FK
+# chain's length may end from the pose's, as a fraction of it
+VAR_FK_STRETCH = 1.08
+VAR_FK_NARROW = 1.0
+VAR_FK_LENGTH = 1e-3
+
+# test_fk_length and test_shared_length: Float poses this many times their
+# rest length, inside the stretch clamp
+LENGTH_STRETCHES = (1.08, 0.94)
 
 # test_long_tail: a tail as long as the squid's, the variable FK poses it
 # must find again (each control's rotation; the running sums reach 360
@@ -163,7 +185,7 @@ LONG_TAIL_POSES = (((0, 0, 60), (0, 0, 60), (0, 0, 60)),
                    ((-40, 20, 60), (60, -30, 80), (-20, 50, -90)))
 LONG_TAIL_CURLS = (0.5, 1.0, 1.5)
 LONG_TAIL_BUDGET = {'large': (1e-4, ROT_TOL, ROT_TOL),
-                    'stretched': (None, 1.0, 25.0)}
+                    'stretched': (0.05, 1.0, 25.0)}
 
 IK_FAMILY = ('spline', 'ik', 'float')
 
@@ -246,6 +268,16 @@ def pose_float_unstretched(rig, seed, passes=8):
     IK chain is back at its rest length. Bone lengths in IK follow the
     curve's length, so a chain at rest length is a chain with rest bones.
     '''
+    return pose_float_stretched(rig, seed, 1.0, passes)
+
+
+def pose_float_stretched(rig, seed, stretch, passes=8):
+    '''
+    As pose_float_unstretched, but with the row scaled until the IK chain
+    is stretch times its rest length. The spline spreads a stretch evenly
+    over the bones, so FK holds the pose exactly once its stretch dial
+    gives it the same length.
+    '''
     rng = random.Random(seed)
     seg = _segment(rig)
     rt_fixture.evaluate()
@@ -258,7 +290,7 @@ def pose_float_unstretched(rig, seed, passes=8):
     anchor = cmds.xform(floats[0], q=True, ws=True, t=True)
     for _ in range(passes):
         rt_fixture.evaluate()
-        ratio = _ik_length(rig) / rest
+        ratio = _ik_length(rig) / rest / stretch
         if abs(ratio - 1.0) < 1e-9:
             break
         for ctrl in floats[1:]:
@@ -442,6 +474,8 @@ def test_exact_directions(rig, seeds=SEEDS):
 FIT_SEEDS = (1, 2, 3)
 FIT_TURN_VAR = 30
 FIT_TURN_INDIV = 15
+# The stretch dial on the 'stretched' FK poses: FK a sixth longer
+FIT_STRETCH_DIAL = 3.0
 
 
 def _frames(rig):
@@ -504,12 +538,17 @@ def test_fit_directions(rig):
     poses = [('rest', 0, None)]
     poses += [('smooth', s, True) for s in FIT_SEEDS]
     poses += [('noisy', s, False) for s in FIT_SEEDS]
+    poses += [('stretched', s, True) for s in FIT_SEEDS]
     for dst in [k for k in rig.mode_kinds if k in IK_FAMILY]:
         for label, seed, smooth in poses:
             rt_fixture.reset_pose(rig)
             rig.set_mode('fk')
             if seed:
                 pose_fk(rig, seed, smooth)
+            if label == 'stretched':
+                # FK lengthened by its dial, which spreads the IK controls
+                # too: the fit must place them for the longer tail
+                _set_dial(rig, 'stretch', FIT_STRETCH_DIAL)
             rt_fixture.evaluate()
             before = rt_fixture.bn_matrices(rig)
             frames = _frames(rig)
@@ -548,14 +587,22 @@ def test_variable_fk(seeds=FIT_SEEDS):
 
         rest        IK -> FK from rest must not pop.
         float       an unstretched Float pose with the root unmoved, the
-                    IK poses FK can come near: no FK mode stretches or
-                    moves the root joint.
+                    IK poses FK can come near: FK never moves the root
+                    joint.
+        stretched   the same Float poses stretched by VAR_FK_STRETCH: the
+                    matcher sets FK's stretch dial for the length, so they
+                    land as close as the unstretched ones.
         round trip  a variable FK pose -> Float -> FK. Variable FK can
                     hold its own poses, so the trip back is held to the
                     tighter budget.
+        narrow      Float poses, with every control's falloff narrowed to
+                    VAR_FK_NARROW first, so the joints between controls
+                    cannot bend. Only fit_layout can help, and only from a
+                    starting layout other than the animator's.
 
     Each is run with the layout kept (rotation only, the default) and
     with fit_layout, which may slide the controls and widen their reach.
+    Every case must also leave the FK chain the length of the pose.
     '''
     matcher = _matcher()
     print('\n=== VARIABLE FK ===')
@@ -589,14 +636,16 @@ def test_variable_fk(seeds=FIT_SEEDS):
         after = _frames(rig)
         pos = _max_distance(before, after)
         bend, twist = _bend_twist(before, after)
+        stretch = _chain_length(after) / _chain_length(before) - 1.0
         pos_max, bend_max, twist_max = budget
         ok = (pos <= pos_max * length and bend <= bend_max and twist <= twist_max
+              and abs(stretch) <= VAR_FK_LENGTH
               and rig.mode() == rig.mode_index('fk')
               and (pos < raw_pos or raw_pos <= REST_POS))
         fails += not ok
         print(f'  {"ok" if ok else "x "} {label:<10} {seed}  '
               f'{"layout" if layout else "rotate":<6}  pos {pos / length:6.2%}  '
-              f'bend {bend:5.2f}  twist {twist:5.2f}  '
+              f'bend {bend:5.2f}  twist {twist:5.2f}  length {stretch:+.1e}  '
               f'(raw {raw_pos / length:6.2%}, {raw[0]:5.1f})  {took:.2f}s')
 
     def rest(_seed):
@@ -608,6 +657,17 @@ def test_variable_fk(seeds=FIT_SEEDS):
         rt_fixture.evaluate()
         pose_float_unstretched(rig, seed)
         return None
+
+    def stretched(seed):
+        rig.set_mode('float')
+        rt_fixture.evaluate()
+        pose_float_stretched(rig, seed, VAR_FK_STRETCH)
+        return None
+
+    def narrow(seed):
+        for ctrl in rig.varfk_ctrls:
+            cmds.setAttr(f'{ctrl}.falloff', VAR_FK_NARROW)
+        return float_pose(seed)
 
     def round_trip(seed):
         rig.set_mode('fk')
@@ -622,16 +682,22 @@ def test_variable_fk(seeds=FIT_SEEDS):
         rt_fixture.evaluate()
         return frames
 
-    src_of = {'rest': 'ik', 'float': 'float', 'round trip': 'float'}
+    src_of = {'rest': 'ik', 'float': 'float', 'stretched': 'float',
+              'round trip': 'float', 'narrow': 'float'}
+    cases = (('float', float_pose), ('stretched', stretched),
+             ('round trip', round_trip), ('narrow', narrow))
     for layout in (False, True):
         run('rest', 0, layout, rest, (REST_POS / length, REST_ROT, REST_ROT))
-        for seed in seeds:
-            run('float', seed, layout, float_pose, VAR_FK_BUDGET['float', layout])
-        for seed in seeds:
-            run('round trip', seed, layout, round_trip,
-                VAR_FK_BUDGET['round trip', layout])
+        for label, setup in cases:
+            for seed in seeds:
+                run(label, seed, layout, setup, VAR_FK_BUDGET[label, layout])
     print('RESULT:', 'PASS' if not fails else f'FAIL ({fails})')
     return not fails
+
+
+def _chain_length(frames):
+    return sum(math.dist((a[12], a[13], a[14]), (b[12], b[13], b[14]))
+               for a, b in zip(frames, frames[1:]))
 
 
 def test_long_tail(joints=LONG_TAIL_JOINTS):
@@ -645,8 +711,10 @@ def test_long_tail(joints=LONG_TAIL_JOINTS):
                    No other mode reproduces an FK pose exactly, so the
                    captured pose is handed to the fit itself.
         stretched  a Float pose curled into an arc, its bones stretched
-                   and squashed. No FK pose reaches its joints, so the
-                   budget is on shape alone: bend and twist.
+                   and squashed. The matcher gives FK the arc's length,
+                   but FK stretches every bone alike, so no FK pose
+                   reaches the joints exactly: the position budget is
+                   looser than the shape's.
     '''
     matcher = _matcher()
     print(f'\n=== LONG TAIL ({joints} joints) ===')
@@ -864,6 +932,89 @@ def test_shared_switch(seed=3):
     return _report('SHARED SWITCH', checks)
 
 
+def test_fk_length(rig, seed=4):
+    '''
+    Float into Indiv FK from a stretched and a squashed pose. FK lengthens
+    only through its stretch dial, and the spline spreads a stretch evenly
+    over the bones, so once the matcher sets the dial the match is exact
+    again, scale included.
+    '''
+    matcher = _matcher()
+    checks = []
+    for stretch in LENGTH_STRETCHES:
+        rt_fixture.reset_pose(rig)
+        rig.set_mode('float')
+        rt_fixture.evaluate()
+        pose_float_stretched(rig, seed, stretch)
+        before = rt_fixture.bn_matrices(rig)
+        matcher.match_and_switch(rig, 'fk')
+        rt_fixture.evaluate()
+        err = rt_fixture.compare_matrices(before, rt_fixture.bn_matrices(rig))
+        dial = cmds.getAttr(f'{rig.basectrl}.stretch')
+        checks.append((f'stretched x{stretch} lands exactly', _within(err), _fmt(err)))
+        checks.append((f'  by the stretch dial', abs(dial) > 0.1, f'{dial:+.3f}'))
+    rt_fixture.reset_pose(rig)
+    return _report('FK LENGTH', checks)
+
+
+def test_shared_length(seed=5):
+    '''
+    Two tails following ALL take their FK length from one dial on the cog.
+    With one tail stretched and the other not they disagree, so the dial
+    is left alone, the unstretched tail still matches exactly, and the
+    animator is warned; stretched alike, both get their length.
+    '''
+    matcher = _matcher()
+    rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
+                                    force=True)
+    left, right = rigs['L_tail'], rigs['R_tail']
+    plug = matcher._stretch_plug(left)
+    checks = [('both read the cog\'s dial', plug == matcher._stretch_plug(right)
+               and plug.split('.')[0] == left.cog, str(plug))]
+    # A mirrored Indiv FK control that turns its joint short makes any FK
+    # match on that side miss, so the pair's wiring is checked first
+    checks += [(f'{r.rigname} Indiv FK turns its joints fully',
+                rt_build_test.test_indiv_fk_gain(r.rigname) is True, '')
+               for r in (left, right)]
+    warnings = []
+    warning = matcher.cmds.warning
+    matcher.cmds.warning = lambda msg, *a, **k: warnings.append(msg)
+    try:
+        for label, stretches in (('one stretched', (LENGTH_STRETCHES[0], 1.0)),
+                                 ('both stretched', (LENGTH_STRETCHES[0],) * 2)):
+            for rig in (left, right):
+                rt_fixture.reset_pose(rig)
+            cmds.setAttr(plug, 0)
+            left.set_mode('float')
+            for i, (rig, stretch) in enumerate(zip((left, right), stretches)):
+                pose_float_stretched(rig, seed + i, stretch)
+            before = {r: rt_fixture.bn_matrices(r) for r in (left, right)}
+            del warnings[:]
+            matcher.match_and_switch(left, 'fk')
+            rt_fixture.evaluate()
+            err = {r: rt_fixture.compare_matrices(before[r], rt_fixture.bn_matrices(r))
+                   for r in (left, right)}
+            dial = cmds.getAttr(plug)
+            if label == 'one stretched':
+                checks += [
+                    (f'{label}: dial left alone', dial == 0, f'{dial:+.3f}'),
+                    (f'{label}: R_tail, unstretched, held its pose',
+                     _within(err[right]), _fmt(err[right])),
+                    (f'{label}: warned about L_tail',
+                     any('L_tail' in w for w in warnings), ' | '.join(warnings)[:120]),
+                ]
+            else:
+                checks += [
+                    (f'{label}: dial set', abs(dial) > 0.1, f'{dial:+.3f}'),
+                    (f'{label}: no warning', not warnings, ' | '.join(warnings)[:120]),
+                ]
+                checks += [(f'{label}: {r.rigname} held its pose', _within(err[r]),
+                            _fmt(err[r])) for r in (left, right)]
+    finally:
+        matcher.cmds.warning = warning
+    return _report('SHARED LENGTH', checks)
+
+
 def run_all(force=False, global_scales=(1.0, 2.0)):
     '''
     Build the fixture and run every check, at each global scale: a matcher
@@ -898,7 +1049,9 @@ def run_all(force=False, global_scales=(1.0, 2.0)):
             results['undo'] = test_undo(rig)
             results['keys'] = test_keys(rig)
             results['refused'] = test_refused(rig)
+            results['fk length'] = test_fk_length(rig)
             results['shared switch'] = test_shared_switch()
+            results['shared length'] = test_shared_length()
             results['variable fk'] = test_variable_fk()
             results['long tail'] = test_long_tail()
     print('\n=== rig_tail_matchpose_test ===')

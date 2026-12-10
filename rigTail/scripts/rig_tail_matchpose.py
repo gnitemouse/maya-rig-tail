@@ -47,11 +47,11 @@ HOW EACH DIRECTION IS SOLVED
         and cluster sits relative to its nearest joint at rest
         (rig_tail_meta restFit). Carried onto the FK pose's joints, those
         give a first placement and the controls' orientations. The control
-        positions are then refined by damped least squares
-        (Levenberg-Marquardt) on the distance from each joint to where the
-        FK pose had it, with the switch already flipped so the rig itself
-        evaluates every trial. A rig whose manifest predates restFit is
-        refused: rebuild it.
+        positions and up-vector turns are then refined by damped least
+        squares (Levenberg-Marquardt) on each joint's world orientation and
+        position against the FK pose's, with the switch already flipped so
+        the rig itself evaluates every trial. A rig whose manifest predates
+        restFit is refused: rebuild it.
 
     Into FK without Indiv FK. A fit.
         Only the variable FK controls can hold the pose: a few bends, each
@@ -60,13 +60,21 @@ HOW EACH DIRECTION IS SOLVED
         the switch, in two stages: the chain's shape first, each joint's
         turn from its parent, which converges from far off even on a long
         tail; then the joints' world orientations and positions. With
-        fit_layout a second pass also slides the controls and changes their
-        falloff; off by default, since those are the animator's layout.
+        fit_layout the controls also slide and change their falloff, fitted
+        from several starting layouts with the closest kept; off by
+        default, since those are the animator's layout.
 
-        No FK mode stretches or moves the root joint. A stretched or
-        squashed pose is matched in shape at FK's own bone lengths, so the
-        tip lands short or long by the stretch; a pose whose base was moved
-        lands only as close as that allows.
+    FK length, into either FK.
+        FK lengthens only through a stretch dial, so a Float or IK pose
+        whose curve grew would land short at the tip by the stretch. The
+        dial FK reads (the tail's own, or the cog's ALL when the Main
+        Controller routes it there) is set first so the FK chain is as long
+        as the pose, within the stretch clamp. Bones stretch evenly in FK,
+        so an unevenly stretched pose is matched in shape at those bones. A
+        dial several tails share is set only when they all agree on its
+        value; otherwise it is left, with a warning naming the tail that
+        needed it. FK never moves the root joint, so a pose whose base was
+        moved lands only as close as that allows.
 
     Refused with NotImplementedError: out of FK on a manifest without rest
     frames, and into FK on a rig with no FK controls.
@@ -112,10 +120,15 @@ IK_FAMILY = ('spline', 'ik', 'float')
 TRANSLATE = ('translateX', 'translateY', 'translateZ')
 ROTATE = ('rotateX', 'rotateY', 'rotateZ')
 
-# The FK fit: iterations of the solver, and the finite-difference step as
-# a fraction of a bone. Each iteration evaluates the rig once per control
-# coordinate (15 for five controls) plus once per damping trial.
+# The fits' solver: its default iteration count, and the finite-difference
+# step as a fraction of a bone. Each iteration evaluates the rig once per
+# unknown (21 out of FK: five controls and two up-vectors) plus once per
+# damping trial.
 FIT_ITERATIONS = 8
+# Out of FK: iterations, most of which the solver's stall test cuts short,
+# and how far one may move a control, in bones (turns use FIT_REACH_DEGREES)
+FIT_FROM_FK_ITERATIONS = 16
+FIT_REACH_BONES = 2.0
 FIT_STEP = 1e-3
 FIT_STEP_DEGREES = 1e-2
 # How far one variable FK fit iteration may turn a control or move its
@@ -126,6 +139,12 @@ FIT_REACH_DEGREES = 30.0
 FIT_SHAPE_ITERATIONS = 48
 FIT_POLISH_ITERATIONS = 8
 FIT_REACH_DIAL = 0.5
+# fit_layout runs its full fit from this many of the starting layouts
+# _layouts offers, the ones a rotation-only fit scores best at
+FIT_LAYOUT_STARTS = 2
+# A stretch dial shared by several tails (the Main Controller's ALL) is set
+# only when it gives every one of them its length within this fraction
+FIT_LENGTH_AGREE = 2e-3
 
 
 # ENTRY POINTS =========================================================
@@ -209,6 +228,8 @@ def match_and_switch(rig, mode, key=None, fit_layout=False):
     written, skipped = {}, []
     with _undo_chunk('rigTail match and switch'):
         captured = {r: _capture(r, source[r]) for r in moving}
+        _fit_lengths([r for r in moving if r.mode_kinds[target] == 'fk'],
+                     captured, written, skipped)
         for r in moving:
             dst = r.mode_kinds[target]
             if dst == 'fk':
@@ -336,7 +357,8 @@ def _pose_ik_family(rig, cap, dst, written, skipped):
 def _fit_from_fk(rig, cap, dst, written, skipped):
     '''
     Fit the IK-family target to an FK pose: a first placement carried from
-    the rest frames, then damped least squares on the joint positions.
+    the rest frames, then damped least squares on the joints' world
+    orientations and positions.
     Runs after the switch, so every trial is the rig's own evaluation.
     '''
     fit = rig.rest_fit
@@ -372,8 +394,11 @@ def _fit_from_fk(rig, cap, dst, written, skipped):
         x += [mean.x, mean.y, mean.z]
     x += [0.0] * (3 * len(upvecs))
 
-    error, bone = _joint_error(rig.bn_joints, frames)
+    error = _world_error(rig.bn_joints, frames)
+    bone = _chain_length(frames) / max(len(frames) - 1, 1) or 1.0
     steps = [FIT_STEP * bone] * (3 * len(order)) + [FIT_STEP] * (3 * len(upvecs))
+    reach = [FIT_REACH_BONES * bone] * (3 * len(order)) \
+        + [math.radians(FIT_REACH_DEGREES)] * (3 * len(upvecs))
 
     def residual(params):
         positions = {c: om.MVector(*params[3 * i:3 * i + 3])
@@ -385,34 +410,129 @@ def _fit_from_fk(rig, cap, dst, written, skipped):
             _set_world(ctrl, _turned(world, turn), written, skipped)
         return error()
 
-    x = _levenberg_marquardt(residual, x, steps)
+    x = _levenberg_marquardt(residual, x, steps, FIT_FROM_FK_ITERATIONS, reach)
     residual(x)
 
 
-def _joint_error(joints, frames):
-    '''
-    The error every fit minimises, and the mean bone length it is scaled
-    by: each joint's distance from its target frame, and that of points a
-    bone's length along its Y and Z axes. A degree off then costs about
-    what a bone-length-wide degree of position does, so neither swamps the
-    other.
+# FK LENGTH ============================================================
 
-    Return
-        (callable, float): error() -> flat list of residuals; bone length
+def _fit_lengths(rigs, captured, written, skipped):
     '''
-    origins = [_joint_points(f, 1.0)[0] for f in frames]
-    bones = [(b - a).length() for a, b in zip(origins, origins[1:])]
-    bone = (sum(bones) / max(len(bones), 1)) or 1.0
-    targets = [_joint_points(f, bone) for f in frames]
+    Give each tail going into FK the length of the pose it holds. FK
+    lengthens only through a stretch dial, never from where its joints are
+    asked to be, so a Float or IK pose whose curve grew lands short at the
+    tip by the stretch, whatever the rotations do. FK length follows the
+    dial linearly up to the stretch clamp, so a few secant steps find it.
 
-    def error():
-        out = []
-        for joint, want in zip(joints, targets):
-            have = _joint_points(_unscaled(_world(joint)), bone)
-            for h, w in zip(have, want):
-                out += [h.x - w.x, h.y - w.y, h.z - w.z]
-        return out
-    return error, bone
+    A dial can be shared: every tail following the Main Controller's ALL
+    takes its length from the cog's. It is set only when the tails it
+    lengthens agree on a value, since a compromise would move tails already
+    holding their pose. Otherwise it is left alone and the animator is told
+    how to free the tail that needed it.
+    '''
+    groups = {}
+    for r in rigs:
+        plug = _stretch_plug(r)
+        if plug is not None:
+            groups.setdefault(plug, []).append(r)
+    for plug, moving in groups.items():
+        driven, animated = _animated(plug)
+        if cmds.getAttr(plug, lock=True) or (driven and not animated):
+            skipped.append(plug)
+            continue
+        sharing = [r for r in rt_meta.find_rigs(moving[0].namespace)
+                   if _stretch_plug(r) == plug] or moving
+
+        def lengths():
+            return {r: _chain_length([_world(j) for j in r.fk_joints]) for r in sharing}
+
+        start = cmds.getAttr(plug)
+        have = lengths()
+        # A tail already in FK, sharing the dial, wants the length it has
+        want = {r: _chain_length(captured[r]['bn']) if r in moving else have[r]
+                for r in sharing}
+        if all(abs(have[r] - want[r]) <= 1e-6 * want[r] for r in sharing):
+            continue
+        value = _solve_dial(plug, start, want, lengths, *_limits(*plug.split('.', 1)))
+        miss = max(abs(length - want[r]) / want[r] for r, length in lengths().items())
+        cmds.setAttr(plug, start)
+        if len(sharing) > 1 and miss > FIT_LENGTH_AGREE:
+            needed = [r.rigname for r in moving
+                      if abs(have[r] - want[r]) > FIT_LENGTH_AGREE * want[r]]
+            if needed:
+                cmds.warning(
+                    f'rigTail match: {", ".join(needed)} cannot match length in FK: '
+                    f'{plug} sets the length of {len(sharing)} tails, which need '
+                    f'different values. Set the tail\'s override to Basectrl to '
+                    f'give it its own stretch.')
+            continue
+        _set(plug, value, written, skipped)
+
+
+def _solve_dial(plug, value, want, lengths, lo, hi):
+    '''
+    The dial value whose FK lengths are nearest want, each tail's miss
+    counted as a fraction of its length: Newton steps on a slope measured a
+    unit either side, clamped to the dial's limits. Leaves the plug at the
+    answer.
+    '''
+    def clamp(v):
+        v = max(v, lo) if lo is not None else v
+        return min(v, hi) if hi is not None else v
+
+    have = lengths()
+    for _ in range(4):
+        step = 1.0 if hi is None or value + 1.0 <= hi else -1.0
+        cmds.setAttr(plug, value + step)
+        moved = lengths()
+        num = den = 0.0
+        for r, w in want.items():
+            slope = (moved[r] - have[r]) / step / w
+            num += slope * (w - have[r]) / w
+            den += slope * slope
+        if den < 1e-18:
+            break
+        new = clamp(value + num / den)
+        cmds.setAttr(plug, new)
+        have, done = lengths(), abs(new - value) < 1e-7
+        value = new
+        if done:
+            break
+    cmds.setAttr(plug, value)
+    return value
+
+
+def _stretch_plug(rig):
+    '''
+    The dial FK takes this tail's length from: the base control's stretch,
+    unless the Main Controller routes it through an override condition to a
+    dial on the cog, in which case whichever branch the condition passes.
+    None when the tail has no stretch.
+    '''
+    base = rig.basectrl
+    if not (base and cmds.attributeQuery('stretch', n=base, ex=True)):
+        return None
+    plug = f'{base}.stretch'
+    for dst in cmds.listConnections(plug, s=False, d=True, p=True,
+                                    type='condition') or []:
+        node, attr = dst.rsplit('.', 1)
+        if attr not in ('colorIfTrueR', 'colorIfFalseR'):
+            continue
+        live = 'colorIfTrueR' if _condition_passes(node) else 'colorIfFalseR'
+        src = cmds.listConnections(f'{node}.{live}', s=True, d=False, p=True)
+        return src[0] if src else None
+    return plug
+
+
+def _condition_passes(node):
+    a = cmds.getAttr(f'{node}.firstTerm')
+    b = cmds.getAttr(f'{node}.secondTerm')
+    return (a == b, a != b, a > b, a >= b, a < b, a <= b)[cmds.getAttr(f'{node}.operation')]
+
+
+def _chain_length(frames):
+    points = [(m[12], m[13], m[14]) for m in frames]
+    return sum(math.dist(a, b) for a, b in zip(points, points[1:]))
 
 
 # INTO VARIABLE FK =====================================================
@@ -434,31 +554,39 @@ def _fit_variable_fk(rig, cap, written, skipped, fit_layout):
     The target is the captured pose at the FK chain's bone lengths (see
     _unstretched), and the fit starts from whichever is closer, the
     controls as they are or zeroed, with steps capped at FIT_REACH_DEGREES.
-    With fit_layout a second fit then frees position and falloff too, kept
-    inside their attribute limits, starting from the first fit's answer:
-    fitted together from the start they converge slower and can settle
-    worse than rotation alone.
+
+    With fit_layout, position and falloff are freed too, kept inside their
+    attribute limits. A control's bend fades to nothing at the edge of its
+    falloff, so a layout leaves the joints outside every falloff unable to
+    bend at all, and which layout the fit starts from decides where it
+    settles: from one start the same pose lands ten times closer than from
+    another. So rotations are fitted at each of _layouts (the animator's,
+    an even spread reaching both ends, a wider falloff), the full fit runs
+    from the FIT_LAYOUT_STARTS best of them, and the closest result is
+    kept. Fitted together from rest they converge slower and can settle
+    worse than starting from a rotation fit.
     '''
     joints = rig.bn_joints
     goal = _unstretched([_unscaled(m) for m in cap['bn']], joints)
     rotations = [f'{c}.{a}' for c in rig.varfk_ctrls for a in ROTATE]
     n_rot = len(rotations)
+    local = _local_error(joints, goal)
+    world = _world_error(joints, goal)
+
+    def apply(plugs, limits, params):
+        values = _differences(params[:n_rot]) + list(params[n_rot:])
+        for plug, value, (lo, hi) in zip(plugs, values, limits):
+            if lo is not None:
+                value = max(value, lo)
+            if hi is not None:
+                value = min(value, hi)
+            _set(plug, value, written, skipped)
 
     def fit(plugs, steps, limits, starts, iterations, reach):
-        def apply(params):
-            values = _differences(params[:n_rot]) + list(params[n_rot:])
-            for plug, value, (lo, hi) in zip(plugs, values, limits):
-                if lo is not None:
-                    value = max(value, lo)
-                if hi is not None:
-                    value = min(value, hi)
-                _set(plug, value, written, skipped)
-
-        local = _local_error(joints, goal)
-        world = _world_error(joints, goal)
+        '''Fit from the closest start; return the answer and its world cost.'''
         costs = []
         for s in starts:
-            apply(s)
+            apply(plugs, limits, s)
             r = local()
             costs.append(_dot(r, r))
         x = starts[costs.index(min(costs))]
@@ -471,30 +599,76 @@ def _fit_variable_fk(rig, cap, written, skipped, fit_layout):
         # would otherwise add up to a drifting tip.
         for error, count in ((local, FIT_SHAPE_ITERATIONS), (world, iterations)):
             def residual(params, error=error):
-                apply(params)
+                apply(plugs, limits, params)
                 return error()
             x = _levenberg_marquardt(residual, x, steps, count, reach)
-        apply(x)
+        apply(plugs, limits, x)
+        r = world()
+        return x, _dot(r, r)
 
+    rot_args = ([FIT_STEP_DEGREES] * n_rot, [(None, None)] * n_rot)
+    rot_reach = [FIT_REACH_DEGREES] * n_rot
     current = _running([cmds.getAttr(p) for p in rotations])
     starts = [current] if not any(current) else [current, [0.0] * n_rot]
-    fit(rotations, [FIT_STEP_DEGREES] * n_rot, [(None, None)] * n_rot,
-        starts, FIT_POLISH_ITERATIONS, [FIT_REACH_DEGREES] * n_rot)
+    x, _cost = fit(rotations, *rot_args, starts, FIT_POLISH_ITERATIONS, rot_reach)
     if not fit_layout:
         return
 
-    plugs, steps = list(rotations), [FIT_STEP_DEGREES] * n_rot
-    limits, reach = [(None, None)] * n_rot, [FIT_REACH_DEGREES] * n_rot
+    layout, steps, limits, reach = [], list(rot_args[0]), list(rot_args[1]), list(rot_reach)
     for ctrl in rig.varfk_ctrls:
         for attr in ('position', 'falloff'):
             if cmds.attributeQuery(attr, n=ctrl, ex=True):
-                plugs.append(f'{ctrl}.{attr}')
+                layout.append(f'{ctrl}.{attr}')
                 steps.append(FIT_STEP)
                 limits.append(_limits(ctrl, attr))
                 reach.append(FIT_REACH_DIAL)
-    start = _running([cmds.getAttr(p) for p in rotations]) \
-        + [cmds.getAttr(p) for p in plugs[n_rot:]]
-    fit(plugs, steps, limits, [start], 3 * FIT_POLISH_ITERATIONS, reach)
+    plugs = rotations + layout
+    tried = []
+    for values in _layouts(layout, limits[n_rot:]):
+        apply(plugs, limits, x + values)
+        sums, cost = fit(rotations, *rot_args, [x, [0.0] * n_rot],
+                         FIT_POLISH_ITERATIONS, rot_reach)
+        tried.append((cost, sums + values))
+    tried.sort(key=lambda t: t[0])
+    best = None
+    for _cost, start in tried[:FIT_LAYOUT_STARTS]:
+        answer, cost = fit(plugs, steps, limits, [start],
+                           3 * FIT_POLISH_ITERATIONS, reach)
+        if best is None or cost < best[0]:
+            best = (cost, answer)
+    apply(plugs, limits, best[1])
+
+
+def _layouts(plugs, limits):
+    '''
+    Layouts to start the layout fit from, as values for plugs (position
+    and falloff per control, in order): the animator's; the controls spread
+    evenly with a falloff overlapping its neighbours' and reaching both
+    ends; and the animator's with the falloff half as wide again.
+    '''
+    def clamp(v, lo_hi):
+        lo, hi = lo_hi
+        v = max(v, lo) if lo is not None else v
+        return min(v, hi) if hi is not None else v
+
+    current = [cmds.getAttr(p) for p in plugs]
+    count = sum(p.endswith('.position') for p in plugs) or 1
+    spacing = 10.0 / (count + 1)
+    even, wide = [], []
+    k = 0
+    for plug, value, lo_hi in zip(plugs, current, limits):
+        if plug.endswith('.position'):
+            k += 1
+            even.append(clamp(spacing * k, lo_hi))
+            wide.append(value)
+        else:
+            even.append(clamp(1.25 * spacing, lo_hi))
+            wide.append(clamp(1.5 * value, lo_hi))
+    out = []
+    for values in (current, even, wide):
+        if not any(all(abs(a - b) <= 1e-6 for a, b in zip(values, o)) for o in out):
+            out.append(values)
+    return out
 
 
 def _running(values):
@@ -558,11 +732,13 @@ def _world_error(joints, frames):
     '''
     Each joint's world orientation against the target's, as a rotation
     vector in radians, and its distance from the target in bone lengths,
-    so a radian of turn and a bone of drift cost alike.
+    so a radian of turn and a bone of drift cost alike. Every fit polishes
+    on it.
 
-    _joint_error scores orientation through points off each joint's Y and
-    Z axes instead; on a long chain whose twist the controls cannot spread
-    as the pose has it, that lets the fit buy twist with bend, tens of
+    Scored instead through points a bone along each joint's Y and Z axes,
+    orientation and position blur together: where the controls cannot
+    spread twist the way the pose has it (variable FK's falloffs, the
+    spline's two up-vectors), the fit buys twist with bend, tens of
     degrees of it.
     '''
     want = [(_rotation_only(f), om.MVector(f[12], f[13], f[14])) for f in frames]
@@ -605,14 +781,6 @@ def _limits(node, attr):
     hi = cmds.attributeQuery(attr, n=node, maximum=True) \
         if cmds.attributeQuery(attr, n=node, maxExists=True) else [None]
     return lo[0], hi[0]
-
-
-def _joint_points(frame, reach):
-    '''A joint's position and the points reach along its Y and Z axes.'''
-    origin = om.MPoint(frame[12], frame[13], frame[14])
-    y = om.MVector(frame[4], frame[5], frame[6]).normal() * reach
-    z = om.MVector(frame[8], frame[9], frame[10]).normal() * reach
-    return [origin, origin + y, origin + z]
 
 
 def _turned(world, vector):

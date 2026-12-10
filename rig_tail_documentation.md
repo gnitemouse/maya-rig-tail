@@ -760,20 +760,25 @@ called with `force=True`. Constants are restored after every build.
 **`rig_tail_matchpose_test` is a specification.** It was written before the
 matcher, and reports NOT IMPLEMENTED for every case if `rig_tail_matchpose`
 is missing. It holds the exact directions (every pair within SplineIK, IK and Float, and
-Float into Indiv FK on an unstretched pose) to 1e-3 units, 0.01° and 1e-4
-scale, there and back, at global scale 1 and 2. Two checks run without the
+Float into Indiv FK, unstretched, stretched and squashed) to 1e-3 units,
+0.01° and 1e-4 scale, there and back, at global scale 1 and 2. Two checks run without the
 matcher: every pose moves the joints by whole units on a raw switch, so a
 missing matcher cannot pass by accident, and a raw switch of an unposed rig
 does not pop. The module docstring explains why each direction is or is not
 exact. FK into each IK-family mode is a fit, held to a budget per kind of
-pose (`FIT_BUDGET`, about 1.5 times what the fixture measures) on smooth and
-kinked FK poses, and from rest it must not pop. Into FK on a rig without
-Indiv FK is held to `VAR_FK_BUDGET` on its own fixture, with and without
-`fit_layout`. Once the matcher exists, the
+pose (`FIT_BUDGET`, about 1.5 times what the fixture measures) on smooth,
+kinked and stretched FK poses, and from rest it must not pop. Into FK on a
+rig without Indiv FK is held to `VAR_FK_BUDGET` on its own fixture, with and
+without `fit_layout`, on unstretched and stretched Float poses and on poses
+whose falloffs are too narrow to bend every joint, and the FK chain must end
+the pose's length. Once the matcher exists, the
 suite also checks how it behaves in a shot: one undo restores everything (an
 FK fit included), an animated shot gets keys where the matcher wrote, a
-direction it cannot solve changes nothing, and tails sharing the ALL switch
-are matched together.
+direction it cannot solve changes nothing, tails sharing the ALL switch
+are matched together, and a stretch dial shared by two tails is set only
+when both want it (`test_shared_length`, which first checks with
+`rig_tail_build_test.test_indiv_fk_gain` that the pair's mirrored Indiv FK
+controls turn their joints fully).
 
 ```python
 import rig_tail_chain_test as rt_chain_test
@@ -1213,24 +1218,39 @@ animator's session on a referenced rig.
 |-----------|--------|--------|
 | SplineIK, IK, Float, any pair | Each target control on its cluster's pivot, base to tip; up-vector controls put back after the switch | Exact |
 | Into SplineIK at `NUM_CTRL_IK` ≠ 5 | A spline control driving several clusters goes to their mean | Fitted |
-| IK family into FK, Indiv FK built | Each joint's SDK layer solved for the BN joint's world orientation, base to tip, written to its individual control | Exact at rest length with the root unmoved |
+| IK family into FK, Indiv FK built | The stretch dial set for the pose's length, then each joint's SDK layer solved for the BN joint's world orientation, base to tip, written to its individual control | Exact with the root unmoved, while the stretch is even along the tail |
 | FK into the IK family | Controls and up-vectors carried from the manifest's rest frames onto the FK joints, then refined by damped least squares | Fitted |
-| IK family into FK, no Indiv FK | Variable FK rotations fitted to the pose's shape, then to its joints, by the same solver; with `fit_layout`, then position and falloff as well | Fitted |
+| IK family into FK, no Indiv FK | The stretch dial set as above, then variable FK rotations fitted to the pose's shape, then to its joints, by the same solver; with `fit_layout`, position and falloff as well, from several starting layouts | Fitted |
 | Out of FK on a manifest without rest frames; into FK with no FK controls | | Refused with `NotImplementedError` |
 
 Out of FK is a fit because ten freely bent joints cannot all lie on a curve
 shaped by five points. The unknowns are the target controls' world positions
 and a rotation for each up-vector control, which the spline handle reads its
 twist from (Object Rotation Up, start and end), 21 in all. The error is each
-BN joint's distance from where FK had it, plus the distance of points a
-bone's length along its Y and Z axes, so position and orientation weigh about
-the same. The switch is flipped first, so every trial is the rig's own
+BN joint's world orientation as a rotation vector, in radians, and its
+position, in bone lengths, so a degree of twist counts for about as much as
+a sixtieth of a bone. Scored on positions alone, or on points held a bone's
+length off each joint, the fit traded twist for position on a long tail and
+landed 20° out. The switch is flipped first, so every trial is the rig's own
 evaluation; the solver is a dense Levenberg-Marquardt written out in the
-module, since an animator's Maya may not ship numpy. A fit takes about half a
-second. On the fixture, a smooth FK pose (variable FK) lands within 0.25% of
-the tail's length, 3° of bend and 2° of twist at the worst joint; a pose with
-every joint kinked on its own, within 1.6%, 14° and 11°, which is what the
+module, since an animator's Maya may not ship numpy. Its steps are capped at
+two bones per control and 30° per up-vector, and it stops early once a step
+gains nothing. A fit takes about a second on the 12-joint fixture and three
+on a 49-joint tail. On the fixture, a smooth FK pose (variable FK) lands
+within 0.25% of the tail's length, 2° of bend and 2° of twist at the worst
+joint, and within 0.35% and 3° with FK stretched by its dial; a pose with
+every joint kinked on its own, within 1.3%, 14° and 10°, which is what the
 curve can represent.
+
+Into FK, the length comes first. FK lengthens only through the stretch dial
+in effect, the tail's own or, under the Main Controller, the cog's ALL dial
+when the tail follows ALL. The matcher solves that dial, within its limits,
+for the FK chain to measure what the captured pose does. A dial shared by
+several tails is set only when every one of them wants the same value to
+within `FIT_LENGTH_AGREE` (0.2%); otherwise setting it would pop the tails
+not being matched, so it is left alone and the animator is warned to set the
+tail's override to Basectrl. A locked dial, or one driven by anything but a
+key, is left alone as well.
 
 Into FK on a rig without Indiv FK, only the variable FK controls can hold
 the pose. Each control's rotation, summed with those before it, is shared
@@ -1253,27 +1273,37 @@ Scored on world positions alone from the start, a turn near the base of a
 long tail swings the tip so far that the fit settles on a wrong branch:
 controls at hundreds of degrees and the tip flipped end over end.
 
-No FK mode stretches the chain or moves its root. The target is therefore
-the captured pose rebuilt at FK's own bone lengths: every joint's
-orientation kept, each placed off its parent where the FK chain places it.
-A stretched or squashed pose then keeps its shape and its tip lands short or
-long by the stretch, where fitting the stretched positions themselves would
-coil the chain to reach them. A pose with its base moved lands only as close
-as that allows.
+FK stretches every bone alike and never moves its root. The target is
+therefore the captured pose rebuilt at FK's own bone lengths, once the dial
+has set them: every joint's orientation kept, each placed off its parent
+where the FK chain places it. A pose stretched unevenly, or one whose length
+the dial could not give, keeps its shape and its tip lands short or long by
+the difference, where fitting the stretched positions themselves would coil
+the chain to reach them. A pose with its base moved lands only as close as
+that allows.
 
 The fit starts from the rotations as they are or zeroed, whichever is
 closer, and takes about 0.1 s on the 12-joint fixture and half a second on a
 49-joint tail. `fit_layout=True` then frees each control's `position` and
-`falloff` within their limits, starting from that answer (fitted together
-from the start, they settle worse), in about a second. Layout is off by
-default because it is the animator's. On the fixture, an unstretched Float
-pose lands within 3.6% of the tail's length and 13° rotating only, 1% and 7°
-with the layout; a variable FK pose taken to Float and back, within 0.2% and
-2°. On a 49-joint tail, variable FK poses with running sums up to 360° are
-found again exactly. A Float pose curled through up to 270°, its bones
-stretched and squashed by a third, keeps its bend to 0.01°, and its twist to
-7–17°, the twist the spline gives a curled tail that three falloffs cannot
-share out.
+`falloff` within their limits. It scores a few starting layouts first: the
+animator's, the controls spread evenly with falloffs that overlap, and the
+animator's with every falloff widened by half. Each is scored by a
+rotation-only fit, and the full fit runs from the best `FIT_LAYOUT_STARTS`
+(2) of them. A single start settles near the layout it began from, and a
+narrow falloff that leaves joints between controls unable to bend is a
+local minimum it cannot leave. This takes about 2–3 s on the fixture and
+12–15 s on a 49-joint tail. Layout is off by default because it is the
+animator's. On the fixture, an unstretched Float pose lands within 3.6% of
+the tail's length and 11° rotating only, 1.2% and 4° with the layout; the
+same poses stretched by 8%, within 3.9% and 11°, then 2% and 6°; with every
+falloff narrowed to 1, within 5.3% and 14° rotating only, and as close as
+the unnarrowed poses with the layout. A variable FK pose taken to Float and
+back lands within 0.2% and 2°. On a 49-joint tail, variable FK poses with
+running sums up to 360° are found again exactly. A Float pose curled
+through up to 270°, its bones stretched and squashed by a third, keeps its
+bend to 0.01°, its twist to 7–17°, the twist the spline gives a curled tail
+that three falloffs cannot share out, and its joints to within 3.3% of the
+tail's length.
 
 The IK family is exact because only cluster positions reach the curve.
 Every cluster's own CVs sit at its pivot (the curve doubles its end CVs), so
@@ -1399,7 +1429,7 @@ main window through `get_maya_window()`.
 | `rig_tail_setup_test` | `run_math()`, `run_scene(base='fintail', chain='C_tail')`, `check_mirror(base='fintail')`, `check_skin(rigname='C_tail')`, `run_all()` |
 | `rig_tail_build_test` | `run_all(rigname='tail')`, `report_bend(rigparts)`, `probe(stage, rigname)`, `measure_rebuild_degradation(rigparts, rebuilds=2)`, `test_build_exclusion(rigname)`, `test_remove_rig(tolerance=0.001)`, `profile_build(...)`, `profile_cmds()` |
 | `rig_tail_meta_test` | `run_all(force=False)`, `test_manifest_contents()`, `test_rebuild_refresh()`, `test_remove_rig()`, `test_dashboard_routing()`, `test_referenced_namespaces()`, `test_reference_isolation()`, `test_reader_containment()` |
-| `rig_tail_matchpose_test` | `run_all(force=False, global_scales=(1.0, 2.0))`, `test_rest_agreement(rig)`, `test_pose_sensitivity(rig)`, `test_exact_directions(rig)`, `check_direction(rig, src, dst, seed, matcher)`, `test_fit_directions(rig)`, `pose_fk(rig, seed, smooth=True)`, `test_undo(rig)`, `test_keys(rig)`, `test_refused(rig)`, `test_shared_switch()`, `test_variable_fk(seeds)`, `test_long_tail(joints)` |
+| `rig_tail_matchpose_test` | `run_all(force=False, global_scales=(1.0, 2.0))`, `test_rest_agreement(rig)`, `test_pose_sensitivity(rig)`, `test_exact_directions(rig)`, `check_direction(rig, src, dst, seed, matcher)`, `test_fit_directions(rig)`, `pose_fk(rig, seed, smooth=True)`, `test_undo(rig)`, `test_keys(rig)`, `test_refused(rig)`, `test_fk_length(rig)`, `test_shared_switch()`, `test_shared_length()`, `test_variable_fk(seeds)`, `test_long_tail(joints)` |
 
 `rig_tail_build_test` also carries per-system checks (`test_matrix`,
 `test_ikfk_drive`, `test_override_routing`, `test_stretch`,
