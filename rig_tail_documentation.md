@@ -90,7 +90,6 @@ Tail Build:
 | `rig_tail_ctrlall` | `rt_ctrlall` | Main Controller dashboard |
 | `rig_tail_build_test` | `rt_build_test` | Diagnostics for a built rig |
 | `rig_tail_meta_test` | `rt_meta_test` | Tests for the rig manifest |
-| `rig_tail_matchpose_test` | `rt_matchpose_test` | Specification for match and switch |
 | `rig_tail_test_fixture` | `rt_fixture` | Synthetic chains and a fresh build for tests |
 
 Tail Setup:
@@ -723,7 +722,7 @@ currently in effect.
 
 ## Testing
 
-Five test modules. None is needed to run the rig, since they are for
+Four test modules. None is needed to run the rig, since they are for
 changing it. Each prints a PASS/FAIL summary and returns a bool.
 
 | Module | Covers | Needs a scene |
@@ -732,9 +731,8 @@ changing it. Each prints a PASS/FAIL summary and returns a bool.
 | `rig_tail_setup_test` | Tail Setup | yes |
 | `rig_tail_build_test` | A built rig | yes |
 | `rig_tail_meta_test` | The rig manifest | builds its own |
-| `rig_tail_matchpose_test` | Match and switch | builds its own |
 
-The last two need no skeleton. `rig_tail_test_fixture.build_fixture` opens a
+The last needs no skeleton. `rig_tail_test_fixture.build_fixture` opens a
 new scene, draws synthetic curved chains and builds them, so the tests run
 the same in a GUI session and headless:
 
@@ -743,18 +741,8 @@ $env:MAYA_SKIP_USERSETUP_PY = '1'
 & "C:\Program Files\Autodesk\Maya2025\bin\mayapy.exe" -c "import sys; sys.path.insert(0, 'rigTail/scripts'); import maya.standalone; maya.standalone.initialize(); import rig_tail_meta_test as t; t.run_all()"
 ```
 
-In a GUI session both refuse to replace a scene with unsaved changes unless
+In a GUI session it refuses to replace a scene with unsaved changes unless
 called with `force=True`. Constants are restored after every build.
-
-**`rig_tail_matchpose_test` is a specification.** It was written before the
-matcher and fails with NOT IMPLEMENTED until `rig_tail_matchpose` exists. It
-holds the exact directions (every pair within SplineIK, IK and Float, and
-Float into Indiv FK on an unstretched pose) to 1e-3 units, 0.01° and 1e-4
-scale, there and back, at global scale 1 and 2. Two checks run without the
-matcher: every pose moves the joints by whole units on a raw switch, so a
-missing matcher cannot pass by accident, and a raw switch of an unposed rig
-does not pop. The module docstring explains why each direction is or is not
-exact.
 
 ```python
 import rig_tail_chain_test as rt_chain_test
@@ -1261,7 +1249,6 @@ main window through `get_maya_window()`.
 | `rig_tail_setup_test` | `run_math()`, `run_scene(base='fintail', chain='C_tail')`, `check_mirror(base='fintail')`, `check_skin(rigname='C_tail')`, `run_all()` |
 | `rig_tail_build_test` | `run_all(rigname='tail')`, `report_bend(rigparts)`, `probe(stage, rigname)`, `measure_rebuild_degradation(rigparts, rebuilds=2)`, `test_build_exclusion(rigname)`, `test_remove_rig(tolerance=0.001)`, `profile_build(...)`, `profile_cmds()` |
 | `rig_tail_meta_test` | `run_all(force=False)`, `test_manifest_contents()`, `test_rebuild_refresh()`, `test_remove_rig()`, `test_dashboard_routing()`, `test_referenced_namespaces()`, `test_reference_isolation()`, `test_reader_containment()` |
-| `rig_tail_matchpose_test` | `run_all(force=False, global_scales=(1.0, 2.0))`, `test_rest_agreement(rig)`, `test_pose_sensitivity(rig)`, `test_exact_directions(rig)`, `check_direction(rig, src, dst, seed, matcher)` |
 
 `rig_tail_build_test` also carries per-system checks (`test_matrix`,
 `test_ikfk_drive`, `test_override_routing`, `test_stretch`, `test_wave`,

@@ -535,7 +535,7 @@ class RigPart(object):
     def set_mode(self, mode):
         '''
         Switch the mode with no matching: the raw switch, as the channel box
-        does it. Pose matching lives in rig_tail_matchpose.
+        does it.
         '''
         plug = self.mode_plug()
         if plug is None:
