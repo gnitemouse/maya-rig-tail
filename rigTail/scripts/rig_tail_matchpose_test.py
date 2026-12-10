@@ -51,7 +51,8 @@ FITTED DIRECTIONS
 
     FK -> each IK-family mode is a fit, not a solve: test_fit_directions
     holds it to FIT_BUDGET on smooth and kinked FK poses (see there).
-    Anything into variable FK is not built and not tested.
+    Into FK on a rig without Indiv FK, where variable FK must hold the
+    pose, is a fit as well: test_variable_fk holds it to VAR_FK_BUDGET.
 
 TOLERANCES
 
@@ -94,6 +95,7 @@ Usage:
     rt_matchpose_test.test_keys(rig)            # and a switch shared by two tails
     rt_matchpose_test.test_refused(rig)
     rt_matchpose_test.test_shared_switch()      # builds its own two-tail rig
+    rt_matchpose_test.test_variable_fk()        # builds its own, without Indiv FK
 
 Headless:
     mayapy -c "import rig_tail_matchpose_test as t; t.run_all()"
@@ -133,6 +135,15 @@ SEEDS = (1, 2, 3)
 # noise floor of a kinked pose does not
 FIT_BUDGET = {'smooth': (0.004, 4.5, 3.0),
               'noisy': (0.025, 20.0, 16.0)}
+
+# Into variable FK, on a rig without Indiv FK (test_variable_fk), by case
+# and fit_layout; again about 1.5 times what the fixture measures
+# (float 3.5%, 13.1, 10.6 rotating only, 1.2%, 7.5, 5.2 with the layout;
+# round trip 0.14%, 1.1, 0.9 and 0.18%, 2.1, 1.6)
+VAR_FK_BUDGET = {('float', False): (0.055, 20.0, 16.0),
+                 ('float', True): (0.02, 11.0, 8.0),
+                 ('round trip', False): (0.0025, 2.0, 1.5),
+                 ('round trip', True): (0.003, 3.0, 2.5)}
 
 IK_FAMILY = ('spline', 'ik', 'float')
 
@@ -545,6 +556,104 @@ def test_fit_directions(rig):
     return not fails
 
 
+def test_variable_fk(seeds=FIT_SEEDS):
+    '''
+    Into FK on a rig built without Indiv FK, where only the variable FK
+    controls can hold the pose: a fit, on its own fixture.
+
+        rest        IK -> FK from rest must not pop.
+        float       an unstretched Float pose with the root unmoved, the
+                    IK poses FK can come near: no FK mode stretches or
+                    moves the root joint.
+        round trip  a variable FK pose -> Float -> FK. Variable FK can
+                    hold its own poses, so the trip back is held to the
+                    tighter budget.
+
+    Each is run with the layout kept (rotation only, the default) and
+    with fit_layout, which may slide the controls and widen their reach.
+    '''
+    matcher = _matcher()
+    print('\n=== VARIABLE FK ===')
+    if matcher is None:
+        print('  NOT IMPLEMENTED')
+        return False
+    rig = rt_fixture.build_fixture(('C_tail',), indiv_fk=False, num_ctrl_ik=5,
+                                   force=True)['C_tail']
+    rt_fixture.reset_pose(rig)
+    rt_fixture.evaluate()
+    length = _segment(rig) * (len(rig.bn_joints) - 1)
+    fails = 0
+
+    def run(label, seed, layout, setup, budget):
+        nonlocal fails
+        rt_fixture.reset_pose(rig)
+        before = setup(seed)
+        rt_fixture.evaluate()
+        if before is None:
+            before = _frames(rig)
+        rig.set_mode('fk')
+        rt_fixture.evaluate()
+        raw = _bend_twist(before, _frames(rig))
+        raw_pos = _max_distance(before, _frames(rig))
+        rig.set_mode(src_of[label])
+        rt_fixture.evaluate()
+        start = time.perf_counter()
+        matcher.match_and_switch(rig, 'fk', fit_layout=layout)
+        took = time.perf_counter() - start
+        rt_fixture.evaluate()
+        after = _frames(rig)
+        pos = _max_distance(before, after)
+        bend, twist = _bend_twist(before, after)
+        pos_max, bend_max, twist_max = budget
+        ok = (pos <= pos_max * length and bend <= bend_max and twist <= twist_max
+              and rig.mode() == rig.mode_index('fk')
+              and (pos < raw_pos or raw_pos <= REST_POS))
+        fails += not ok
+        print(f'  {"ok" if ok else "x "} {label:<10} {seed}  '
+              f'{"layout" if layout else "rotate":<6}  pos {pos / length:6.2%}  '
+              f'bend {bend:5.2f}  twist {twist:5.2f}  '
+              f'(raw {raw_pos / length:6.2%}, {raw[0]:5.1f})  {took:.2f}s')
+
+    def rest(_seed):
+        rig.set_mode('ik')
+        return None
+
+    def float_pose(seed):
+        rig.set_mode('float')
+        rt_fixture.evaluate()
+        pose_float_unstretched(rig, seed)
+        return None
+
+    def round_trip(seed):
+        rig.set_mode('fk')
+        pose_fk(rig, seed, smooth=True)
+        rt_fixture.evaluate()
+        frames = _frames(rig)
+        matcher.match_and_switch(rig, 'float')
+        # The FK controls as an animator would leave them while working in
+        # IK: not where the trip started, so the fit cannot start there
+        for ctrl in rig.varfk_ctrls:
+            cmds.setAttr(f'{ctrl}.rotate', 0, 0, 0)
+        rt_fixture.evaluate()
+        return frames
+
+    src_of = {'rest': 'ik', 'float': 'float', 'round trip': 'float'}
+    for layout in (False, True):
+        run('rest', 0, layout, rest, (REST_POS / length, REST_ROT, REST_ROT))
+        for seed in seeds:
+            run('float', seed, layout, float_pose, VAR_FK_BUDGET['float', layout])
+        for seed in seeds:
+            run('round trip', seed, layout, round_trip,
+                VAR_FK_BUDGET['round trip', layout])
+    print('RESULT:', 'PASS' if not fails else f'FAIL ({fails})')
+    return not fails
+
+
+def _max_distance(a, b):
+    return max(math.dist((m[12], m[13], m[14]), (n[12], n[13], n[14]))
+               for m, n in zip(a, b))
+
+
 # WORKFLOW =============================================================
 # How the matcher behaves in a shot rather than how exact it is: one undo,
 # keys where the animation needs them, refusals that change nothing, and
@@ -716,6 +825,7 @@ def run_all(force=False, global_scales=(1.0, 2.0)):
             results['keys'] = test_keys(rig)
             results['refused'] = test_refused(rig)
             results['shared switch'] = test_shared_switch()
+            results['variable fk'] = test_variable_fk()
     print('\n=== rig_tail_matchpose_test ===')
     for name, ok in results.items():
         print(f'  {"PASS" if ok else "FAIL"}  {name}')

@@ -53,9 +53,19 @@ HOW EACH DIRECTION IS SOLVED
         evaluates every trial. A rig whose manifest predates restFit is
         refused: rebuild it.
 
-    Not yet: into FK without Indiv FK. Variable FK slides a few controls
-    along the chain with a falloff, so it is a fit as well, and raises
-    NotImplementedError rather than guessing.
+    Into FK without Indiv FK. A fit.
+        Only the variable FK controls can hold the pose: a few bends, each
+        shared out over the joints under its falloff as Euler rotations.
+        There is no closed-form inverse, so the same solver fits their
+        rotations against the same joint error, after the switch. With
+        fit_layout a second pass also slides the controls and changes their
+        falloff; off by default, since those are the animator's layout.
+        No FK mode stretches or moves the root joint, so a stretched IK
+        pose, or one whose base was moved, lands only as close as that
+        allows.
+
+    Refused with NotImplementedError: out of FK on a manifest without rest
+    frames, and into FK on a rig with no FK controls.
 
 SWITCHES SHARED BY SEVERAL TAILS
 
@@ -102,6 +112,7 @@ ROTATE = ('rotateX', 'rotateY', 'rotateZ')
 # coordinate (15 for five controls) plus once per damping trial.
 FIT_ITERATIONS = 8
 FIT_STEP = 1e-3
+FIT_STEP_DEGREES = 1e-2
 
 
 # ENTRY POINTS =========================================================
@@ -128,16 +139,19 @@ def can_match(rig, mode, source=None):
                                  'curve has clusters, so it is fitted')
         return True, True, ''
     if dst == 'fk':
-        if not rig.indiv_fk or not rig.indivfk_ctrls:
-            return False, False, 'FK without Indiv FK cannot hold every pose'
-        return True, True, ''
+        if rig.indiv_fk and rig.indivfk_ctrls:
+            return True, True, ''
+        if not rig.varfk_ctrls:
+            return False, False, 'the rig has no FK controls to pose'
+        return True, False, ('variable FK is fitted: a few sliding bends '
+                             'cannot hold every pose')
     if rig.rest_fit is None:
         return False, False, ('the manifest has no rest frames to fit FK '
                               'with; rebuild the rig')
     return True, False, 'FK is fitted: a five-point curve cannot hold every FK pose'
 
 
-def match_and_switch(rig, mode, key=None):
+def match_and_switch(rig, mode, key=None, fit_layout=False):
     '''
     Pose the target mode's controls to hold the current pose, then switch.
     One undo step.
@@ -147,6 +161,9 @@ def match_and_switch(rig, mode, key=None):
         mode: Target mode, as an index, a mode name or a mode kind
         key (bool or None): None keys channels already animated, True keys
             every channel written, False keys nothing
+        fit_layout (bool): Into variable FK, let the fit slide the controls
+            and change their falloff too; off, only their rotation is fitted
+            and the animator's layout stays
 
     Return
         dict: {rigname: (from mode, to mode)} for every tail switched
@@ -182,13 +199,16 @@ def match_and_switch(rig, mode, key=None):
         for r in moving:
             dst = r.mode_kinds[target]
             if dst == 'fk':
-                _pose_fk(r, captured[r], written, skipped)
+                if _indiv_fk(r):
+                    _pose_fk(r, captured[r], written, skipped)
             elif captured[r]['kind'] in IK_FAMILY:
                 _pose_ik_family(r, captured[r], dst, written, skipped)
         _write_switch(plug, target, key)
         for r in moving:
             dst = r.mode_kinds[target]
-            if dst not in IK_FAMILY:
+            if dst == 'fk':
+                if not _indiv_fk(r):
+                    _fit_variable_fk(r, captured[r], written, skipped, fit_layout)
                 continue
             if captured[r]['kind'] == 'fk':
                 _fit_from_fk(r, captured[r], dst, written, skipped)
@@ -202,7 +222,7 @@ def match_and_switch(rig, mode, key=None):
     return {r.rigname: (r.modes[source[r]], r.modes[target]) for r in moving}
 
 
-def match_selected(mode, key=None):
+def match_selected(mode, key=None, fit_layout=False):
     '''
     match_and_switch for every tail a selected node belongs to.
 
@@ -220,7 +240,7 @@ def match_selected(mode, key=None):
     done = {}
     for rig in rigs:
         if rig.rigname not in done:
-            done.update(match_and_switch(rig, mode, key))
+            done.update(match_and_switch(rig, mode, key, fit_layout))
     return done
 
 
@@ -339,15 +359,7 @@ def _fit_from_fk(rig, cap, dst, written, skipped):
         x += [mean.x, mean.y, mean.z]
     x += [0.0] * (3 * len(upvecs))
 
-    joints = rig.bn_joints
-    targets = [_joint_points(f, 1.0) for f in frames]
-    bones = [(om.MVector(b[0]) - om.MVector(a[0])).length()
-             for a, b in zip(targets, targets[1:])]
-    bone = (sum(bones) / max(len(bones), 1)) or 1.0
-    # Orientation is scored by points a bone's length along each joint's Y
-    # and Z: a degree off costs about what a bone-length-wide degree of
-    # position does, so neither term swamps the other
-    targets = [_joint_points(f, bone) for f in frames]
+    error, bone = _joint_error(rig.bn_joints, frames)
     steps = [FIT_STEP * bone] * (3 * len(order)) + [FIT_STEP] * (3 * len(upvecs))
 
     def residual(params):
@@ -358,15 +370,96 @@ def _fit_from_fk(rig, cap, dst, written, skipped):
         for k, (ctrl, world) in enumerate(upvecs):
             turn = params[base + 3 * k:base + 3 * k + 3]
             _set_world(ctrl, _turned(world, turn), written, skipped)
+        return error()
+
+    x = _levenberg_marquardt(residual, x, steps)
+    residual(x)
+
+
+def _joint_error(joints, frames):
+    '''
+    The error every fit minimises, and the mean bone length it is scaled
+    by: each joint's distance from its target frame, and that of points a
+    bone's length along its Y and Z axes. A degree off then costs about
+    what a bone-length-wide degree of position does, so neither swamps the
+    other.
+
+    Return
+        (callable, float): error() -> flat list of residuals; bone length
+    '''
+    origins = [_joint_points(f, 1.0)[0] for f in frames]
+    bones = [(b - a).length() for a, b in zip(origins, origins[1:])]
+    bone = (sum(bones) / max(len(bones), 1)) or 1.0
+    targets = [_joint_points(f, bone) for f in frames]
+
+    def error():
         out = []
         for joint, want in zip(joints, targets):
             have = _joint_points(_unscaled(_world(joint)), bone)
             for h, w in zip(have, want):
                 out += [h.x - w.x, h.y - w.y, h.z - w.z]
         return out
+    return error, bone
 
-    x = _levenberg_marquardt(residual, x, steps)
-    residual(x)
+
+# INTO VARIABLE FK =====================================================
+
+def _fit_variable_fk(rig, cap, written, skipped, fit_layout):
+    '''
+    Fit the variable FK controls to the captured pose, after the switch.
+    Each control's rotation, summed with the controls before it, is shared
+    out over the joints under its falloff as Euler rotations on its own SDK
+    layer; there is no closed-form inverse, so the rig evaluates each trial.
+
+    The unknowns are every control's rotation, starting from whichever is
+    closer: the rotations as they are, or zeroed. With fit_layout a second
+    fit then frees position and falloff too, kept inside their attribute
+    limits, starting from the first fit's answer: fitted together from the
+    start they converge slower and can settle worse than rotation alone.
+    '''
+    error, _bone = _joint_error(rig.bn_joints, [_unscaled(m) for m in cap['bn']])
+
+    def fit(plugs, steps, limits, starts, iterations):
+        def residual(params):
+            for plug, value, (lo, hi) in zip(plugs, params, limits):
+                if lo is not None:
+                    value = max(value, lo)
+                if hi is not None:
+                    value = min(value, hi)
+                _set(plug, value, written, skipped)
+            return error()
+        costs = [_dot(r, r) for r in map(residual, starts)]
+        x = starts[costs.index(min(costs))]
+        x = _levenberg_marquardt(residual, x, steps, iterations)
+        residual(x)
+
+    rotations = [f'{c}.{a}' for c in rig.varfk_ctrls for a in ROTATE]
+    current = [cmds.getAttr(p) for p in rotations]
+    starts = [current] if not any(current) else [current, [0.0] * len(current)]
+    fit(rotations, [FIT_STEP_DEGREES] * len(rotations),
+        [(None, None)] * len(rotations), starts, FIT_ITERATIONS)
+    if not fit_layout:
+        return
+
+    plugs, steps, limits = list(rotations), [FIT_STEP_DEGREES] * len(rotations), \
+        [(None, None)] * len(rotations)
+    for ctrl in rig.varfk_ctrls:
+        for attr in ('position', 'falloff'):
+            if cmds.attributeQuery(attr, n=ctrl, ex=True):
+                plugs.append(f'{ctrl}.{attr}')
+                steps.append(FIT_STEP)
+                limits.append(_limits(ctrl, attr))
+    fit(plugs, steps, limits, [[cmds.getAttr(p) for p in plugs]],
+        3 * FIT_ITERATIONS)
+
+
+def _limits(node, attr):
+    '''An attribute's hard minimum and maximum, None where it has none.'''
+    lo = cmds.attributeQuery(attr, n=node, minimum=True) \
+        if cmds.attributeQuery(attr, n=node, minExists=True) else [None]
+    hi = cmds.attributeQuery(attr, n=node, maximum=True) \
+        if cmds.attributeQuery(attr, n=node, maxExists=True) else [None]
+    return lo[0], hi[0]
 
 
 def _joint_points(frame, reach):
@@ -491,6 +584,10 @@ def _pose_fk(rig, cap, written, skipped):
         values = [cmds.getAttr(f'{ctrl}.{a}') for a in ROTATE]
         for attr, value, d, sign in zip(ROTATE, values, delta, signs):
             _set(f'{ctrl}.{attr}', value + d / sign, written, skipped)
+
+
+def _indiv_fk(rig):
+    return bool(rig.indiv_fk and rig.indivfk_ctrls)
 
 
 def _rotation_signs(ctrl):

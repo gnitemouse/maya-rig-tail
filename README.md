@@ -198,7 +198,8 @@ intact, or the mesh is unbound and rebound from scratch.
   within float precision, also on a referenced rig and under global scale.
   Out of FK the five-point curve is fitted to the FK joints by least
   squares: a smoothly posed tail lands within a quarter of a percent of its
-  length.
+  length. On a rig without Indiv FK, the variable FK controls are fitted
+  the same way.
 
   ```python
   import rig_tail_matchpose as rt_matchpose
