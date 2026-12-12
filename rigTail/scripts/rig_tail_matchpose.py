@@ -110,6 +110,11 @@ Functions:
     match_and_switch: match one tail (and any sharing its switch), switch
     match_selected: match_and_switch for the rigs of the selection
     can_match: whether a direction is supported, and whether it is exact
+    Shared with rig_tail_space, which holds a control in place the same way:
+        set_world: put a control at a world matrix through its free channels
+        write_switch: write an enum switch, keyed if it is animated
+        key_written: key the channels a match wrote
+        undo_chunk, cached: one undo step; plug lookups held for its length
 '''
 
 import math
@@ -234,7 +239,7 @@ def match_and_switch(rig, mode, key=None, fit_layout=False):
         return {}
 
     written, skipped = {}, []
-    with _undo_chunk('rigTail match and switch'), _cached():
+    with undo_chunk('rigTail match and switch'), cached():
         captured = {r: _capture(r, source[r]) for r in moving}
         _fit_lengths([r for r in moving if r.mode_kinds[target] == 'fk'],
                      captured, written, skipped)
@@ -245,7 +250,7 @@ def match_and_switch(rig, mode, key=None, fit_layout=False):
                     _pose_fk(r, captured[r], written, skipped)
             elif captured[r]['kind'] in IK_FAMILY:
                 _pose_ik_family(r, captured[r], dst, written, skipped)
-        _write_switch(plug, target, key)
+        write_switch(plug, target, key)
         for r in moving:
             dst = r.mode_kinds[target]
             if dst == 'fk':
@@ -256,8 +261,8 @@ def match_and_switch(rig, mode, key=None, fit_layout=False):
                 _fit_from_fk(r, captured[r], dst, written, skipped)
             else:
                 for ctrl, world in captured[r]['upvec']:
-                    _set_world(ctrl, world, written, skipped)
-        _key(written, key)
+                    set_world(ctrl, world, written, skipped)
+        key_written(written, key)
     if skipped:
         cmds.warning('rigTail match: left driven channels alone: '
                      + ', '.join(sorted(set(skipped))[:8]))
@@ -340,7 +345,7 @@ def _place(placements, positions, rotations, written, skipped):
         rot = rotations.get(ctrl)
         world = om.MTransformationMatrix(rot if rot is not None else _world(ctrl))
         world.setTranslation(positions[ctrl], om.MSpace.kWorld)
-        _set_world(ctrl, world.asMatrix(), written, skipped)
+        set_world(ctrl, world.asMatrix(), written, skipped)
 
 
 def _pose_ik_family(rig, cap, dst, written, skipped):
@@ -467,7 +472,7 @@ def _fit_from_fk(rig, cap, dst, written, skipped):
             at = {c: om.MVector(*params[3 * i:3 * i + 3]) for i, c in enumerate(order)}
             _place(placements, at, rotations, written, skipped)
             for k, (ctrl, world) in enumerate(upvecs):
-                _set_world(ctrl, tilted(params, k, world, basis), written, skipped)
+                set_world(ctrl, tilted(params, k, world, basis), written, skipped)
             return error()
 
         last = stage == len(path) - 1
@@ -1560,7 +1565,8 @@ _cache = None
 
 
 @contextmanager
-def _cached():
+def cached():
+    '''The _cache above, for the length of one match or space switch.'''
     global _cache
     outer = _cache
     _cache = {'plugs': {}, 'status': {}, 'order': {}}
@@ -1610,8 +1616,23 @@ def _rescaled(matrix, like):
 
 
 def _parent_space(node):
-    '''What a node's own channels sit in: offsetParentMatrix x parentMatrix.'''
-    return _matrix(node, 'offsetParentMatrix') * _matrix(node, 'parentMatrix[0]')
+    '''
+    What a node's own channels sit in: offsetParentMatrix x the parent's
+    world matrix. Not the node's own parentMatrix plug, which reads stale
+    once the parent's worldInverseMatrix feeds the offsetParentMatrix, as
+    a space switch's does.
+    '''
+    return _matrix(node, 'offsetParentMatrix') * _parent_world(node)
+
+
+def _parent_world(node):
+    if _cache is not None and ('parent', node) in _cache['plugs']:
+        parent = _cache['plugs'][('parent', node)]
+    else:
+        parent = (cmds.listRelatives(node, p=True, fullPath=True) or [None])[0]
+        if _cache is not None:
+            _cache['plugs'][('parent', node)] = parent
+    return _world(parent) if parent else om.MMatrix()
 
 
 def _local_euler(node, world, current):
@@ -1629,7 +1650,7 @@ def _local_euler(node, world, current):
     return [om.MAngle(a).asDegrees() for a in (euler.x, euler.y, euler.z)]
 
 
-def _set_world(ctrl, world, written, skipped):
+def set_world(ctrl, world, written, skipped):
     '''Put a control at a world matrix through whichever channels are free.'''
     local = world * _parent_space(ctrl).inverse()
     tm = om.MTransformationMatrix(local)
@@ -1650,15 +1671,36 @@ def _set_world(ctrl, world, written, skipped):
 
 def _dependency_order(ctrls):
     '''
-    Parents before children, and controls whose group is constrained (the
-    SplineIK mid, which follows bot and top) after everything else.
+    Each control after every other one it follows: its DAG ancestors, and
+    the targets its group's constraint is weighted to now (the SplineIK
+    mid follows bot and top). Only the active targets count, since a space
+    switch constrains a group to every space it offers and follows one.
+    Ties keep parents first.
     '''
-    def rank(ctrl):
-        path = cmds.ls(ctrl, long=True)[0]
+    paths = {c: cmds.ls(c, long=True)[0] for c in ctrls}
+    uuids = {cmds.ls(c, uuid=True)[0]: c for c in ctrls}
+    after = {}
+    for ctrl, path in paths.items():
+        deps = {o for o, p in paths.items() if path.startswith(p + '|')}
         grp = cmds.listRelatives(ctrl, p=True, fullPath=True) or []
-        constrained = bool(grp and cmds.listRelatives(grp[0], type='constraint'))
-        return (constrained, path.count('|'))
-    return sorted(ctrls, key=rank)
+        for con in cmds.listRelatives(grp, type='constraint', fullPath=True) or []:
+            kind = cmds.nodeType(con)
+            query = getattr(cmds, kind)
+            targets = query(con, q=True, targetList=True) or []
+            aliases = query(con, q=True, weightAliasList=True) or []
+            for target, alias in zip(targets, aliases):
+                if cmds.getAttr(f'{con}.{alias}') > 1e-6:
+                    other = uuids.get((cmds.ls(target, uuid=True) or [None])[0])
+                    if other and other != ctrl:
+                        deps.add(other)
+        after[ctrl] = deps
+    order = []
+    pending = sorted(ctrls, key=lambda c: paths[c].count('|'))
+    while pending:
+        ready = [c for c in pending if after[c] <= set(order)] or pending[:1]
+        order.append(ready[0])
+        pending.remove(ready[0])
+    return order
 
 
 # WRITING ==============================================================
@@ -1700,7 +1742,7 @@ def _set(plug, value, written, skipped, optional=False):
     written[plug] = value
 
 
-def _key(written, key):
+def key_written(written, key):
     '''Key the final values: all of them, or those already animated.'''
     if key is False:
         return
@@ -1710,7 +1752,7 @@ def _key(written, key):
             cmds.setKeyframe(node, attribute=attr, value=value)
 
 
-def _write_switch(plug, index, key):
+def write_switch(plug, index, key):
     driven, animated = _animated(plug)
     if driven and not animated:
         src = cmds.listConnections(plug, s=True, d=False, scn=True)[0]
@@ -1728,7 +1770,7 @@ def _rigs_on_plug(rig, plug):
 
 
 @contextmanager
-def _undo_chunk(name):
+def undo_chunk(name):
     cmds.undoInfo(openChunk=True, chunkName=name)
     try:
         yield

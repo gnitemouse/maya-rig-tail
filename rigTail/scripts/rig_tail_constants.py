@@ -79,6 +79,11 @@ BUILD_IK = True
 INDIV_FK = False
 # Build centralized main controller dashboard (for multiple tails)
 MAIN_CONTROLLER = True
+# Spaces every space switch offers besides its own (see rig_tail_space):
+# nodes outside the rig a tail may follow, such as the hip joint of the
+# body it hangs from. A node missing from the scene at build time is
+# skipped with a warning.
+SPACES_EXTRA = []
 # Tear down and rebuild even if joints are unchanged. Set per build by
 # the UI's Force Rebuild button (or by hand before rig_tail_multiple);
 # deliberately not part of the saved config.
@@ -619,6 +624,7 @@ def get_user_editable_config():
         'BUILD_IK': BUILD_IK,
         'INDIV_FK': INDIV_FK,
         'MAIN_CONTROLLER': MAIN_CONTROLLER,
+        'SPACES_EXTRA': SPACES_EXTRA,
         'ORIENT_JOINTS': ORIENT_JOINTS,
         'MIRROR_ORIENT': MIRROR_ORIENT,
         'MIRROR_JOINTS': MIRROR_JOINTS,
@@ -766,7 +772,7 @@ def load_config(filepath=None):
     '''
     global LOADED_CONFIG
     global RIGPARTS, RIGPARTS_EXCLUDE, ROOT, EFFECTS, INDIV_FK
-    global MAIN_CONTROLLER, BIND_GEOMETRY, KEEP_WEIGHTS
+    global MAIN_CONTROLLER, SPACES_EXTRA, BIND_GEOMETRY, KEEP_WEIGHTS
     global ORIENT_JOINTS, MIRROR_ORIENT, MIRROR_JOINTS, MIRROR_DRYRUN, MIRROR_AXIS
     global MIRROR_SOURCE_SIDE, MIRROR_BEHAVIOR, ORIENT_AIM_AXIS, ORIENT_UP_AXIS
     global ORIENT_UP_MODE
@@ -810,6 +816,7 @@ def load_config(filepath=None):
         BUILD_IK = config.get('BUILD_IK', BUILD_IK)
         INDIV_FK = config.get('INDIV_FK', INDIV_FK)
         MAIN_CONTROLLER = config.get('MAIN_CONTROLLER', MAIN_CONTROLLER)
+        SPACES_EXTRA = list(config.get('SPACES_EXTRA', SPACES_EXTRA))
         ORIENT_JOINTS = config.get('ORIENT_JOINTS', ORIENT_JOINTS)
         MIRROR_ORIENT = config.get('MIRROR_ORIENT', MIRROR_ORIENT)
         MIRROR_JOINTS = config.get('MIRROR_JOINTS', MIRROR_JOINTS)

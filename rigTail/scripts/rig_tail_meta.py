@@ -53,7 +53,8 @@ import maya.cmds as cmds
 import maya.api.OpenMaya as om
 
 # 2: restFit, the rest frames rig_tail_matchpose fits FK poses with
-MANIFEST_VERSION = 2
+# 3: spaceCtrls, the controls with a space switch (rig_tail_space)
+MANIFEST_VERSION = 3
 
 # Marker attribute: a network node carrying it is a manifest. Discovery
 # goes by this rather than by node name, so a renamed or namespaced
@@ -72,7 +73,7 @@ NODE_LISTS = (
     'bnJoints', 'fkJoints', 'ikJoints',
     'splineCtrls', 'ikCtrls', 'floatCtrls', 'upvecCtrls',
     'varFkCtrls', 'indivFkCtrls',
-    'clusters', 'upvecClusters',
+    'clusters', 'upvecClusters', 'spaceCtrls',
 )
 # Single message attributes
 NODE_SINGLES = ('cog', 'baseCtrl')
@@ -156,6 +157,7 @@ def write_manifest(rigname, fk, ik):
     import rig_tail_naming as rt_naming
     import rig_tail_control as rt_control
     import rig_tail_ctrlall as rt_ctrlall
+    import rig_tail_space as rt_space
 
     node = manifest_name(rigname)
     if not cmds.objExists(node):
@@ -198,6 +200,7 @@ def write_manifest(rigname, fk, ik):
                 rt_naming.fstr(rigname, rt_constants.CONTROL,
                                rt_constants.TYPE_FK, i)
                 for i in range(len(rt_constants.JOINTS_FK.get(rigname, [])))])
+    _record(node, 'spaceCtrls', rt_space.built_space_controls(rigname, ik))
 
     # The switch only exists when IK was built; an FK-only rig has one mode
     modes = list(rt_constants.IKFK_MODES) if ik else []
@@ -508,7 +511,12 @@ class RigPart(object):
     # Nodes ----------------------------------------------------------------
 
     def nodes(self, attr):
-        '''The nodes recorded under one list attribute, in build order.'''
+        '''
+        The nodes recorded under one list attribute, in build order; none
+        for an attribute an older manifest was written without.
+        '''
+        if not cmds.attributeQuery(attr, n=self.node, ex=True):
+            return []
         out = []
         for i in cmds.getAttr(f'{self.node}.{attr}', multiIndices=True) or []:
             src = cmds.listConnections(f'{self.node}.{attr}[{i}]', s=True,
@@ -534,6 +542,8 @@ class RigPart(object):
     indivfk_ctrls = property(lambda self: self.nodes('indivFkCtrls'))
     clusters = property(lambda self: self.nodes('clusters'))
     upvec_clusters = property(lambda self: self.nodes('upvecClusters'))
+    # [] on a manifest older than version 3
+    space_ctrls = property(lambda self: self.nodes('spaceCtrls'))
 
     @property
     def rest_fit(self):

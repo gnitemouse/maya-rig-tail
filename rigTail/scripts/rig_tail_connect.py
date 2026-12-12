@@ -81,6 +81,7 @@ import rig_tail_stretch as rt_stretch
 import rig_tail_anim as rt_anim
 import rig_tail_fk as rt_fk
 import rig_tail_meta as rt_meta
+import rig_tail_space as rt_space
 import re
 
 logger = logger_setup(__name__)
@@ -122,6 +123,9 @@ def connect_rig_tail(fk, ik):
             connect_fk(rigname, fk, ik)
         with rt_maya.timed('connect.ik'):
             connect_ik(rigname, fk, ik)
+        # Once every control stands in its final hierarchy, at rest
+        with rt_maya.timed('connect.spaces'):
+            rt_space.build_spaces(rigname, fk, ik)
         with rt_maya.timed('connect.matrix'):
             rt_matrix.build_matrix_offset_network(rigname, fk, ik)
         with rt_maya.timed('connect.fx'):
@@ -801,6 +805,12 @@ def constrain_spline_controls(rigname, typ=rt_constants.TYPE_IK):
     mid_constraint = cmds.parentConstraint(
         ik_controls['spline'][0], ik_controls['spline'][4],
         ik_ctrlgrps['spline'][2], mo=1)[0]
+    # Average blends each target's rotation as its parent's and its own
+    # composed, so the same top orientation reached through a different
+    # parent (a space switch, a turned mid_rot) can land in the other
+    # quaternion hemisphere and swing the mid. Shortest reads the
+    # orientation alone.
+    cmds.setAttr(f'{mid_constraint}.interpType', 2)
     weight_mid_to_its_place(mid_constraint, ik_controls['spline'][0],
                             ik_controls['spline'][4], ik_ctrlgrps['spline'][2])
 

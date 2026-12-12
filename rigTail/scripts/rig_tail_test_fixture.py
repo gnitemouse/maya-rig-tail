@@ -44,7 +44,7 @@ FIXTURE_ROOT = 'fixture'
 # lists among them are deep-copied so an in-place edit cannot leak through.
 SAVED_CONSTANTS = (
     'RIGPARTS', 'RIGPARTS_EXCLUDE', 'ROOT', 'BUILD_FK', 'BUILD_IK',
-    'INDIV_FK', 'MAIN_CONTROLLER', 'BIND_GEOMETRY', 'KEEP_WEIGHTS',
+    'INDIV_FK', 'MAIN_CONTROLLER', 'SPACES_EXTRA', 'BIND_GEOMETRY', 'KEEP_WEIGHTS',
     'FORCE_REBUILD', 'EFFECTS', 'NUM_CTRL_FK', 'NUM_CTRL_IK',
     'IKFK_MODES', 'IKFK_SWITCH', 'JOINTS_BN', 'JOINTS_FK', 'JOINTS_IK',
     'JOINTS_FX', 'LAST_BUILD',
@@ -111,7 +111,8 @@ def _make_chain(rigname, n):
 
 def build_fixture(parts=('C_tail',), joints=12, indiv_fk=True,
                   num_ctrl_ik=5, num_ctrl_fk=3, main_controller=False,
-                  effects=('stretchy',), force=False, new_scene=True):
+                  effects=('stretchy',), spaces_extra=(), force=False,
+                  new_scene=True):
     '''
     Open a new scene, make one synthetic BN chain per part and build them.
 
@@ -126,6 +127,7 @@ def build_fixture(parts=('C_tail',), joints=12, indiv_fk=True,
         num_ctrl_fk (int): NUM_CTRL_FK
         main_controller (bool): MAIN_CONTROLLER (needs two or more parts)
         effects (tuple): EFFECTS to switch on; the rest are switched off
+        spaces_extra (tuple): SPACES_EXTRA, nodes the caller has made
         force (bool): Discard unsaved changes in the open scene
         new_scene (bool): False to rebuild in the open scene instead
 
@@ -149,6 +151,7 @@ def build_fixture(parts=('C_tail',), joints=12, indiv_fk=True,
     rt_constants.FORCE_REBUILD = False
     rt_constants.NUM_CTRL_IK = num_ctrl_ik
     rt_constants.NUM_CTRL_FK = num_ctrl_fk
+    rt_constants.SPACES_EXTRA = list(spaces_extra)
     for key in rt_constants.EFFECTS:
         rt_constants.EFFECTS[key] = key in effects
 
