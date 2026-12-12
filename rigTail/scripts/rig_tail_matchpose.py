@@ -130,6 +130,10 @@ FIT_ITERATIONS = 8
 # Out of FK: iterations, most of which the solver's stall test cuts short,
 # and how far one may move a control, in bones (turns use FIT_REACH_DEGREES)
 FIT_FROM_FK_ITERATIONS = 16
+# Iterations each starting placement gets before the fit keeps the one
+# ahead, and linear solves behind the pinned-curve start (_pinned_shape)
+FIT_FROM_FK_RACE = 4
+FIT_PINNED_PASSES = 2
 FIT_REACH_BONES = 2.0
 FIT_STEP = 1e-3
 FIT_STEP_DEGREES = 1e-2
@@ -358,10 +362,18 @@ def _pose_ik_family(rig, cap, dst, written, skipped):
 
 def _fit_from_fk(rig, cap, dst, written, skipped):
     '''
-    Fit the IK-family target to an FK pose: a first placement carried from
-    the rest frames, then damped least squares on the joints' world
-    orientations and positions.
+    Fit the IK-family target to an FK pose by damped least squares on the
+    joints' world orientations and positions.
     Runs after the switch, so every trial is the rig's own evaluation.
+
+    A curled pose leaves that fit more than one answer to settle into, and
+    which one a downhill search finds depends on where it starts: a tail
+    and its mirror image, starting from mirrored placements, have landed
+    on answers 18 and 4 degrees off. So it starts from two placements of
+    different kinds, the rest frames carried onto the pose and the curve
+    solved onto the joints (_pinned_shape), and finishes from whichever
+    leads after a few iterations. The two fail on different poses, which
+    neither does alone.
     '''
     fit = rig.rest_fit
     frames = [_unscaled(m) for m in cap['bn']]
@@ -396,24 +408,108 @@ def _fit_from_fk(rig, cap, dst, written, skipped):
         x += [mean.x, mean.y, mean.z]
     x += [0.0] * (3 * len(upvecs))
 
+    npos = 3 * len(order)
     error = _world_error(rig.bn_joints, frames)
     bone = _chain_length(frames) / max(len(frames) - 1, 1) or 1.0
-    steps = [FIT_STEP * bone] * (3 * len(order)) + [FIT_STEP] * (3 * len(upvecs))
-    reach = [FIT_REACH_BONES * bone] * (3 * len(order)) \
+    steps = [FIT_STEP * bone] * npos + [FIT_STEP] * (3 * len(upvecs))
+    reach = [FIT_REACH_BONES * bone] * npos \
         + [math.radians(FIT_REACH_DEGREES)] * (3 * len(upvecs))
 
-    def residual(params):
+    def apply(params):
         positions = {c: om.MVector(*params[3 * i:3 * i + 3])
                      for i, c in enumerate(order)}
         _place(placements, positions, rotations, written, skipped)
-        base = 3 * len(order)
         for k, (ctrl, world) in enumerate(upvecs):
-            turn = params[base + 3 * k:base + 3 * k + 3]
+            turn = params[npos + 3 * k:npos + 3 * k + 3]
             _set_world(ctrl, _turned(world, turn), written, skipped)
+
+    def residual(params):
+        apply(params)
         return error()
 
-    x = _levenberg_marquardt(residual, x, steps, FIT_FROM_FK_ITERATIONS, reach)
+    targets = [om.MPoint(f[12], f[13], f[14]) for f in frames]
+    pinned = _pinned_shape(rig, apply, x, npos, targets, FIT_STEP * bone)
+    starts = [x] if pinned is None else [pinned, x]
+    best = None
+    for start in starts:
+        trial = _levenberg_marquardt(residual, start, steps, FIT_FROM_FK_RACE, reach)
+        r = residual(trial)
+        if best is None or _dot(r, r) < best[0]:
+            best = (_dot(r, r), trial)
+    x = _levenberg_marquardt(residual, best[1], steps, FIT_FROM_FK_ITERATIONS, reach)
     residual(x)
+
+
+def _pinned_shape(rig, apply, x, npos, targets, step):
+    '''
+    Control positions whose solver curve passes through the target joints,
+    each joint held to the curve parameter it sits at in the placement x:
+    a linear least-squares problem, so it has one answer, mirrored for a
+    mirrored pose, where a downhill search over the joints themselves finds
+    whichever of several the start leans towards (the spline slides joints
+    along the curve by length, so quite different control rows place them
+    nearly as well).
+
+    Each control owns one driver curve CV and moves it by translation alone,
+    and the solver curve follows the driver curve's points plus a small
+    rest correction turning with its tangent, so the map from control
+    positions to curve points is close to linear: measured once a control
+    coordinate at a time, solved, measured and solved again. Up-vector
+    turns stay as x has them; they twist the joints but move none.
+
+    Return
+        list or None: x with its control positions replaced, None without a
+            spline handle to read the curve from
+    '''
+    curve = _solver_curve(rig)
+    if curve is None:
+        return None
+    x = list(x)
+    apply(x)
+    joints = rig.bn_joints
+    params = []
+    for j in joints:
+        m = _world(j)
+        params.append(curve.closestPoint(om.MPoint(m[12], m[13], m[14]),
+                                         space=om.MSpace.kWorld)[1])
+    want = [v for t in targets for v in (t.x, t.y, t.z)]
+
+    def points(pos):
+        apply(list(pos) + x[npos:])
+        out = []
+        for u in params:
+            p = curve.getPointAtParam(u, om.MSpace.kWorld)
+            out += [p.x, p.y, p.z]
+        return out
+
+    for _ in range(FIT_PINNED_PASSES):
+        base = points(x[:npos])
+        cols = []
+        for k in range(npos):
+            trial = list(x[:npos])
+            trial[k] += step
+            cols.append([(a - b) / step for a, b in zip(points(trial), base)])
+        normal = [[_dot(cols[i], cols[k]) for k in range(npos)] for i in range(npos)]
+        for i in range(npos):
+            normal[i][i] += 1e-9 * (normal[i][i] + 1e-12)
+        miss = [w - b for w, b in zip(want, base)]
+        dx = _solve(normal, [_dot(c, miss) for c in cols])
+        if dx is None:
+            return None
+        x[:npos] = [a + d for a, d in zip(x[:npos], dx)]
+    return x
+
+
+def _solver_curve(rig):
+    '''The curve the IK chain's spline handle runs on, as an MFnNurbsCurve.'''
+    for joint in rig.ik_joints:
+        for handle in cmds.listConnections(joint, type='ikHandle') or []:
+            shapes = cmds.listConnections(f'{handle}.inCurve', sh=True) or []
+            if shapes:
+                sel = om.MSelectionList()
+                sel.add(shapes[0])
+                return om.MFnNurbsCurve(sel.getDagPath(0))
+    return None
 
 
 # FK LENGTH ============================================================
