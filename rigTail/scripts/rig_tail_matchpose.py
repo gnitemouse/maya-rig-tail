@@ -228,7 +228,7 @@ def match_and_switch(rig, mode, key=None, fit_layout=False):
         return {}
 
     written, skipped = {}, []
-    with _undo_chunk('rigTail match and switch'):
+    with _undo_chunk('rigTail match and switch'), _cached():
         captured = {r: _capture(r, source[r]) for r in moving}
         _fit_lengths([r for r in moving if r.mode_kinds[target] == 'fk'],
                      captured, written, skipped)
@@ -1444,8 +1444,48 @@ def _rotation_signs(ctrl):
 
 # MATRIX HELPERS =======================================================
 
+# Within one match: plugs found once and read through the API, channels'
+# lock, keyable and driven state, and rotate orders. A fit reads every
+# joint and writes every control on each of its hundreds of trials, and
+# cmds.getAttr parsing a plug name and a matrix each time cost more than the
+# rig's own evaluation. None outside a match, where every helper reads the
+# scene directly; nothing a match caches changes while it runs.
+_cache = None
+
+
+@contextmanager
+def _cached():
+    global _cache
+    outer = _cache
+    _cache = {'plugs': {}, 'status': {}, 'order': {}}
+    try:
+        yield
+    finally:
+        _cache = outer
+
+
+def _matrix(node, attr):
+    if _cache is None:
+        return om.MMatrix(cmds.getAttr(f'{node}.{attr}'))
+    key = (node, attr)
+    plug = _cache['plugs'].get(key)
+    if plug is None:
+        sel = om.MSelectionList()
+        sel.add(f'{node}.{attr}')
+        plug = _cache['plugs'][key] = sel.getPlug(0)
+    return om.MFnMatrixData(plug.asMObject()).matrix()
+
+
+def _rotate_order(node):
+    if _cache is None:
+        return cmds.getAttr(f'{node}.rotateOrder')
+    if node not in _cache['order']:
+        _cache['order'][node] = cmds.getAttr(f'{node}.rotateOrder')
+    return _cache['order'][node]
+
+
 def _world(node):
-    return om.MMatrix(cmds.getAttr(f'{node}.worldMatrix[0]'))
+    return _matrix(node, 'worldMatrix[0]')
 
 
 def _unscaled(matrix):
@@ -1465,9 +1505,7 @@ def _rescaled(matrix, like):
 
 def _parent_space(node):
     '''What a node's own channels sit in: offsetParentMatrix x parentMatrix.'''
-    opm = om.MMatrix(cmds.getAttr(f'{node}.offsetParentMatrix'))
-    parent = om.MMatrix(cmds.getAttr(f'{node}.parentMatrix[0]'))
-    return opm * parent
+    return _matrix(node, 'offsetParentMatrix') * _matrix(node, 'parentMatrix[0]')
 
 
 def _local_euler(node, world, current):
@@ -1477,7 +1515,7 @@ def _local_euler(node, world, current):
     '''
     local = world * _parent_space(node).inverse()
     euler = om.MTransformationMatrix(local).rotation()
-    order = cmds.getAttr(f'{node}.rotateOrder')
+    order = _rotate_order(node)
     euler = euler.reorder(order)
     near = om.MEulerRotation([om.MAngle(v, om.MAngle.kDegrees).asRadians()
                               for v in current], order)
@@ -1490,7 +1528,11 @@ def _set_world(ctrl, world, written, skipped):
     local = world * _parent_space(ctrl).inverse()
     tm = om.MTransformationMatrix(local)
     t = tm.translation(om.MSpace.kTransform)
-    current = cmds.getAttr(f'{ctrl}.rotate')[0]
+    plugs = [f'{ctrl}.{a}' for a in ROTATE]
+    if all(p in written for p in plugs):
+        current = [written[p] for p in plugs]
+    else:
+        current = cmds.getAttr(f'{ctrl}.rotate')[0]
     rot = _local_euler(ctrl, world, current)
     # Translate is what reaches the curve, so a channel that cannot take it
     # is reported; rotation is optional, since Float locks it
@@ -1528,16 +1570,26 @@ def _set(plug, value, written, skipped, optional=False):
     control's locked rotation); a channel driven by anything but an
     animCurve is reported instead of overwritten.
     '''
-    if cmds.getAttr(plug, lock=True) or not cmds.getAttr(plug, keyable=True):
+    status = _cache['status'].get(plug) if _cache is not None else None
+    if status is None:
+        if cmds.getAttr(plug, lock=True) or not cmds.getAttr(plug, keyable=True):
+            status = 'locked'
+        else:
+            driven, animated = _animated(plug)
+            status = 'driven' if driven and not animated else 'free'
+        if _cache is not None:
+            _cache['status'][plug] = status
+    if status == 'locked':
         if not optional:
             skipped.append(plug)
         return
-    if plug not in written:
-        driven, animated = _animated(plug)
-        if driven and not animated:
-            skipped.append(plug)
-            return
-    if abs(cmds.getAttr(plug) - value) >= 1e-12:
+    if status == 'driven':
+        skipped.append(plug)
+        return
+    # The last value written stands for the channel's: nothing else sets it
+    # while a match runs
+    current = written[plug] if plug in written else cmds.getAttr(plug)
+    if abs(current - value) >= 1e-12:
         cmds.setAttr(plug, value)
     written[plug] = value
 
