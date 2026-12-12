@@ -91,6 +91,7 @@ Tail Build:
 | `rig_tail_build_test` | `rt_build_test` | Diagnostics for a built rig |
 | `rig_tail_meta_test` | `rt_meta_test` | Tests for the rig manifest |
 | `rig_tail_matchpose_test` | `rt_matchpose_test` | Specification for match and switch |
+| `rig_tail_pose_test` | `rt_pose_test` | Tests for select, reset, mirror and key |
 | `rig_tail_test_fixture` | `rt_fixture` | Synthetic chains and a fresh build for tests |
 
 Tail Setup:
@@ -125,6 +126,7 @@ Shared:
 | `rig_tail_restpose` | `rt_rest` | Rest pose the IK curve is built from |
 | `rig_tail_meta` | `rt_meta` | Rig manifest: find a built tail and its parts |
 | `rig_tail_matchpose` | `rt_matchpose` | Match and switch, on the animator's side |
+| `rig_tail_pose` | `rt_pose` | Select, reset, mirror and key controls, on the animator's side |
 | `rig_tail_qt` | `rt_qt` | Qt binding: PySide6 or PySide2 |
 | `logger_config` | (none) | Shared logging setup |
 
@@ -753,8 +755,9 @@ changing it. Each prints a PASS/FAIL summary and returns a bool.
 | `rig_tail_build_test` | A built rig | yes |
 | `rig_tail_meta_test` | The rig manifest | builds its own |
 | `rig_tail_matchpose_test` | Match and switch | builds its own |
+| `rig_tail_pose_test` | Select, reset, mirror, key | builds its own |
 
-The last two need no skeleton. `rig_tail_test_fixture.build_fixture` opens a
+The last three need no skeleton. `rig_tail_test_fixture.build_fixture` opens a
 new scene, draws synthetic curved chains and builds them, so the tests run
 the same in a GUI session and headless:
 
@@ -788,6 +791,16 @@ are matched together, and a stretch dial shared by two tails is set only
 when both want it (`test_shared_length`, which first checks with
 `rig_tail_build_test.test_indiv_fk_gain` that the pair's mirrored Indiv FK
 controls turn their joints fully).
+
+**`rig_tail_pose_test` holds a mirror to the joints.** After mirroring an
+L/R pair, the target tail's BN joints must stand at the source's reflected
+through the cog's YZ plane, positions to 1e-3 units and each joint axis to
+0.01° either way round, in every mode, with the cog moved and turned, both
+ways across, and for a flip. Each pose leaves the target tail units away
+from the mirror image first, so a mirror that does nothing cannot pass. The
+other checks cover what a target names, reset to defaults and to the rest
+pose, keys in an animated shot, one undo per call, and a referenced pair
+under a namespace.
 
 ```python
 import rig_tail_chain_test as rt_chain_test
@@ -1386,6 +1399,43 @@ Keys are set once, after every channel holds its final value, so a fit's
 trial values never reach a curve. Channels driven by anything but an
 animCurve are left alone and reported.
 
+### rig_tail_pose.py (rt_pose)
+
+Everyday pose work: select a tail's controls, reset them, mirror them onto
+the partner tail, key them. Like the matcher, it reads the rig only through
+`rig_tail_meta`, and each call that writes is one undo step.
+
+| Function | Purpose |
+|----------|---------|
+| `controls(target=None, mode=None)` | The controls a target names |
+| `select(target=None, mode='all', add=False)` | Select them; by default a selected control selects its whole tail |
+| `reset(target=None, mode=None, key=None)` | Every channel back to its default: transforms to identity, dials to their creation value |
+| `mirror(target=None, mode=None, flip=False, key=None)` | Pose each partner control as the mirror image, or with `flip` swap the two sides |
+| `key(target=None, mode=None)` | Key every channel at its current value |
+
+A target is `None` for the selection, a `RigPart`, a node, or a list of
+them. A control names itself; a tail, or any other node of one, names every
+control. The cog names nothing, since all tails share it. `mode` widens the
+target to whole tails: `'all'`, `'active'` (the mode each tail is in now),
+or a mode by index, name or kind. The channels are every keyable channel
+but visibility and the proxies, which would write their master; locked or
+driven channels are left and reported. `key` works as in the matcher.
+
+A mirrored pair's control frames are reflections of each other through the
+cog's YZ plane, each local axis possibly turned round. With `s` the signs
+of the turned axes and `det` their product, a translate along axis k goes
+across times `s[k]`, a rotate about it times `s[k]·det`, and scale and dials
+unchanged; each Euler factor reflects on its own, so this holds in any
+rotate order and keeps a 370° key at 370°. The signs are measured off the
+scene at rest, since a posed parent turns its child's frame: `mirror` puts
+both tails at rest, measures, restores every channel and only then writes,
+with Auto Key off so the round trip leaves no keys. Dials copy unchanged
+because the build signs them for `MIRROR_BEHAVIOR` 'mirror' and
+'symmetric'; under 'parallel' a copied dial is not its mirror. Naming a
+whole tail or a mode copies the mode too, unless the partner's switch also
+decides a third tail (ALL under the Main Controller). A center tail has no
+partner and is skipped with a warning.
+
 ### rig_tail_test_fixture.py (rt_fixture)
 
 | Function | Purpose |
@@ -1496,6 +1546,7 @@ main window through `get_maya_window()`.
 | `rig_tail_build_test` | `run_all(rigname='tail')`, `report_bend(rigparts)`, `probe(stage, rigname)`, `measure_rebuild_degradation(rigparts, rebuilds=2)`, `test_build_exclusion(rigname)`, `test_remove_rig(tolerance=0.001)`, `profile_build(...)`, `profile_cmds()` |
 | `rig_tail_meta_test` | `run_all(force=False)`, `test_manifest_contents()`, `test_rebuild_refresh()`, `test_remove_rig()`, `test_dashboard_routing()`, `test_referenced_namespaces()`, `test_reference_isolation()`, `test_reader_containment()` |
 | `rig_tail_matchpose_test` | `run_all(force=False, global_scales=(1.0, 2.0))`, `test_rest_agreement(rig)`, `test_pose_sensitivity(rig)`, `test_exact_directions(rig)`, `check_direction(rig, src, dst, seed, matcher)`, `test_fit_directions(rig)`, `pose_fk(rig, seed, smooth=True)`, `test_undo(rig)`, `test_keys(rig)`, `test_refused(rig)`, `test_fk_length(rig)`, `test_shared_switch()`, `test_shared_length()`, `test_variable_fk(seeds)`, `test_long_tail(joints)` |
+| `rig_tail_pose_test` | `run_all(force=False)`, `test_controls()`, `test_select()`, `test_reset()`, `test_reset_keys()`, `test_key()`, `test_mirror()`, `test_flip()`, `test_mirror_mode()`, `test_mirror_refused()`, `test_mirror_undo()`, `test_referenced()`, `test_reader_containment()` |
 
 `rig_tail_build_test` also carries per-system checks (`test_matrix`,
 `test_ikfk_drive`, `test_override_routing`, `test_stretch`,

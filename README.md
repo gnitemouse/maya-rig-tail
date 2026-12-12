@@ -209,6 +209,18 @@ intact, or the mesh is unbound and rebound from scratch.
   import rig_tail_matchpose as rt_matchpose
   rt_matchpose.match_selected('FK')     # the tails of the selected controls
   ```
+- `rig_tail_pose` selects, resets, mirrors and keys controls from the
+  manifest, so it also works on a referenced rig. A mirror reads each
+  control pair's axis signs off the rig at rest and carries the channels
+  across by them, so an L/R pair lands as joint-for-joint mirror images in
+  every mode, to float precision.
+
+  ```python
+  import rig_tail_pose as rt_pose
+  rt_pose.select()                      # every control of the selected tails
+  rt_pose.mirror()                      # the selected controls onto the other side
+  rt_pose.mirror(flip=True)             # swap the two sides
+  ```
 - Stretch and squash, wave, curl and noise are separate options, each driven
   from the same control set.
 - Excluded rig parts are frozen. The build neither tears them down nor

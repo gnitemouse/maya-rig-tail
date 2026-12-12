@@ -1,0 +1,645 @@
+'''
+# rig_tail_pose_test.py
+author: Daisy Jane @gnitemouse
+
+Tests for rig_tail_pose: that select, reset, mirror and key act on the
+controls a target names and on nothing else, in one undo step, and that a
+mirrored pose is the mirror image of its source down to the joints.
+
+The mirror is held to the joints rather than to the control values: the
+BN joints of the target tail must stand where the source tail's stand,
+reflected through the cog's YZ plane, in every mode, with the cog itself
+posed. Positions to POS_TOL and each joint axis to ROT_TOL, either way
+round, since a mirrored pair's joint axes may point opposite ways. The
+poses move every control and dial, and leave the target tail several
+units from the mirror image before the mirror (checked), so a mirror that
+does nothing cannot pass.
+
+Every test builds its own rig through rig_tail_test_fixture, which OPENS A
+NEW SCENE, and restores rig_tail_constants afterwards.
+
+Usage:
+    import rig_tail_pose_test as rt_pose_test
+    rt_pose_test.run_all()                    # every test, PASS/FAIL summary
+    rt_pose_test.test_controls()              # what a target names
+    rt_pose_test.test_select()
+    rt_pose_test.test_reset()                 # defaults, proxies, undo
+    rt_pose_test.test_reset_keys()            # key=None keys what was animated
+    rt_pose_test.test_key()
+    rt_pose_test.test_mirror()                # joints mirrored, every mode
+    rt_pose_test.test_flip()                  # both sides swapped
+    rt_pose_test.test_mirror_mode()           # the mode goes across with a tail
+    rt_pose_test.test_mirror_refused()        # center tail, both sides named
+    rt_pose_test.test_mirror_undo()           # one undo, no keys left by measuring
+    rt_pose_test.test_referenced()            # a referenced pair under a namespace
+    rt_pose_test.test_reader_containment()    # imports nothing from the build
+
+Headless:
+    mayapy -c "import rig_tail_pose_test as t; t.run_all()"
+'''
+
+import ast
+import inspect
+import math
+import os
+import random
+import sys
+import tempfile
+
+import maya.cmds as cmds
+import maya.api.OpenMaya as om
+
+import rig_tail_meta as rt_meta
+import rig_tail_pose as rt_pose
+import rig_tail_test_fixture as rt_fixture
+
+POS_TOL = 1e-3      # scene units, joint world positions
+ROT_TOL = 0.01      # degrees, joint world axes
+CTRL_TOL = 1e-6     # control channel values
+
+# How far a pose leaves the other tail from its mirror image, at least,
+# before mirroring: well over POS_TOL, so a no-op cannot pass
+UNMIRRORED_MIN = 0.5
+
+# Dials the poses turn, and by how much either way of their default
+DIAL_SPANS = {'stretch': 0.3, 'squash': 0.3, 'twist': 40.0, 'roll': 40.0,
+              'offset': 0.5, 'position': 0.1, 'falloff': 0.1}
+
+
+class _Checks(object):
+    '''Collects named pass/fail lines and prints them as they come.'''
+
+    def __init__(self, title):
+        self.fails = []
+        print(f'\n=== {title} ===')
+
+    def check(self, label, ok, detail=''):
+        print(f'  {"ok" if ok else "x "} {label}{"  - " + detail if detail else ""}')
+        if not ok:
+            self.fails.append(label)
+        return ok
+
+    def result(self):
+        print('RESULT:', 'PASS' if not self.fails else f'FAIL ({len(self.fails)})')
+        return not self.fails
+
+
+# POSES ================================================================
+
+def _free(plug):
+    if cmds.getAttr(plug, lock=True):
+        return False
+    src = cmds.listConnections(plug, s=True, d=False, scn=True) or []
+    return not src or cmds.nodeType(src[0]).startswith('animCurve')
+
+
+def pose_tail(rig, seed, move=1.0, turn=25.0):
+    '''
+    Move every control of a tail and turn its dials, at random: every
+    mode's controls, so whichever mode the tail is in shows it.
+    '''
+    rng = random.Random(seed)
+    for ctrl in rig.controls():
+        for attr in cmds.listAttr(ctrl, k=True) or []:
+            plug = f'{ctrl}.{attr}'
+            if not _free(plug) or attr == 'visibility':
+                continue
+            if attr.startswith('translate'):
+                cmds.setAttr(plug, rng.uniform(-move, move))
+            elif attr.startswith('rotate'):
+                cmds.setAttr(plug, rng.uniform(-turn, turn))
+            elif attr in DIAL_SPANS and not rt_pose._is_proxy(plug):
+                default = cmds.attributeQuery(attr, n=ctrl, listDefault=True)[0]
+                lo, hi = default - DIAL_SPANS[attr], default + DIAL_SPANS[attr]
+                if cmds.attributeQuery(attr, n=ctrl, minExists=True):
+                    lo = max(lo, cmds.attributeQuery(attr, n=ctrl, min=True)[0])
+                if cmds.attributeQuery(attr, n=ctrl, maxExists=True):
+                    hi = min(hi, cmds.attributeQuery(attr, n=ctrl, max=True)[0])
+                cmds.setAttr(plug, rng.uniform(lo, hi))
+
+
+def _snapshot(ctrls):
+    return {f'{c}.{a}': cmds.getAttr(f'{c}.{a}')
+            for c in ctrls for a in (cmds.listAttr(c, k=True) or [])
+            if not isinstance(cmds.getAttr(f'{c}.{a}'), (list, tuple))}
+
+
+def _changed(a, b):
+    '''The plugs whose values differ between two snapshots.'''
+    return sorted(p for p in a if abs(a[p] - b.get(p, a[p])) > CTRL_TOL)
+
+
+def frames(rig):
+    '''The tail's BN joint world matrices, evaluated.'''
+    rt_fixture.evaluate()
+    return [om.MMatrix(cmds.getAttr(f'{j}.worldMatrix[0]')) for j in rig.bn_joints]
+
+
+def mirror_error(src, dst, space=None):
+    '''
+    How far a tail's BN joints stand from another's reflected through the
+    cog's YZ plane: worst position distance, and worst angle between a
+    joint axis and its partner's reflected axis, either way round.
+
+    Arguments
+        src, dst: RigParts, or lists of joint world matrices (frames())
+        space (MMatrix): The cog's frame; read off src when it is a RigPart
+
+    Return
+        dict: {'pos': units, 'rot': degrees}
+    '''
+    if isinstance(src, rt_meta.RigPart):
+        space = rt_pose._mirror_space(src)
+        src = frames(src)
+    if isinstance(dst, rt_meta.RigPart):
+        dst = frames(dst)
+    inv = (space or om.MMatrix()).inverse()
+    worst = {'pos': 0.0, 'rot': 0.0}
+    for wa, wb in zip(src, dst):
+        ma, mb = wa * inv, wb * inv
+        pa = om.MVector(-ma.getElement(3, 0), ma.getElement(3, 1), ma.getElement(3, 2))
+        pb = om.MVector(mb.getElement(3, 0), mb.getElement(3, 1), mb.getElement(3, 2))
+        worst['pos'] = max(worst['pos'], (pa - pb).length())
+        for r in range(3):
+            va = om.MVector(-ma.getElement(r, 0), ma.getElement(r, 1),
+                            ma.getElement(r, 2)).normal()
+            vb = om.MVector(mb.getElement(r, 0), mb.getElement(r, 1),
+                            mb.getElement(r, 2)).normal()
+            cos = min(1.0, abs(va * vb))
+            worst['rot'] = max(worst['rot'], math.degrees(math.acos(cos)))
+    return worst
+
+
+def _mirrored(err):
+    return err['pos'] <= POS_TOL and err['rot'] <= ROT_TOL
+
+
+def _fmt(err):
+    return f"pos {err['pos']:.2e} rot {err['rot']:.2e}"
+
+
+def _pair(force, **kwargs):
+    rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), force=force, **kwargs)
+    return rigs['L_tail'], rigs['R_tail']
+
+
+# TARGETS ==============================================================
+
+def test_controls(force=False):
+    '''
+    What a target names: a control itself, a tail (or a joint of one) every
+    control, a mode the controls of that mode, and the cog nothing.
+    '''
+    c = _Checks('CONTROLS')
+    with rt_fixture.isolated_constants():
+        rig = rt_fixture.build_fixture(('C_tail',), force=force)['C_tail']
+        every = rig.controls()
+        c.check('a tail names every control', rt_pose.controls(rig) == every)
+        c.check('a joint names its tail', rt_pose.controls(rig.bn_joints[3]) == every)
+        ctrl = rig.ik_ctrls[2]
+        c.check('a control names itself', rt_pose.controls(ctrl) == [ctrl])
+        picked = rt_pose.controls([rig.indivfk_ctrls[4], rig.ik_ctrls[0]])
+        c.check('controls come in tail order',
+                picked == [rig.ik_ctrls[0], rig.indivfk_ctrls[4]], str(picked))
+        c.check("mode='fk' widens a control to its tail's FK controls",
+                rt_pose.controls(ctrl, mode='fk') == rig.mode_controls('fk'))
+        c.check("mode='all' widens a control to its tail",
+                rt_pose.controls(ctrl, mode='all') == every)
+        rig.set_mode('Float')
+        c.check("mode='active' follows the switch",
+                rt_pose.controls(ctrl, mode='active')
+                == rig.float_ctrls + rig.upvec_ctrls)
+        c.check('the cog names nothing', rt_pose.controls(rig.cog) == [])
+        c.check('a node of no tail names nothing',
+                rt_pose.controls(rt_fixture.FIXTURE_ROOT) == [])
+        cmds.select(ctrl, rig.ik_ctrls[0])
+        c.check('None reads the selection',
+                rt_pose.controls() == [rig.ik_ctrls[0], ctrl])
+        long_name = cmds.ls(ctrl, long=True)[0]
+        c.check('a long name is the same control',
+                rt_pose.controls(long_name) == [ctrl])
+    return c.result()
+
+
+def test_select(force=False):
+    '''A selected control selects its tail; add keeps the selection.'''
+    c = _Checks('SELECT')
+    with rt_fixture.isolated_constants():
+        rig = rt_fixture.build_fixture(('C_tail',), force=force)['C_tail']
+        cmds.select(rig.float_ctrls[1])
+        got = rt_pose.select()
+        c.check('the selection widens to its tail',
+                sorted(cmds.ls(sl=True)) == sorted(rig.controls()), f'{len(got)}')
+        cmds.select(rig.bn_joints[0])
+        rt_pose.select(rig, mode='spline')
+        c.check("mode='spline' selects the SplineIK controls and up-vectors",
+                sorted(cmds.ls(sl=True))
+                == sorted(rig.spline_ctrls + rig.upvec_ctrls))
+        rt_pose.select(rig.ik_ctrls[0], mode=None, add=True)
+        c.check('add keeps what was selected',
+                rig.ik_ctrls[0] in cmds.ls(sl=True)
+                and rig.spline_ctrls[0] in cmds.ls(sl=True))
+        cmds.select(rig.cog)
+        c.check('nothing named: empty, selection kept',
+                rt_pose.select() == [] and cmds.ls(sl=True) == [rig.cog])
+    return c.result()
+
+
+# RESET ================================================================
+
+def test_reset(force=False):
+    '''
+    Reset puts every control and dial at its default, so the joints stand
+    at rest again, and leaves the mode switch and the cog alone. A control
+    named alone is the only one reset. One undo brings the pose back.
+    '''
+    c = _Checks('RESET')
+    with rt_fixture.isolated_constants():
+        rig = rt_fixture.build_fixture(('C_tail',), force=force)['C_tail']
+        cmds.undoInfo(state=True)
+        rest = {}
+        for mode in rig.modes:
+            rig.set_mode(mode)
+            rt_fixture.evaluate()
+            rest[mode] = rt_fixture.bn_matrices(rig)
+        rig.set_mode('Float')
+        cmds.setAttr(f'{rig.cog}.translateX', 2.0)
+        pose_tail(rig, 1)
+        posed = _snapshot(rig.controls())
+
+        one = rig.ik_ctrls[1]
+        rt_pose.reset(one)
+        after = _snapshot(rig.controls())
+        c.check('a control named alone: only it is reset',
+                all(p.startswith(one + '.') for p in _changed(posed, after)),
+                str(_changed(posed, after)[:3]))
+        rt_pose.reset(rig)
+        cmds.undo()
+        back = _snapshot(rig.controls())
+        c.check('one undo brings the pose back', not _changed(after, back),
+                str(_changed(after, back)[:3]))
+        cmds.redo()
+        at_rest = _snapshot(rig.controls())
+        off = [p for p, v in at_rest.items()
+               if abs(v - rt_pose._default(p)) > CTRL_TOL
+               and plug_is_channel(p)]
+        c.check('every channel at its default', not off, str(off[:3]))
+        c.check('the mode is kept', rig.mode() == rig.mode_index('Float'),
+                str(rig.mode()))
+        c.check('the cog is kept',
+                cmds.getAttr(f'{rig.cog}.translateX') == 2.0)
+        cmds.setAttr(f'{rig.cog}.translateX', 0.0)
+        for mode in rig.modes:
+            rig.set_mode(mode)
+            rt_fixture.evaluate()
+            err = rt_fixture.compare_matrices(rest[mode], rt_fixture.bn_matrices(rig))
+            c.check(f'{mode}: joints at rest', err['pos'] <= POS_TOL
+                    and err['rot'] <= ROT_TOL, _fmt(err))
+    return c.result()
+
+
+def plug_is_channel(plug):
+    ctrl = plug.split('.', 1)[0]
+    return plug in rt_pose._channels(ctrl)
+
+
+def test_reset_keys(force=False):
+    '''
+    In an animated shot, key=None keys the reset of an animated channel so
+    it survives a time change, and leaves channels without animation
+    unkeyed. key=False keys nothing.
+    '''
+    c = _Checks('RESET KEYS')
+    with rt_fixture.isolated_constants():
+        rig = rt_fixture.build_fixture(('C_tail',), force=force)['C_tail']
+        animated, still = rig.ik_ctrls[2], rig.ik_ctrls[3]
+        cmds.currentTime(1)
+        cmds.setKeyframe(animated)
+        cmds.currentTime(10)
+        cmds.setAttr(f'{animated}.translateY', 3.0)
+        cmds.setKeyframe(animated)
+        cmds.setAttr(f'{still}.translateY', 2.0)
+        rt_pose.reset([animated, still])
+        cmds.currentTime(5)
+        cmds.currentTime(10)
+        c.check('the animated channel holds the reset',
+                abs(cmds.getAttr(f'{animated}.translateY')) < CTRL_TOL,
+                str(cmds.getAttr(f'{animated}.translateY')))
+        # Asked per channel: keying a control keys its proxies' masters too,
+        # and those curves list on every control that shows the proxy
+        c.check('a channel without animation gets no key',
+                not any(cmds.keyframe(p, q=True, keyframeCount=True)
+                        for p in rt_pose._channels(still)))
+
+        cmds.setAttr(f'{animated}.translateY', 3.0)
+        cmds.setKeyframe(animated, attribute='translateY')
+        rt_pose.reset(animated, key=False)
+        cmds.currentTime(5)
+        cmds.currentTime(10)
+        c.check('key=False leaves the curve as it was',
+                abs(cmds.getAttr(f'{animated}.translateY') - 3.0) < CTRL_TOL)
+    return c.result()
+
+
+# KEY ==================================================================
+
+def test_key(force=False):
+    '''key keys every channel of the controls named, and only those.'''
+    c = _Checks('KEY')
+    with rt_fixture.isolated_constants():
+        rig = rt_fixture.build_fixture(('C_tail',), force=force)['C_tail']
+        cmds.currentTime(4)
+        keyed = rt_pose.key(rig.ik_ctrls[0], mode='float')
+        want = [p for ctrl in rig.float_ctrls + rig.upvec_ctrls
+                for p in rt_pose._channels(ctrl)]
+        c.check('keys every float and up-vector channel',
+                sorted(keyed) == sorted(want), f'{len(keyed)} for {len(want)}')
+        unkeyed = [p for p in want
+                   if not cmds.keyframe(p, q=True, keyframeCount=True)]
+        c.check('each one carries a key', not unkeyed, str(unkeyed[:3]))
+        others = [ctrl for ctrl in rig.controls()
+                  if ctrl not in rig.float_ctrls + rig.upvec_ctrls
+                  and cmds.keyframe(ctrl, q=True, keyframeCount=True)]
+        c.check('no other control is keyed', not others, str(others[:3]))
+        base = rig.basectrl
+        dials = [a for a in cmds.listAttr(base, userDefined=True, k=True) or []
+                 if cmds.keyframe(f'{base}.{a}', q=True, keyframeCount=True)]
+        c.check("no dial is keyed through a float control's proxies",
+                not dials, str(dials))
+        c.check('nor the switch',
+                not cmds.keyframe(rig.mode_plug(), q=True, keyframeCount=True))
+    return c.result()
+
+
+# MIRROR ===============================================================
+
+def test_mirror(force=False):
+    '''
+    In every mode, with the cog moved and turned: mirroring the L tail
+    stands the R tail's joints as the L tail's mirror image, and leaves
+    the L tail as it was.
+    '''
+    c = _Checks('MIRROR')
+    with rt_fixture.isolated_constants():
+        left, right = _pair(force)
+        for i, mode in enumerate(left.modes):
+            rt_fixture.reset_pose(left)
+            rt_fixture.reset_pose(right)
+            cmds.xform(left.cog, t=(1.5, 0.5, -2.0), ro=(10.0, 35.0, -5.0))
+            left.set_mode(mode)
+            right.set_mode(mode)
+            pose_tail(left, 10 + i)
+            pose_tail(right, 20 + i)
+            before = mirror_error(left, right)
+            c.check(f'{mode}: the tails start unmirrored',
+                    before['pos'] > UNMIRRORED_MIN, _fmt(before))
+            source = _snapshot(left.controls())
+            rt_pose.mirror(left)
+            err = mirror_error(left, right)
+            c.check(f'{mode}: R joints mirror L', _mirrored(err), _fmt(err))
+            moved = _changed(source, _snapshot(left.controls()))
+            c.check(f'{mode}: L is untouched', not moved, str(moved[:3]))
+            # And back the other way, from the side posed by the mirror
+            pose_tail(left, 30 + i)
+            rt_pose.mirror(right)
+            err = mirror_error(right, left)
+            c.check(f'{mode}: R -> L mirrors too', _mirrored(err), _fmt(err))
+        cmds.xform(left.cog, t=(0, 0, 0), ro=(0, 0, 0))
+    return c.result()
+
+
+def test_flip(force=False):
+    '''flip swaps two posed tails: each ends as the other's mirror image.'''
+    c = _Checks('FLIP')
+    with rt_fixture.isolated_constants():
+        left, right = _pair(force)
+        space = rt_pose._mirror_space(left)
+        for i, mode in enumerate(('IK', 'FK')):
+            left.set_mode(mode)
+            right.set_mode(mode)
+            pose_tail(left, 41 + i)
+            pose_tail(right, 43 + i)
+            was_left, was_right = frames(left), frames(right)
+            before = mirror_error(was_left, was_right, space)
+            c.check(f'{mode}: the tails start unmirrored',
+                    before['pos'] > UNMIRRORED_MIN, _fmt(before))
+            cmds.select(left.controls()[3])
+            rt_pose.mirror(mode='all', flip=True)
+            err = mirror_error(was_left, frames(right), space)
+            c.check(f'{mode}: R takes L', _mirrored(err), _fmt(err))
+            err = mirror_error(was_right, frames(left), space)
+            c.check(f'{mode}: L takes R', _mirrored(err), _fmt(err))
+            rt_fixture.reset_pose(left)
+            rt_fixture.reset_pose(right)
+    return c.result()
+
+
+def test_mirror_mode(force=False):
+    '''
+    Mirroring a whole tail puts its partner in the same mode; mirroring
+    some of its controls leaves the partner's mode alone.
+    '''
+    c = _Checks('MIRROR MODE')
+    with rt_fixture.isolated_constants():
+        left, right = _pair(force)
+        left.set_mode('Float')
+        right.set_mode('IK')
+        rt_pose.mirror(left.float_ctrls[2])
+        c.check('a control named: the partner keeps its mode',
+                right.mode() == right.mode_index('IK'), str(right.mode()))
+        rt_pose.mirror(left.float_ctrls[2], mode='active')
+        c.check('a mode named: the partner follows',
+                right.mode() == right.mode_index('Float'), str(right.mode()))
+        right.set_mode('FK')
+        rt_pose.mirror(left, flip=True)
+        c.check('a flip swaps the modes',
+                (left.mode(), right.mode())
+                == (left.mode_index('FK'), right.mode_index('Float')),
+                f'{left.mode()}, {right.mode()}')
+
+        # Under the Main Controller, R and C both follow ALL, and L its own
+        rigs = rt_fixture.build_fixture(('C_tail', 'L_tail', 'R_tail'),
+                                        main_controller=True, force=True)
+        center, left, right = rigs['C_tail'], rigs['L_tail'], rigs['R_tail']
+        cmds.setAttr(f'{left.cog}.L_tail_override', 1)
+        left.set_mode('Float')
+        right.set_mode('IK')
+        rt_pose.mirror(left)
+        rt_fixture.evaluate()
+        c.check('a switch shared with a third tail is left',
+                (right.mode(), center.mode())
+                == (right.mode_index('IK'), center.mode_index('IK')),
+                f'{right.mode()}, {center.mode()}')
+    return c.result()
+
+
+def test_mirror_refused(force=False):
+    '''
+    A center tail has no partner: nothing is written. Naming both sides
+    without flip leaves no side to copy from: refused, nothing written.
+    '''
+    c = _Checks('MIRROR REFUSED')
+    with rt_fixture.isolated_constants():
+        rigs = rt_fixture.build_fixture(('C_tail', 'L_tail', 'R_tail'),
+                                        force=force)
+        center, left, right = rigs['C_tail'], rigs['L_tail'], rigs['R_tail']
+        pose_tail(center, 51)
+        before = _snapshot(center.controls())
+        c.check('a center tail: nothing written', rt_pose.mirror(center) == {})
+        c.check('and nothing moved',
+                not _changed(before, _snapshot(center.controls())))
+        pose_tail(left, 52)
+        before = _snapshot(left.controls() + right.controls())
+        try:
+            rt_pose.mirror([left.ik_ctrls[0], right.ik_ctrls[0]])
+            c.check('both sides named: refused', False)
+        except ValueError as err:
+            c.check('both sides named: refused', True, str(err))
+        c.check('and nothing moved', not _changed(
+            before, _snapshot(left.controls() + right.controls())))
+    return c.result()
+
+
+def test_mirror_undo(force=False):
+    '''
+    One undo takes a mirror back, the measuring included; with Auto Key on
+    and both tails animated, measuring leaves no key behind, and key=None
+    keys the mirrored values.
+    '''
+    c = _Checks('MIRROR UNDO')
+    with rt_fixture.isolated_constants():
+        left, right = _pair(force)
+        cmds.undoInfo(state=True)
+        left.set_mode('IK')
+        right.set_mode('IK')
+        cmds.currentTime(1)
+        cmds.setKeyframe(left.controls() + right.controls())
+        cmds.currentTime(10)
+        pose_tail(left, 61)
+        pose_tail(right, 62)
+        cmds.setKeyframe(left.controls() + right.controls())
+        keys = cmds.keyframe(left.controls(), q=True, keyframeCount=True)
+        both = left.controls() + right.controls()
+        before = _snapshot(both)
+        autokey = cmds.autoKeyframe(q=True, state=True)
+        _set_autokey(True)
+        try:
+            rt_pose.mirror(left)
+        finally:
+            _set_autokey(autokey)
+        c.check('no key added to the source',
+                cmds.keyframe(left.controls(), q=True, keyframeCount=True) == keys)
+        # Before any time change, which is an undo step of its own in mayapy
+        mirrored = _snapshot(both)
+        cmds.undo()
+        back = _snapshot(both)
+        c.check('one undo restores both tails', not _changed(before, back),
+                str(_changed(before, back)[:3]))
+        cmds.redo()
+        c.check('and redo mirrors again', not _changed(mirrored, _snapshot(both)))
+        cmds.currentTime(5)
+        cmds.currentTime(10)
+        err = mirror_error(left, right)
+        c.check('the mirror survives a time change', _mirrored(err), _fmt(err))
+    return c.result()
+
+
+def _set_autokey(state):
+    '''Switch Auto Key without an undo step, which the next undo would take.'''
+    cmds.undoInfo(stateWithoutFlush=False)
+    try:
+        cmds.autoKeyframe(state=state)
+    finally:
+        cmds.undoInfo(stateWithoutFlush=True)
+
+
+def test_referenced(force=False):
+    '''
+    The animator's case: the pair referenced under a namespace. Select,
+    reset and mirror find the partner tail in the same reference.
+    '''
+    c = _Checks('REFERENCED')
+    path = os.path.join(tempfile.gettempdir(), 'rig_tail_pose_fixture.ma')
+    with rt_fixture.isolated_constants():
+        _pair(force)
+        cmds.file(rename=path)
+        cmds.file(save=True, type='mayaAscii', force=True)
+        cmds.file(new=True, force=True)
+        for ns in ('hero', 'crowd'):
+            cmds.file(path, reference=True, namespace=ns)
+        left = rt_meta.find_rig('L_tail', 'hero')
+        right = rt_meta.find_rig('R_tail', 'hero')
+        crowd = rt_meta.find_rig('R_tail', 'crowd')
+        c.check('select stays in the reference',
+                all(n.startswith('hero:') for n in rt_pose.select(left.basectrl)))
+        left.set_mode('IK')
+        right.set_mode('IK')
+        crowd.set_mode('IK')
+        pose_tail(left, 71)
+        held = _snapshot(crowd.controls())
+        rt_pose.mirror(left)
+        err = mirror_error(left, right)
+        c.check('mirror finds the partner in the same namespace',
+                _mirrored(err), _fmt(err))
+        c.check('the other reference is untouched',
+                not _changed(held, _snapshot(crowd.controls())))
+        rt_pose.reset(right)
+        c.check('reset', all(abs(cmds.getAttr(f'{ctrl}.translateX')) < CTRL_TOL
+                             for ctrl in right.ik_ctrls))
+        cmds.file(new=True, force=True)
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    return c.result()
+
+
+def test_reader_containment():
+    '''
+    rig_tail_pose runs in an animator's session: it imports Maya, the
+    standard library and the manifest reader, nothing from the build.
+    '''
+    c = _Checks('READER CONTAINMENT')
+    allowed = {'maya', 'rig_tail_meta'}
+    for node in ast.walk(ast.parse(inspect.getsource(rt_pose))):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = [a.name for a in node.names] if isinstance(node, ast.Import) \
+                else [node.module or '']
+            c.check(f'import {names}',
+                    all(n.split('.')[0] in allowed
+                        or n.split('.')[0] in sys.stdlib_module_names
+                        for n in names))
+    return c.result()
+
+
+def run_all(force=False):
+    '''
+    Run every test. Each opens a new scene.
+
+    Arguments
+        force (bool): Discard unsaved changes in the open scene. Off, a
+            GUI session with unsaved changes is refused before anything
+            runs; a headless mayapy session always proceeds.
+
+    Return
+        bool: True when every test passed
+    '''
+    rt_fixture.guard_unsaved(force)
+    results = {
+        'controls': test_controls(True),
+        'select': test_select(True),
+        'reset': test_reset(True),
+        'reset keys': test_reset_keys(True),
+        'key': test_key(True),
+        'mirror': test_mirror(True),
+        'flip': test_flip(True),
+        'mirror mode': test_mirror_mode(True),
+        'mirror refused': test_mirror_refused(True),
+        'mirror undo': test_mirror_undo(True),
+        'referenced': test_referenced(True),
+        'containment': test_reader_containment(),
+    }
+    print('\n=== rig_tail_pose_test ===')
+    for name, ok in results.items():
+        print(f'  {"PASS" if ok else "FAIL"}  {name}')
+    return all(results.values())
