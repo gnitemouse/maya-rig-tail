@@ -17,24 +17,25 @@ on whichever is present. PySide6 is tried first: a studio that pip-installs
 PySide2 alongside a Qt6 Maya would otherwise bind a Qt5 wrapper over a Qt6
 runtime, which crashes rather than raising ImportError.
 
-The windows only use QtWidgets, QtCore.Qt and wrapInstance, and every name
+The windows only use QtWidgets, QtCore.Qt, QtGui's palette and wrapInstance,
+and every name
 among them is spelled the same in both bindings (PySide6 keeps the short
 enum form, Qt.AlignCenter, alongside the qualified one), so importing from
 here needs no other change at the call site.
 
 Names:
-    QtWidgets, QtCore: the binding's modules
+    QtWidgets, QtCore, QtGui: the binding's modules
     wrapInstance: shiboken's pointer wrapper, for parenting to Maya
     QT_BINDING: 'PySide6' or 'PySide2', for logging and error messages
 '''
 
-__all__ = ['QtWidgets', 'QtCore', 'wrapInstance', 'QT_BINDING']
+__all__ = ['QtWidgets', 'QtCore', 'QtGui', 'wrapInstance', 'QT_BINDING']
 
 try:
-    from PySide6 import QtWidgets, QtCore
+    from PySide6 import QtWidgets, QtCore, QtGui
     from shiboken6 import wrapInstance
     QT_BINDING = 'PySide6'
 except ImportError:
-    from PySide2 import QtWidgets, QtCore
+    from PySide2 import QtWidgets, QtCore, QtGui
     from shiboken2 import wrapInstance
     QT_BINDING = 'PySide2'

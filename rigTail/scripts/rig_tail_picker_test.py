@@ -1,0 +1,414 @@
+'''
+# rig_tail_picker_test.py
+author: Daisy Jane @gnitemouse
+
+Tests for the Tail Picker window. The picker only drives the runtime
+APIs, which carry their own tests, so these check the wiring: that each
+part of the window calls the right API on the right controls and shows
+the scene as it is.
+
+    The tail list holds every tail, and the panels show the first.
+    A control button selects its control; Shift toggles, Ctrl deselects,
+    and the buttons light up with the selection made anywhere.
+    A mode button switches the picked tails, matched (the joints hold) or
+    raw; the current mode's button and rows are marked.
+    Reset, Mirror, Flip and Key act on the selected controls, or on the
+    picked tails when no control is selected.
+    A space combo switches its control, holding it, and shows the space
+    the control is in.
+    A refusal (mirroring a tail with no partner) becomes a warning in the
+    status line, never an exception out of a button.
+    The window's script jobs die with it.
+    The picker imports nothing from the build.
+
+Headless, Qt runs on the offscreen platform, and main() is the entry point:
+Maya standalone starts a Qt application that cannot hold widgets, so main()
+makes one that can before it starts Maya. snapshot() renders the window to
+a PNG to look at.
+
+Usage:
+    import rig_tail_picker_test as rt_picker_test
+    rt_picker_test.run_all()
+    rt_picker_test.snapshot('C:/temp/picker.png')
+
+Headless (do not initialize maya.standalone first; main() does):
+    mayapy -c "import rig_tail_picker_test as t; t.main()"
+    mayapy -c "import rig_tail_picker_test as t; t.main('C:/temp/picker.png')"
+'''
+
+import ast
+import inspect
+import os
+import sys
+
+import maya.cmds as cmds
+import maya.api.OpenMaya as om
+
+import rig_tail_meta as rt_meta
+import rig_tail_test_fixture as rt_fixture
+
+PARTS = ('C_tail', 'L_tail', 'R_tail')
+POS_TOL = 1e-3
+
+
+class _Checks(object):
+    '''Collects named pass/fail lines and prints them as they come.'''
+
+    def __init__(self, title):
+        self.fails = []
+        print(f'\n=== {title} ===')
+
+    def check(self, label, ok, detail=''):
+        print(f'  {"ok" if ok else "x "} {label}{"  - " + detail if detail else ""}')
+        if not ok:
+            self.fails.append(label)
+        return ok
+
+    def result(self):
+        print('RESULT:', 'PASS' if not self.fails else f'FAIL ({len(self.fails)})')
+        return not self.fails
+
+
+def _app():
+    '''
+    The QApplication. Maya standalone starts a QGuiApplication, which cannot
+    hold widgets, so headless the QApplication has to exist before Maya
+    does: main() makes it.
+    '''
+    from rig_tail_qt import QtWidgets
+    app = QtWidgets.QApplication.instance()
+    if isinstance(app, QtWidgets.QApplication):
+        return app
+    raise RuntimeError('rig_tail_picker_test needs a QApplication made before '
+                       'Maya standalone starts: run rig_tail_picker_test.main()')
+
+
+def _maya_look(app):
+    '''Fusion in Maya's dark greys, so a headless snapshot looks like Maya.'''
+    from rig_tail_qt import QtGui
+    app.setStyle('Fusion')
+    palette = QtGui.QPalette()
+    for role, color in (('Window', '#444444'), ('WindowText', '#c8c8c8'),
+                        ('Base', '#2b2b2b'), ('AlternateBase', '#373737'),
+                        ('Text', '#c8c8c8'), ('Button', '#5d5d5d'),
+                        ('ButtonText', '#c8c8c8'), ('Highlight', '#5285a6'),
+                        ('HighlightedText', '#ffffff')):
+        palette.setColor(getattr(QtGui.QPalette, role), QtGui.QColor(color))
+    app.setPalette(palette)
+
+
+def main(png=None):
+    '''
+    Headless entry point: make an offscreen QApplication, start Maya
+    standalone, run every test, and optionally render the window to png.
+    '''
+    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+    # The offscreen platform finds no fonts by itself
+    fonts = os.path.join(os.environ.get('WINDIR', ''), 'Fonts')
+    if os.path.isdir(fonts):
+        os.environ.setdefault('QT_QPA_FONTDIR', fonts)
+    from rig_tail_qt import QtWidgets
+    if QtWidgets.QApplication.instance() is None:
+        app = QtWidgets.QApplication(sys.argv[:1] or ['mayapy'])
+        _maya_look(app)
+    import maya.standalone
+    maya.standalone.initialize()
+    ok = run_all()
+    if png:
+        print('snapshot', png, snapshot(png))
+    return ok
+
+
+def _picker(force):
+    '''A fresh fixture and a picker over it: (picker, {name: RigPart}).'''
+    rigs = rt_fixture.build_fixture(PARTS, force=force)
+    _app()
+    import rig_tail_picker as rt_picker
+    return rt_picker.TailPicker(), rigs
+
+
+def _show(picker, *rigs):
+    '''Pick these tails in the list, the first shown.'''
+    from rig_tail_qt import QtCore
+    nodes = [r.node for r in rigs]
+    lst = picker.tail_list
+    lst.clearSelection()
+    for i in range(lst.count()):
+        if lst.item(i).data(QtCore.Qt.UserRole) == nodes[0]:
+            lst.item(i).setSelected(True)
+    for i in range(lst.count()):
+        if lst.item(i).data(QtCore.Qt.UserRole) in nodes[1:]:
+            lst.item(i).setSelected(True)
+
+
+def _world(node):
+    return om.MMatrix(cmds.getAttr(f'{node}.worldMatrix[0]'))
+
+
+def _moved(a, b):
+    return max(abs(x - y) for x, y in zip(a, b))
+
+
+def _joints_moved(rig, before):
+    '''The most any matrix element of the tail's joints moved since before.'''
+    rt_fixture.evaluate()
+    return max(_moved(a, b) for a, b in zip(before, rt_fixture.bn_matrices(rig)))
+
+
+def _same(a, b):
+    return set(cmds.ls(a, uuid=True) or []) == set(cmds.ls(b, uuid=True) or [])
+
+
+# TESTS ================================================================
+
+def test_tails(force=False):
+    '''Every tail is listed, the first is shown, with a button per control.'''
+    c = _Checks('TAILS')
+    with rt_fixture.isolated_constants():
+        picker, rigs = _picker(force)
+        names = [picker.tail_list.item(i).text() for i in range(picker.tail_list.count())]
+        c.check('every tail is listed',
+                names == [r.rigname for r in rt_meta.find_rigs()], str(names))
+        shown = picker.rig
+        c.check('the first is shown', shown == rt_meta.find_rigs()[0], str(shown))
+        c.check('a button per control',
+                sorted(picker._buttons) == sorted(shown.controls()),
+                f'{len(picker._buttons)} vs {len(shown.controls())}')
+        c.check('a mode button per mode', list(picker._modes) == shown.modes)
+        c.check('a space combo per space control',
+                list(picker._combos) == shown.space_ctrls)
+        _show(picker, rigs['L_tail'])
+        c.check('picking another tail shows it', picker.rig == rigs['L_tail'])
+        picker.close()
+    return c.result()
+
+
+def test_pick(force=False):
+    '''Buttons select; Shift toggles, Ctrl deselects; buttons show the selection.'''
+    c = _Checks('PICK')
+    with rt_fixture.isolated_constants():
+        picker, rigs = _picker(force)
+        rig = picker.rig
+        a, b = rig.ik_ctrls[1], rig.float_ctrls[2]
+        picker.pick([a])
+        c.check('a click selects the control', _same(cmds.ls(sl=True), [a]))
+        picker.pick([b], 'toggle')
+        c.check('Shift adds', _same(cmds.ls(sl=True), [a, b]))
+        picker.pick([a], 'remove')
+        c.check('Ctrl deselects', _same(cmds.ls(sl=True), [b]))
+        picker.pick(rig.spline_ctrls)
+        c.check('a row picks the row', _same(cmds.ls(sl=True), rig.spline_ctrls))
+
+        cmds.select(rig.upvec_ctrls[1])
+        picker.sync_selection()
+        lit = [ctrl for ctrl, button in picker._buttons.items() if button.isChecked()]
+        c.check('a viewport selection lights its button',
+                _same(lit, [rig.upvec_ctrls[1]]), str(lit))
+        cmds.select(cl=True)
+        picker.sync_selection()
+        c.check('and an empty one none',
+                not any(b.isChecked() for b in picker._buttons.values()))
+
+        picker.select_mode('active')
+        c.check('Active Mode selects the mode controls',
+                _same(cmds.ls(sl=True), rig.mode_controls(rig.mode())))
+        picker.select_mode('all')
+        c.check('Select All selects the tail', _same(cmds.ls(sl=True), rig.controls()))
+        picker.close()
+    return c.result()
+
+
+def test_modes(force=False):
+    '''Mode buttons switch, matched or raw, and show the current mode.'''
+    import rig_tail_picker as rt_picker
+    import rig_tail_pose_test as rt_pose_test
+    c = _Checks('MODES')
+    with rt_fixture.isolated_constants():
+        picker, rigs = _picker(force)
+        rig = rigs['C_tail']
+        _show(picker, rig)
+        rig.set_mode('SplineIK')
+        rt_pose_test.pose_tail(rig, 4)
+        rt_fixture.evaluate()
+        picker.sync()
+        c.check('the current mode is marked',
+                picker._modes['SplineIK'].styleSheet() == rt_picker.MODE_ACTIVE_STYLE)
+        rows = {label.text(): label.styleSheet() == rt_picker.ROW_ACTIVE_STYLE
+                for label, _kind in picker._rows}
+        c.check('and its rows', rows.get('Spline') and rows.get('Up vec')
+                and not rows.get('Float'), str(rows))
+
+        before = rt_fixture.bn_matrices(rig)
+        picker.chk_match.setChecked(True)
+        picker.switch_mode('Float')
+        c.check('Match switches', rig.mode() == rig.mode_index('Float'))
+        moved = _joints_moved(rig, before)
+        c.check('and holds the joints', moved < POS_TOL, f'{moved:.2e}')
+        c.check('the marks follow',
+                picker._modes['Float'].styleSheet() == rt_picker.MODE_ACTIVE_STYLE)
+
+        picker.chk_match.setChecked(False)
+        picker.switch_mode('SplineIK')
+        c.check('raw switches', rig.mode() == rig.mode_index('SplineIK'))
+
+        _show(picker, rigs['L_tail'], rigs['R_tail'])
+        picker.chk_match.setChecked(True)
+        picker.switch_mode('IK')
+        c.check('every picked tail switches',
+                all(r.mode() == r.mode_index('IK') for r in (rigs['L_tail'], rigs['R_tail'])))
+        picker.close()
+    return c.result()
+
+
+def test_pose(force=False):
+    '''Reset, Mirror, Flip and Key: on the selected controls, else the tails.'''
+    import rig_tail_pose_test as rt_pose_test
+    c = _Checks('POSE')
+    with rt_fixture.isolated_constants():
+        picker, rigs = _picker(force)
+        left, right = rigs['L_tail'], rigs['R_tail']
+        _show(picker, left)
+        a, b = left.ik_ctrls[2], left.ik_ctrls[3]
+        for ctrl in (a, b):
+            cmds.setAttr(f'{ctrl}.translateX', 1.0)
+        cmds.select(a)
+        picker.reset()
+        c.check('Reset resets the selected control',
+                cmds.getAttr(f'{a}.translateX') == 0.0)
+        c.check('and leaves the others', cmds.getAttr(f'{b}.translateX') == 1.0)
+        cmds.select(cl=True)
+        picker.reset()
+        c.check('with nothing selected it resets the tail',
+                cmds.getAttr(f'{b}.translateX') == 0.0)
+
+        cmds.select(a)
+        cmds.setAttr(f'{a}.translateY', 0.5)
+        picker.key()
+        c.check('Key keys the selected control',
+                bool(cmds.keyframe(f'{a}.translateY', q=True)))
+        c.check('and nothing else', not cmds.keyframe(f'{b}.translateY', q=True))
+        cmds.cutKey(a)
+
+        cmds.select(cl=True)
+        rt_pose_test.pose_tail(left, 5)
+        rt_pose_test.pose_tail(right, 6)
+        picker.mirror()
+        err = rt_pose_test.mirror_error(left, right)
+        c.check('Mirror mirrors the picked tail', err['pos'] < POS_TOL, str(err))
+        rt_pose_test.pose_tail(right, 7)
+        rt_fixture.evaluate()
+        before = {r: rt_fixture.bn_matrices(r) for r in (left, right)}
+        picker.flip()
+        c.check('Flip changes both sides',
+                all(_joints_moved(r, before[r]) > POS_TOL for r in before))
+        picker.flip()
+        moved = max(_joints_moved(r, before[r]) for r in before)
+        c.check('and flipping again puts them back', moved < POS_TOL, f'{moved:.2e}')
+
+        _show(picker, rigs['C_tail'])
+        cmds.select(cl=True)
+        picker.mirror()
+        c.check('a refusal shows in the status line',
+                'Mirror:' in picker.status.text(), picker.status.text())
+        picker.close()
+    return c.result()
+
+
+def test_spaces(force=False):
+    '''A space combo switches its control, holding it, and shows its space.'''
+    import rig_tail_space as rt_space
+    c = _Checks('SPACES')
+    with rt_fixture.isolated_constants():
+        picker, rigs = _picker(force)
+        rig = rigs['C_tail']
+        _show(picker, rig)
+        rig.set_mode('SplineIK')
+        top = rig.spline_ctrls[4]
+        cmds.xform(rig.cog, t=(1, 2, 3), ro=(10, 20, 30))
+        world = _world(top)
+        combo = picker._combos[top]
+        combo.setCurrentIndex(rt_space.spaces(top).index('World'))
+        combo.activated.emit(combo.currentIndex())
+        c.check('the combo switches the control',
+                rt_space.current_space(top) == 'World', rt_space.current_space(top))
+        moved = _moved(world, _world(top))
+        c.check('and holds it', moved < POS_TOL, f'{moved:.2e}')
+
+        cmds.undo()
+        picker.sync()
+        c.check('the combo follows the scene',
+                combo.currentText() == rt_space.current_space(top),
+                f'{combo.currentText()} vs {rt_space.current_space(top)}')
+        picker.close()
+    return c.result()
+
+
+def test_jobs(force=False):
+    '''The window's script jobs die with it.'''
+    c = _Checks('JOBS')
+    with rt_fixture.isolated_constants():
+        picker, rigs = _picker(force)
+        jobs = list(picker._jobs)
+        picker.close()
+        c.check('closing kills its jobs',
+                not any(cmds.scriptJob(exists=j) for j in jobs), str(jobs))
+    return c.result()
+
+
+def test_containment():
+    '''The picker imports Maya, Qt, the standard library and the runtime APIs only.'''
+    import rig_tail_picker as rt_picker
+    c = _Checks('CONTAINMENT')
+    allowed = {'maya', 'rig_tail_qt', 'rig_tail_meta', 'rig_tail_pose',
+               'rig_tail_matchpose', 'rig_tail_space'}
+    for node in ast.walk(ast.parse(inspect.getsource(rt_picker))):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = [a.name for a in node.names] if isinstance(node, ast.Import) \
+                else [node.module or '']
+            ok = all(n.split('.')[0] in allowed
+                     or n.split('.')[0] in sys.stdlib_module_names for n in names)
+            c.check(f'import {ast.unparse(node)}', ok)
+    return c.result()
+
+
+def snapshot(path, force=True):
+    '''Render the picker over a fresh fixture to a PNG at path.'''
+    picker, rigs = _picker(force)
+    rig = rigs['C_tail']
+    _show(picker, rig)
+    cmds.select(rig.ik_ctrls[1], rig.spline_ctrls[4])
+    picker.sync()
+    picker.resize(picker.sizeHint())
+    picker.show()
+    _app().processEvents()
+    ok = picker.grab().save(path)
+    picker.close()
+    return ok
+
+
+def run_all(force=False):
+    '''
+    Run every test. Each opens a new scene.
+
+    Arguments
+        force (bool): Discard unsaved changes in the open scene. Off, a
+            GUI session with unsaved changes is refused before anything
+            runs; a headless mayapy session always proceeds.
+
+    Return
+        bool: True when every test passed
+    '''
+    rt_fixture.guard_unsaved(force)
+    results = {
+        'tails': test_tails(True),
+        'pick': test_pick(True),
+        'modes': test_modes(True),
+        'pose': test_pose(True),
+        'spaces': test_spaces(True),
+        'jobs': test_jobs(True),
+        'containment': test_containment(),
+    }
+    print('\n=== SUMMARY ===')
+    for name, ok in results.items():
+        print(f'  {"PASS" if ok else "FAIL"}  {name}')
+    return all(results.values())

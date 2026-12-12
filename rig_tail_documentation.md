@@ -92,6 +92,8 @@ Tail Build:
 | `rig_tail_meta_test` | `rt_meta_test` | Tests for the rig manifest |
 | `rig_tail_matchpose_test` | `rt_matchpose_test` | Specification for match and switch |
 | `rig_tail_pose_test` | `rt_pose_test` | Tests for select, reset, mirror and key |
+| `rig_tail_space_test` | `rt_space_test` | Specification for space switching |
+| `rig_tail_picker_test` | `rt_picker_test` | Tests for the Tail Picker's wiring |
 | `rig_tail_test_fixture` | `rt_fixture` | Synthetic chains and a fresh build for tests |
 
 Tail Setup:
@@ -127,6 +129,8 @@ Shared:
 | `rig_tail_meta` | `rt_meta` | Rig manifest: find a built tail and its parts |
 | `rig_tail_matchpose` | `rt_matchpose` | Match and switch, on the animator's side |
 | `rig_tail_pose` | `rt_pose` | Select, reset, mirror and key controls, on the animator's side |
+| `rig_tail_space` | `rt_space` | Space switches: built in the connect phase, switched on the animator's side |
+| `rig_tail_picker` | `rt_picker` | Tail Picker window, the animator's UI over the runtime modules |
 | `rig_tail_qt` | `rt_qt` | Qt binding: PySide6 or PySide2 |
 | `logger_config` | (none) | Shared logging setup |
 
@@ -707,6 +711,7 @@ that reload around it.
 | Roster | `RIGPARTS`, `RIGPARTS_EXCLUDE`, `ROOT` |
 | Naming | `JOINT`, `CTRL`, `CTRL_GRP`, `SDK_GRP`, and the rest of the templates |
 | Build options | `BUILD_FK`, `BUILD_IK`, `INDIV_FK`, `MAIN_CONTROLLER` |
+| Spaces | `SPACES_EXTRA`: nodes outside the rig that every space switch offers (see `rig_tail_space`) |
 | Control counts | `NUM_CTRL_FK`, `NUM_CTRL_IK` |
 | Modes | `IKFK_MODES_ALL` (positional: SplineIK, IK, Float, FK), `IKFK_SWITCH` |
 | Setup | `ORIENT_JOINTS`, `MIRROR_ORIENT`, `MIRROR_JOINTS`, `MIRROR_DRYRUN`, `MIRROR_AXIS`, `MIRROR_SOURCE_SIDE`, `MIRROR_BEHAVIOR`, `ORIENT_AIM_AXIS`, `ORIENT_UP_AXIS`, `ORIENT_UP_MODE` |
@@ -745,7 +750,7 @@ currently in effect.
 
 ## Testing
 
-Five test modules. None is needed to run the rig, since they are for
+Eight test modules. None is needed to run the rig, since they are for
 changing it. Each prints a PASS/FAIL summary and returns a bool.
 
 | Module | Covers | Needs a scene |
@@ -756,8 +761,10 @@ changing it. Each prints a PASS/FAIL summary and returns a bool.
 | `rig_tail_meta_test` | The rig manifest | builds its own |
 | `rig_tail_matchpose_test` | Match and switch | builds its own |
 | `rig_tail_pose_test` | Select, reset, mirror, key | builds its own |
+| `rig_tail_space_test` | Space switching | builds its own |
+| `rig_tail_picker_test` | The Tail Picker | builds its own |
 
-The last three need no skeleton. `rig_tail_test_fixture.build_fixture` opens a
+The last five need no skeleton. `rig_tail_test_fixture.build_fixture` opens a
 new scene, draws synthetic curved chains and builds them, so the tests run
 the same in a GUI session and headless:
 
@@ -801,6 +808,26 @@ from the mirror image first, so a mirror that does nothing cannot pass. The
 other checks cover what a target names, reset to defaults and to the rest
 pose, keys in an animated shot, one undo per call, and a referenced pair
 under a namespace.
+
+**`rig_tail_space_test` is a specification.** It holds the switch to 1e-3
+units and 0.01°: switching any space control from any space to any other,
+with the root, cog and base moved and the tail posed, keeps the control and
+every BN joint where they stand (a Float control, which cannot turn, by
+position). A raw switch at rest moves nothing, and a control in a space
+follows exactly what that space follows. It also covers one undo per switch,
+keys in an animated shot, `SPACES_EXTRA` reaching the controls on a light
+rebuild, offsets and the chosen space surviving one, pose matching with the
+top control in World, and a referenced rig.
+
+**`rig_tail_picker_test` needs its own entry point headless.** Maya
+standalone starts a Qt application that cannot hold widgets, so `main()`
+makes an offscreen one first and only then starts Maya; `main(png)` also
+renders the window to a PNG. In a GUI session `run_all()` works as the
+others do.
+
+```powershell
+& "C:\Program Files\Autodesk\Maya2025\bin\mayapy.exe" -c "import sys; sys.path.insert(0, 'rigTail/scripts'); import rig_tail_picker_test as t; t.main()"
+```
 
 ```python
 import rig_tail_chain_test as rt_chain_test
@@ -1202,7 +1229,7 @@ references and renames, where stored names would not.
 | `find_rig(rigname, namespace=None)` | One part; raises when the name is ambiguous across namespaces |
 | `rig_from_node(node)` | The part a control or joint belongs to |
 | `rig_scale(rig)` | The uniform scale the rig is under, read off its base control |
-| `RigPart` | Typed access: node lists base to tip, `rest_fit`, `mode_controls(mode)`, `mode_index(mode)`, `mode_plug()`, `mode()`, `set_mode(mode)` |
+| `RigPart` | Typed access: node lists base to tip, `space_ctrls`, `rest_fit`, `mode_controls(mode)`, `mode_index(mode)`, `mode_plug()`, `mode()`, `set_mode(mode)` |
 
 Modes are recorded by kind as well as by name (`spline`, `ik`, `float`,
 `fk`), because the build gives a mode its behavior by position, so a renamed
@@ -1217,6 +1244,9 @@ so `rig_tail_matchpose` places them by these frames when fitting one. They
 are measured only when those controls are all at rest; a rebuild over a
 posed rig keeps the frames it had. A rig whose manifest predates them needs
 one rebuild before it can match out of FK.
+
+Manifest version 3 adds `spaceCtrls`, the controls with a space switch. An
+older manifest has none, and `RigPart.space_ctrls` reads it as `[]`.
 
 The writer imports the build modules inside its functions. The reader imports
 only Maya and the standard library, and never reads `rig_tail_constants`.
@@ -1236,6 +1266,7 @@ animator's session on a referenced rig.
 | `match_and_switch(rig, mode, key=None, fit_layout=False)` | Match one tail and switch it; `rig` may be a `RigPart` or any node of the tail |
 | `match_selected(mode, key=None, fit_layout=False)` | The same for every tail a selected node belongs to |
 | `can_match(rig, mode, source=None)` | Whether a direction is supported, and whether it is exact |
+| `set_world`, `write_switch`, `key_written`, `undo_chunk`, `cached` | The writing `rig_tail_space` shares: a control put at a world matrix through its free channels, an enum switch keyed when animated, keys set once at the end, one undo step |
 
 | Direction | Method | Result |
 |-----------|--------|--------|
@@ -1436,6 +1467,85 @@ whole tail or a mode copies the mode too, unless the partner's switch also
 decides a third tail (ALL under the Main Controller). A center tail has no
 partner and is skipped with a warning.
 
+### rig_tail_space.py (rt_space)
+
+Space switching. A control in a space follows that space instead of its rig
+parent, so an animator can plant the tip of a tail in the world while the
+body moves, or let the whole tail hold still under a moving cog. Switching
+holds the control where it stands.
+
+| Control | Spaces, the default first |
+|---------|---------------------------|
+| Base control | Cog, Root, World |
+| SplineIK top | Spline, Base, Cog, Root, World |
+| Last Float control | Base, Cog, Root, World |
+
+The default is what the control's group hangs from, so a control in its
+default space is the control the rig has without a switch. Each node named
+in `SPACES_EXTRA` is appended to every list under its short name; one
+missing from the scene is skipped with a warning.
+
+The switch lives on the offsetParentMatrix of the control's group. A choice
+node, selected by the control's `space` enum, feeds it one matrix per
+space: the group's placement (which the build bakes into that same plug)
+for the default, and for every other space the placement times an offset
+times the space's world matrix times the inverse of the group's parent. The
+group's own channels stay free, so the stretch keeps spreading the IK-family
+controls along the tail in every space. Offsets are measured at build and
+make every space agree at rest, so the rig is built from rest. A light
+rebuild keeps each offset whose space is unchanged, and the chosen space
+carries over by name.
+
+The switch is not on the control's own offsetParentMatrix: there it would
+have to cancel the group through the group's worldInverseMatrix, and Maya
+then serves a stale `parentMatrix` to the constraints that read the control.
+The SplineIK mid's constraint blends bot and top with interpolation set to
+Shortest for the same reason: Average combines each target's parent and
+local rotations, so a top reached through a different space can swing the
+mid.
+
+| Function | Purpose |
+|----------|---------|
+| `switch_space(space, target=None, key=None)` | Switch the space controls a target names, by space name or index, holding each where it stands; one undo step |
+| `space_controls(target=None)` | The space controls a target names: a space control itself, a tail every one of its space controls |
+| `spaces(ctrl)` / `current_space(ctrl)` | A control's spaces, and the one it is in |
+| `build_spaces(rigname, fk, ik)` | The build half, run by `connect_rig_tail` once the controls stand in their final hierarchy |
+| `built_space_controls(rigname, ik)` | The controls of a rig part that carry a switch, for the manifest |
+
+`switch_space` captures each control's world matrix, writes the enum, and
+puts the control back through `rig_tail_matchpose`'s `set_world`, with the
+same rules for locked and driven channels and the same `key` policy. The
+up-vector groups follow the end controls whole, so the tail's up-vector
+controls are held too. A Float control's rotation is locked; it keeps its
+position and turns with its new space, which reaches no joint. A space a
+control lacks raises `ValueError` before anything is written.
+
+The runtime half imports only Maya, the standard library, `rig_tail_meta`
+and `rig_tail_matchpose`; the build half (`BUILD_FUNCTIONS`) imports the
+build modules inside its functions. `rig_tail_space_test.test_reader_containment`
+holds both rules.
+
+### rig_tail_picker.py (rt_picker)
+
+The Tail Picker, the animator's window. It is a thin layer over
+`rig_tail_pose`, `rig_tail_matchpose` and `rig_tail_space`, which do the
+work and keep the rules, and it reads tails only through their manifests,
+so it works on referenced rigs under any namespace.
+
+| Panel | What it does |
+|-------|--------------|
+| Tails | Every tail in the scene; the first picked fills the panels below, and Modes and Pose act on every one picked |
+| Controls | A button per control, a row per kind. Click selects, Shift toggles, Ctrl deselects; a row's label picks the row. Buttons light with the scene's selection, and the current mode's rows are marked. Select All and Active Mode pick the tail's controls |
+| Modes | A button per mode. With Match on, `match_and_switch`; the tooltip says when a direction is fitted. Off, the raw switch |
+| Pose | Reset, Mirror, Flip and Key on the selected controls, or on the picked tails when no control is selected |
+| Spaces | Each space control's space; picking one calls `switch_space` |
+
+Every action is one undo step and keys only what is already animated. A
+refusal from an API shows in the status line and as a warning, never as an
+exception out of a button. The window follows the scene through script jobs
+(selection, time, undo, scene changes) and kills them when it closes. It
+imports nothing from the build (`rig_tail_picker_test.test_containment`).
+
 ### rig_tail_test_fixture.py (rt_fixture)
 
 | Function | Purpose |
@@ -1501,7 +1611,7 @@ a Qt6 Maya would otherwise bind a Qt5 wrapper over a Qt6 runtime, which
 crashes rather than raising `ImportError`.
 
 The windows stay binding-agnostic because they use a small surface
-(`QtWidgets`, `QtCore.Qt` and `wrapInstance`), every name of which is spelled
+(`QtWidgets`, `QtCore.Qt`, `QtGui`'s palette and `wrapInstance`), every name of which is spelled
 the same in both, and PySide6 keeps the short enum form (`Qt.AlignCenter`)
 alongside the qualified one. `QAction`, which moved from `QtWidgets` to
 `QtGui` in Qt6, is not used. Adding a Qt class that differs between versions
@@ -1510,7 +1620,7 @@ directly.
 
 | Name | Purpose |
 |------|---------|
-| `QtWidgets`, `QtCore` | The resolved binding's modules |
+| `QtWidgets`, `QtCore`, `QtGui` | The resolved binding's modules |
 | `wrapInstance` | shiboken's pointer wrapper, for parenting to Maya |
 | `QT_BINDING` | `'PySide6'` or `'PySide2'`, for logging and errors |
 
@@ -1533,8 +1643,9 @@ Each opens a single window and holds no state the build reads.
 | `rig_tail_build_ui` | `show_ui()` | Tail Builder: current configuration, build options, and the pop-up editors for RIGPARTS, naming templates and constants |
 | `rig_tail_setup_ui` | `show_ui()` | Tail Setup: the three toggles, the axis and behavior dropdowns, and Roll Chain |
 | `rig_tail_chain_build_ui` | `show_ui()` | Joint Chain Builder: chain list, joint count, spacing profile |
+| `rig_tail_picker` | `show_ui()` | Tail Picker: control buttons, modes, pose actions and spaces, for animating a built tail |
 
-All three take their Qt binding from `rig_tail_qt` and parent to the Maya
+All four take their Qt binding from `rig_tail_qt` and parent to the Maya
 main window through `get_maya_window()`.
 
 ### Test modules
@@ -1547,6 +1658,8 @@ main window through `get_maya_window()`.
 | `rig_tail_meta_test` | `run_all(force=False)`, `test_manifest_contents()`, `test_rebuild_refresh()`, `test_remove_rig()`, `test_dashboard_routing()`, `test_referenced_namespaces()`, `test_reference_isolation()`, `test_reader_containment()` |
 | `rig_tail_matchpose_test` | `run_all(force=False, global_scales=(1.0, 2.0))`, `test_rest_agreement(rig)`, `test_pose_sensitivity(rig)`, `test_exact_directions(rig)`, `check_direction(rig, src, dst, seed, matcher)`, `test_fit_directions(rig)`, `pose_fk(rig, seed, smooth=True)`, `test_undo(rig)`, `test_keys(rig)`, `test_refused(rig)`, `test_fk_length(rig)`, `test_shared_switch()`, `test_shared_length()`, `test_variable_fk(seeds)`, `test_long_tail(joints)` |
 | `rig_tail_pose_test` | `run_all(force=False)`, `test_controls()`, `test_select()`, `test_reset()`, `test_reset_keys()`, `test_key()`, `test_mirror()`, `test_flip()`, `test_mirror_mode()`, `test_mirror_refused()`, `test_mirror_undo()`, `test_referenced()`, `test_reader_containment()` |
+| `rig_tail_space_test` | `run_all(force=False)`, `test_spaces_built()`, `test_rest()`, `test_follow()`, `test_switch_holds()`, `test_undo_and_keys()`, `test_targets()`, `test_extra_space()`, `test_rebuild_keeps()`, `test_matchpose_in_space()`, `test_referenced()`, `test_reader_containment()` |
+| `rig_tail_picker_test` | `main(png=None)` (headless), `run_all(force=False)`, `snapshot(path)`, `test_tails()`, `test_pick()`, `test_modes()`, `test_pose()`, `test_spaces()`, `test_jobs()`, `test_containment()` |
 
 `rig_tail_build_test` also carries per-system checks (`test_matrix`,
 `test_ikfk_drive`, `test_override_routing`, `test_stretch`,
