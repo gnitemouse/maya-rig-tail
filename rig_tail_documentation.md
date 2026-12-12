@@ -1229,14 +1229,20 @@ animator's session on a referenced rig.
 | SplineIK, IK, Float, any pair | Each target control on its cluster's pivot, base to tip; up-vector controls put back after the switch | Exact |
 | Into SplineIK at `NUM_CTRL_IK` ≠ 5 | A spline control driving several clusters goes to their mean | Fitted |
 | IK family into FK, Indiv FK built | The stretch dial set for the pose's length, then each joint's SDK layer solved for the BN joint's world orientation, base to tip, written to its individual control | Exact with the root unmoved, while the stretch is even along the tail |
-| FK into the IK family | Two starting placements, the manifest's rest frames carried onto the FK joints and the solver curve solved onto them, each refined briefly by damped least squares; the one ahead is refined to the end | Fitted |
+| FK into the IK family | Target controls zeroed to the rig's rest pose, then the target walked from that pose to the FK pose in `FIT_FROM_FK_STAGES` steps, each refined by damped least squares from the last step's answer | Fitted |
 | IK family into FK, no Indiv FK | The stretch dial set as above, then variable FK rotations fitted to the pose's shape, then to its joints, by the same solver; with `fit_layout`, position and falloff as well, from several starting layouts | Fitted |
 | Out of FK on a manifest without rest frames; into FK with no FK controls | | Refused with `NotImplementedError` |
 
 Out of FK is a fit because ten freely bent joints cannot all lie on a curve
 shaped by five points. The unknowns are the target controls' world positions
-and a rotation for each up-vector control, which the spline handle reads its
-twist from (Object Rotation Up, start and end), 21 in all. The error is each
+and a tilt for each up-vector control, 19 in all. The spline handle reads its
+twist from where the up-vectors' up axes point (Object Rotation Up, start and
+end, the handle's `dWorldUpVector` and `dWorldUpVectorEnd`), so each up-vector
+turns only about the two axes square to its up axis. A full three-axis turn
+leaves the solver a direction it cannot feel: spinning an up-vector about its
+own up axis changes nothing, its damping scales with that nothing, and every
+step let it drift up to the 30° cap, far enough over a few steps to flip the
+twist. The error is each
 BN joint's world orientation as a rotation vector, in radians, and its
 position, in bone lengths, so a degree of twist counts for about as much as
 a sixtieth of a bone. Scored on positions alone, or on points held a bone's
@@ -1247,27 +1253,35 @@ module, since an animator's Maya may not ship numpy. Its steps are capped at
 two bones per control and 30° per up-vector, and it stops early once a step
 gains nothing.
 
-A curled pose gives that fit more than one answer to settle into, and which
-one it finds depends on where it starts. Spline IK slides the joints along
-the curve by length, so quite different rows of controls place them nearly
-as well. On a mirrored pair of tails holding mirror-image FK poses, one
-landed 18° out where its mirror landed 4° out. The fit therefore starts from
-two placements built in different ways. The first is the rest frames carried
-onto the FK joints. The second is the pinned curve: the curve parameter each
-BN joint sits at in the first placement is held fixed, and the control
-positions that put those curve points on the FK joints are solved by linear
-least squares. Each control owns one driver CV and moves it by translation
-alone, so that map is nearly linear and has one answer, mirrored for a
-mirrored pose. It is measured one control coordinate at a time and solved
-twice (`FIT_PINNED_PASSES`). Each start gets `FIT_FROM_FK_RACE` iterations,
-and the one with the lower error is refined for the full
-`FIT_FROM_FK_ITERATIONS`. Neither start finds the better answer on every
-pose, but they fail on different ones. On six mirrored pose pairs on a
-50-joint tail, the two sides now land on the same answer within 0.05 of
-error, and the worst error fell from 2.19 to 0.24.
+A curled pose gives that fit more than one answer to settle into. Spline IK
+slides the joints along the curve by length, so quite different rows of
+controls place them nearly as well, and a search started straight at the
+pose finds whichever answer its start leans towards: on a mirrored pair of
+tails holding mirror-image FK poses, one landed 18° out where its mirror
+landed 4° out. No single start avoids this. Starting from the rest frames
+carried onto the pose fails on some poses, and starting from a curve solved
+onto the joints by linear least squares fails on others, because that solve
+has to hold each joint at some point along the curve, and where the joints
+end up sitting is part of the answer.
 
-A fit takes under a second on the 12-joint fixture and about 3.7 on a
-50-joint tail, half as long again as one start took. On the fixture, a smooth FK pose (variable FK) lands
+So the fit does not start at the pose. With every target control and
+up-vector zeroed, the rig holds its own rest pose, and the answer there is
+known exactly: those controls as they stand. The target is then walked from
+that pose to the FK pose in `FIT_FROM_FK_STAGES` steps (`_chain_path`): each
+BN joint's frame relative to the joint before it is blended, rotation by
+slerp, and the frames are chained down the tail, so every pose on the way is
+the tail's own bones bent part of the way. Each step starts from the last
+step's answer carried along with the tail, each control and up-vector kept
+where it was relative to its joint, gets `FIT_FROM_FK_STAGE_ITERATIONS`, and
+the last gets the full `FIT_FROM_FK_ITERATIONS`. Each search therefore starts
+beside the answer it is after, and the fit follows the one answer joined to
+rest, the same for a pose and its mirror image. On six mirrored pose pairs on
+a 50-joint tail, at 30° and 45° per control axis, the two sides land on the
+same answer in every case. At 45° the worst error is 0.40, where racing the
+two starts above reached 0.90 and left the sides up to 10° of bend apart.
+
+A fit takes under a second on the 12-joint fixture and three to four on a
+50-joint tail. On the fixture, a smooth FK pose (variable FK) lands
 within 0.25% of the tail's length, 2° of bend and 2° of twist at the worst
 joint, and within 0.35% and 3° with FK stretched by its dial; a pose with
 every joint kinked on its own, within 1.3%, 14° and 10°, which is what the

@@ -43,15 +43,17 @@ HOW EACH DIRECTION IS SOLVED
     Out of FK into the IK family. A fit.
         Ten joints bent freely cannot all lie on a curve shaped by five
         points, so the target holds the pose as closely as it can. The
-        manifest records where every IK-family control, up-vector control
-        and cluster sits relative to its nearest joint at rest
-        (rig_tail_meta restFit). Carried onto the FK pose's joints, those
-        give a first placement and the controls' orientations. The control
-        positions and up-vector turns are then refined by damped least
+        control positions and up-vector tilts are fitted by damped least
         squares (Levenberg-Marquardt) on each joint's world orientation and
         position against the FK pose's, with the switch already flipped so
-        the rig itself evaluates every trial. A rig whose manifest predates
-        restFit is refused: rebuild it.
+        the rig itself evaluates every trial. The fit starts from the rig's
+        own rest pose, every target control at zero, and walks the target
+        from there to the FK pose in a few steps, so it follows the answer
+        joined to rest rather than whichever one a start leans towards. The
+        manifest records where every IK-family control sits relative to its
+        nearest joint at rest (rig_tail_meta restFit), which gives the
+        controls their orientations and the joints they move with between
+        steps. A rig whose manifest predates restFit is refused: rebuild it.
 
     Into FK without Indiv FK. A fit.
         Only the variable FK controls can hold the pose: a few bends, each
@@ -130,10 +132,10 @@ FIT_ITERATIONS = 8
 # Out of FK: iterations, most of which the solver's stall test cuts short,
 # and how far one may move a control, in bones (turns use FIT_REACH_DEGREES)
 FIT_FROM_FK_ITERATIONS = 16
-# Iterations each starting placement gets before the fit keeps the one
-# ahead, and linear solves behind the pinned-curve start (_pinned_shape)
-FIT_FROM_FK_RACE = 4
-FIT_PINNED_PASSES = 2
+# Steps on the way from the rig's rest pose to the FK pose, and the
+# iterations each step before the last gets (see _fit_from_fk)
+FIT_FROM_FK_STAGES = 5
+FIT_FROM_FK_STAGE_ITERATIONS = 3
 FIT_REACH_BONES = 2.0
 FIT_STEP = 1e-3
 FIT_STEP_DEGREES = 1e-2
@@ -363,152 +365,160 @@ def _pose_ik_family(rig, cap, dst, written, skipped):
 def _fit_from_fk(rig, cap, dst, written, skipped):
     '''
     Fit the IK-family target to an FK pose by damped least squares on the
-    joints' world orientations and positions.
+    joints' world orientations and positions, tracked from rest.
     Runs after the switch, so every trial is the rig's own evaluation.
 
     A curled pose leaves that fit more than one answer to settle into, and
-    which one a downhill search finds depends on where it starts: a tail
-    and its mirror image, starting from mirrored placements, have landed
-    on answers 18 and 4 degrees off. So it starts from two placements of
-    different kinds, the rest frames carried onto the pose and the curve
-    solved onto the joints (_pinned_shape), and finishes from whichever
-    leads after a few iterations. The two fail on different poses, which
-    neither does alone.
+    a search started straight at the pose finds whichever its start leans
+    towards: a tail and its mirror image have landed 18 and 4 degrees off.
+    So the fit does not start at the pose. With every target control and
+    up-vector at zero the rig holds its own rest pose, and that pose's
+    answer is known exactly: those controls as they stand. The target is
+    then walked from that pose to the FK pose in FIT_FROM_FK_STAGES steps
+    (_chain_path), each step's answer carried along with the tail to start
+    the next, so each search starts beside the answer it is after and the
+    fit follows the one answer joined to rest. Mirrored poses stay mirrored
+    all the way, and there is no starting placement to choose.
     '''
     fit = rig.rest_fit
     frames = [_unscaled(m) for m in cap['bn']]
     scale = rt_meta.rig_scale(rig) / (fit.get('scale') or 1.0)
-
-    def carried(joint, values):
-        '''A rest-relative matrix carried onto the joint's current frame.'''
-        m = list(values)
-        for k in (12, 13, 14):
-            m[k] *= scale
-        return om.MMatrix(m) * frames[joint]
-
     placements = _placements(cap['drivers'], dst)
+    order = list(placements)
     ctrls = rig.nodes({'spline': 'splineCtrls', 'ik': 'ikCtrls',
                        'float': 'floatCtrls'}[dst])
-    rotations = {c: carried(*row) for c, row in zip(ctrls, fit[dst])}
-    upvecs = [(c, carried(*row)) for c, row in zip(rig.upvec_ctrls, fit['upvec'])]
-    pivots = [om.MPoint(*[v * scale for v in local]) * frames[j]
-              for j, local in fit['clusters']]
+    # A control's rotation never reaches its own cluster (see
+    # _pose_ik_family), so each keeps its rest orientation carried onto
+    # the pose throughout
+    rotations = {}
+    for c, (j, m) in zip(ctrls, fit[dst]):
+        m = list(m)
+        for k in (12, 13, 14):
+            m[k] *= scale
+        rotations[c] = om.MMatrix(m) * frames[j]
 
-    # Unknowns: each control's world position, then a rotation vector per
-    # up-vector control turning it from its carried orientation. The spline
-    # handle reads its twist off the up-vectors' rotation (Object Rotation
-    # Up, start and end), so those set how the twist runs down the tail.
-    order = list(placements)
+    # The rest pose, and its answer
+    moving = order + [c for c in rig.upvec_ctrls if c not in order]
+    for ctrl in moving:
+        for attr in TRANSLATE + ROTATE:
+            _set(f'{ctrl}.{attr}', 0.0, written, skipped, optional=True)
+    rest = [_unscaled(_world(j)) for j in rig.bn_joints]
     x = []
     for ctrl in order:
-        mean = om.MVector()
-        for i in placements[ctrl]:
-            mean += om.MVector(pivots[i])
-        mean /= len(placements[ctrl])
-        x += [mean.x, mean.y, mean.z]
-    x += [0.0] * (3 * len(upvecs))
+        m = _world(ctrl)
+        x += [m[12], m[13], m[14]]
+    upvecs = [(c, _world(c)) for c in rig.upvec_ctrls]
+    joint_of = [fit['clusters'][placements[c][0]][0] for c in order]
+    upvec_joint = [j for j, _m in fit['upvec']]
 
+    # Unknowns: each control's world position, then a tilt of each up-vector
+    # control. The spline handle reads its twist off where the up-vectors'
+    # up axes point (Object Rotation Up, start and end); turning one about
+    # that axis changes nothing, and left free the solver drifts along it,
+    # tens of degrees, far enough to flip the twist. So each up-vector turns
+    # only about two axes square to its up axis.
+    axes = _up_axes(rig)
+    per = 2 if axes else 3
     npos = 3 * len(order)
-    error = _world_error(rig.bn_joints, frames)
-    bone = _chain_length(frames) / max(len(frames) - 1, 1) or 1.0
-    steps = [FIT_STEP * bone] * npos + [FIT_STEP] * (3 * len(upvecs))
-    reach = [FIT_REACH_BONES * bone] * npos \
-        + [math.radians(FIT_REACH_DEGREES)] * (3 * len(upvecs))
 
-    def apply(params):
-        positions = {c: om.MVector(*params[3 * i:3 * i + 3])
-                     for i, c in enumerate(order)}
-        _place(placements, positions, rotations, written, skipped)
-        for k, (ctrl, world) in enumerate(upvecs):
-            turn = params[npos + 3 * k:npos + 3 * k + 3]
-            _set_world(ctrl, _turned(world, turn), written, skipped)
+    def tilted(params, k, world, basis):
+        p = params[npos + per * k:npos + per * (k + 1)]
+        if per == 3:
+            return _turned(world, p)
+        e1, e2 = basis[k]
+        v = e1 * p[0] + e2 * p[1]
+        return _turned(world, [v.x, v.y, v.z])
 
-    def residual(params):
-        apply(params)
-        return error()
+    def bases(upvecs):
+        if per == 3:
+            return None
+        out = []
+        for (_ctrl, world), axis in zip(upvecs, axes):
+            up = (axis * _rotation_only(world)).normal()
+            helper = om.MVector(1, 0, 0) if abs(up.x) < 0.9 else om.MVector(0, 1, 0)
+            e1 = (up ^ helper).normal()
+            out.append((e1, (up ^ e1).normal()))
+        return out
 
-    targets = [om.MPoint(f[12], f[13], f[14]) for f in frames]
-    pinned = _pinned_shape(rig, apply, x, npos, targets, FIT_STEP * bone)
-    starts = [x] if pinned is None else [pinned, x]
-    best = None
-    for start in starts:
-        trial = _levenberg_marquardt(residual, start, steps, FIT_FROM_FK_RACE, reach)
-        r = residual(trial)
-        if best is None or _dot(r, r) < best[0]:
-            best = (_dot(r, r), trial)
-    x = _levenberg_marquardt(residual, best[1], steps, FIT_FROM_FK_ITERATIONS, reach)
+    x += [0.0] * (per * len(upvecs))
+    basis = bases(upvecs)
+    previous = rest
+    path = _chain_path(rest, frames, FIT_FROM_FK_STAGES)
+    for stage, target in enumerate(path):
+        # The last answer carried along with the tail: each control and
+        # up-vector kept where it was relative to its joint
+        positions = []
+        for i, j in enumerate(joint_of):
+            p = om.MPoint(*x[3 * i:3 * i + 3]) * previous[j].inverse() * target[j]
+            positions += [p.x, p.y, p.z]
+        upvecs = [(c, tilted(x, k, world, basis) * previous[j].inverse() * target[j])
+                  for k, ((c, world), j) in enumerate(zip(upvecs, upvec_joint))]
+        basis = bases(upvecs)
+        x = positions + [0.0] * (per * len(upvecs))
+        previous = target
+
+        error = _world_error(rig.bn_joints, target)
+        bone = _chain_length(target) / max(len(target) - 1, 1) or 1.0
+        steps = [FIT_STEP * bone] * npos + [FIT_STEP] * (per * len(upvecs))
+        reach = [FIT_REACH_BONES * bone] * npos \
+            + [math.radians(FIT_REACH_DEGREES)] * (per * len(upvecs))
+
+        def residual(params, upvecs=upvecs, basis=basis, error=error):
+            at = {c: om.MVector(*params[3 * i:3 * i + 3]) for i, c in enumerate(order)}
+            _place(placements, at, rotations, written, skipped)
+            for k, (ctrl, world) in enumerate(upvecs):
+                _set_world(ctrl, tilted(params, k, world, basis), written, skipped)
+            return error()
+
+        last = stage == len(path) - 1
+        x = _levenberg_marquardt(residual, x, steps, FIT_FROM_FK_ITERATIONS
+                                 if last else FIT_FROM_FK_STAGE_ITERATIONS, reach)
     residual(x)
 
 
-def _pinned_shape(rig, apply, x, npos, targets, step):
+def _chain_path(start, end, stages):
     '''
-    Control positions whose solver curve passes through the target joints,
-    each joint held to the curve parameter it sits at in the placement x:
-    a linear least-squares problem, so it has one answer, mirrored for a
-    mirrored pose, where a downhill search over the joints themselves finds
-    whichever of several the start leans towards (the spline slides joints
-    along the curve by length, so quite different control rows place them
-    nearly as well).
-
-    Each control owns one driver curve CV and moves it by translation alone,
-    and the solver curve follows the driver curve's points plus a small
-    rest correction turning with its tangent, so the map from control
-    positions to curve points is close to linear: measured once a control
-    coordinate at a time, solved, measured and solved again. Up-vector
-    turns stay as x has them; they twist the joints but move none.
-
-    Return
-        list or None: x with its control positions replaced, None without a
-            spline handle to read the curve from
+    Poses from start to end in stages steps, the last end itself: each
+    joint's frame relative to the joint before it blended, rotation by
+    slerp and offset linearly, then chained down the tail from a blended
+    root. Blending relative frames rather than world ones keeps every pose
+    on the way a chain of the tail's own bones bending part of the way.
     '''
-    curve = _solver_curve(rig)
-    if curve is None:
-        return None
-    x = list(x)
-    apply(x)
-    joints = rig.bn_joints
-    params = []
-    for j in joints:
-        m = _world(j)
-        params.append(curve.closestPoint(om.MPoint(m[12], m[13], m[14]),
-                                         space=om.MSpace.kWorld)[1])
-    want = [v for t in targets for v in (t.x, t.y, t.z)]
-
-    def points(pos):
-        apply(list(pos) + x[npos:])
-        out = []
-        for u in params:
-            p = curve.getPointAtParam(u, om.MSpace.kWorld)
-            out += [p.x, p.y, p.z]
-        return out
-
-    for _ in range(FIT_PINNED_PASSES):
-        base = points(x[:npos])
-        cols = []
-        for k in range(npos):
-            trial = list(x[:npos])
-            trial[k] += step
-            cols.append([(a - b) / step for a, b in zip(points(trial), base)])
-        normal = [[_dot(cols[i], cols[k]) for k in range(npos)] for i in range(npos)]
-        for i in range(npos):
-            normal[i][i] += 1e-9 * (normal[i][i] + 1e-12)
-        miss = [w - b for w, b in zip(want, base)]
-        dx = _solve(normal, [_dot(c, miss) for c in cols])
-        if dx is None:
-            return None
-        x[:npos] = [a + d for a, d in zip(x[:npos], dx)]
-    return x
+    out = []
+    for s in range(1, stages):
+        t = s / stages
+        pose = [_blend(start[0], end[0], t)]
+        for j in range(1, len(end)):
+            local = _blend(start[j] * start[j - 1].inverse(),
+                           end[j] * end[j - 1].inverse(), t)
+            pose.append(local * pose[-1])
+        out.append(pose)
+    out.append(list(end))
+    return out
 
 
-def _solver_curve(rig):
-    '''The curve the IK chain's spline handle runs on, as an MFnNurbsCurve.'''
+def _blend(a, b, t):
+    '''Between two unscaled matrices: rotation slerped, offset lerped.'''
+    qa = om.MTransformationMatrix(a).rotation(asQuaternion=True)
+    qb = om.MTransformationMatrix(b).rotation(asQuaternion=True)
+    if qa.x * qb.x + qa.y * qb.y + qa.z * qb.z + qa.w * qb.w < 0:
+        qb = om.MQuaternion(-qb.x, -qb.y, -qb.z, -qb.w)
+    tm = om.MTransformationMatrix(om.MQuaternion.slerp(qa, qb, t).asMatrix())
+    pa = om.MVector(a[12], a[13], a[14])
+    pb = om.MVector(b[12], b[13], b[14])
+    tm.setTranslation(pa + (pb - pa) * t, om.MSpace.kWorld)
+    return tm.asMatrix()
+
+
+def _up_axes(rig):
+    '''
+    The up-vector controls' up axes in their own space, start and end, as
+    the spline handle reads them, or None without a handle to read.
+    '''
     for joint in rig.ik_joints:
         for handle in cmds.listConnections(joint, type='ikHandle') or []:
-            shapes = cmds.listConnections(f'{handle}.inCurve', sh=True) or []
-            if shapes:
-                sel = om.MSelectionList()
-                sel.add(shapes[0])
-                return om.MFnNurbsCurve(sel.getDagPath(0))
+            return [om.MVector(*cmds.getAttr(f'{handle}.{attr}')[0])
+                    for attr in ('dWorldUpVector', 'dWorldUpVectorEnd')][:len(rig.upvec_ctrls)]
     return None
 
 
