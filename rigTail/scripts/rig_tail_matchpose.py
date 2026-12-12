@@ -62,7 +62,9 @@ HOW EACH DIRECTION IS SOLVED
         tail; then the joints' world orientations and positions. With
         fit_layout the controls also slide and change their falloff, fitted
         from several starting layouts with the closest kept; off by
-        default, since those are the animator's layout.
+        default, since those are the animator's layout. The trials run on
+        a Python model of the chain compiled from the rig (_VariableFk),
+        not on the rig, and the answer is written once.
 
     FK length, into either FK.
         FK lengthens only through a stretch dial, so a Float or IK pose
@@ -542,7 +544,9 @@ def _fit_variable_fk(rig, cap, written, skipped, fit_layout):
     Fit the variable FK controls to the captured pose, after the switch.
     Each control's rotation, summed with the controls before it, is shared
     out over the joints under its falloff as Euler rotations on its own SDK
-    layer; there is no closed-form inverse, so the rig evaluates each trial.
+    layer; there is no closed-form inverse, so it is fitted, each trial
+    evaluated by _VariableFk where that model reproduces the rig, else by
+    the rig itself.
 
     The unknowns are what each layer receives, the running sum of the
     controls' rotations up to it, not the controls' own values: a layer's
@@ -575,20 +579,52 @@ def _fit_variable_fk(rig, cap, written, skipped, fit_layout):
     goal = _unstretched([_unscaled(m) for m in cap['bn']], joints)
     rotations = [f'{c}.{a}' for c in rig.varfk_ctrls for a in ROTATE]
     n_rot = len(rotations)
-    local = _local_error(joints, goal)
-    world = _world_error(joints, goal)
     turn = _root_turn(rig)
+    model = _VariableFk.build(rig, goal[0])
+    on_rig = [model is None]
+    rig_read = _reader(joints, None)
+
+    def read():
+        return rig_read() if on_rig[0] else model.frames()
+
+    local = _local_error(joints, goal, read)
+    world = _world_error(joints, goal, read)
 
     def apply(plugs, limits, params):
         values = _differences(params[:n_rot]) + list(params[n_rot:])
-        for plug, value, (lo, hi) in zip(plugs, values, limits):
+        clamped = []
+        for value, (lo, hi) in zip(values, limits):
             if lo is not None:
                 value = max(value, lo)
             if hi is not None:
                 value = min(value, hi)
+            clamped.append(value)
+        if not on_rig[0]:
+            model.values.update(zip(plugs, clamped))
+            return
+        for plug, value in zip(plugs, clamped):
             _set(plug, value, written, skipped)
         if turn:
             _turn_root(rig, turn, goal[0], written, skipped)
+
+    def commit(plugs, steps, limits, x, reach):
+        '''
+        Write the model's answer to the rig, once. Should the rig land
+        further off than the model said, polish there.
+        '''
+        if on_rig[0]:
+            return
+        r = world()
+        predicted = _dot(r, r)
+        on_rig[0] = True
+        apply(plugs, limits, x)
+        r = world()
+        if _dot(r, r) > predicted * (1.0 + 1e-3) + 1e-9:
+            def residual(params):
+                apply(plugs, limits, params)
+                return world()
+            x = _levenberg_marquardt(residual, x, steps, FIT_POLISH_ITERATIONS, reach)
+            apply(plugs, limits, x)
 
     def fit(plugs, steps, limits, starts, iterations, reach):
         '''Fit from the closest start; return the answer and its world cost.'''
@@ -620,6 +656,7 @@ def _fit_variable_fk(rig, cap, written, skipped, fit_layout):
     starts = [current] if not any(current) else [current, [0.0] * n_rot]
     x, _cost = fit(rotations, *rot_args, starts, FIT_POLISH_ITERATIONS, rot_reach)
     if not fit_layout:
+        commit(rotations, rot_args[0], rot_args[1], x, rot_reach)
         return
 
     layout, steps, limits, reach = [], list(rot_args[0]), list(rot_args[1]), list(rot_reach)
@@ -645,6 +682,7 @@ def _fit_variable_fk(rig, cap, written, skipped, fit_layout):
         if best is None or cost < best[0]:
             best = (cost, answer)
     apply(plugs, limits, best[1])
+    commit(plugs, steps, limits, best[1], reach)
 
 
 def _root_turn(rig):
@@ -689,6 +727,428 @@ def _turn_root(rig, turn, goal, written, skipped):
     rot = _local_euler(ctrl, world, cmds.getAttr(f'{ctrl}.rotate')[0])
     for attr, value in zip(ROTATE, rot):
         _set(f'{ctrl}.{attr}', value, written, skipped, optional=True)
+
+
+class _Unmodelled(Exception):
+    '''The rig holds something _VariableFk does not reproduce.'''
+
+
+class _VariableFk:
+    '''
+    The variable FK chain as arithmetic in Python, so the fit's trials never
+    touch the rig. Evaluating the rig is what a trial costs: every setAttr
+    dirties the chain and everything under it, and reading 50 joints pulls
+    it all again, about 10 ms a trial in mayapy and far more in a dressed
+    scene, over the 1500 or so trials a layout fit takes.
+
+    Only the variable FK controls' rotate, position and falloff change
+    during the fit. They reach the joints through a small network of math
+    nodes (rotation sums, mirror signs, the weight ramps) on the SDK
+    groups' rotate channels, and every other transform in the chain is
+    constant. So the network is read once, by following connections back
+    from each SDK group, and compiled into closures; the chain then follows
+    from constant local matrices and those rotations. The root joint is
+    placed by the root turn (_turn_root), which leaves its BN joint at the
+    target's orientation exactly, and each BN joint stands at a constant
+    offset from its FK joint while the switch holds FK.
+
+    build returns None on a rig the model does not fit (a node type it does
+    not evaluate, an SDK group with pivots, a chain it cannot walk), or one
+    whose current pose it does not reproduce, and the fit falls back to
+    evaluating the rig.
+    '''
+
+    TOLERANCE = 1e-5
+    # multDoubleLinear reports itself as multDL from Maya 2026
+    MATH = ('unitConversion', 'multDoubleLinear', 'multDL', 'plusMinusAverage',
+            'multiplyDivide', 'remapValue', 'setRange')
+
+    # Why the last build declined, for a test or a curious rigger
+    refused = ''
+
+    @classmethod
+    def build(cls, rig, goal_root):
+        cls.refused = ''
+        try:
+            model = cls(rig, goal_root)
+            if model._agrees():
+                return model
+            cls.refused = 'does not reproduce the current pose'
+        except (_Unmodelled, RuntimeError, ValueError) as e:
+            cls.refused = f'{type(e).__name__}: {e}'
+        return None
+
+    def __init__(self, rig, goal_root):
+        self.fk = list(rig.fk_joints)
+        bn = list(rig.bn_joints)
+        ctrls = list(rig.varfk_ctrls)
+        if len(self.fk) < 2 or len(self.fk) != len(bn) or not ctrls:
+            raise _Unmodelled('chain')
+
+        self.values = {}
+        self._vars = {}
+        for ctrl in ctrls:
+            uid = cmds.ls(ctrl, uuid=True)[0]
+            for attr in ROTATE + ('position', 'falloff'):
+                if cmds.attributeQuery(attr, n=ctrl, ex=True):
+                    plug = f'{ctrl}.{attr}'
+                    self.values[plug] = cmds.getAttr(plug)
+                    self._vars[uid, attr] = plug
+            self._vars[uid, 'rotate'] = tuple(f'{ctrl}.{a}' for a in ROTATE)
+        self._affected = set(cmds.ls(cmds.listHistory(ctrls, future=True) or [],
+                                     long=True))
+        self._uuid = {}
+        self._kinds = {}
+        self._queries = {}
+        self._user = {}
+        self._compiled = {}
+        self._pass = 0
+
+        fk_world = [_world(j) for j in self.fk]
+        self.offsets = [_world(b) * w.inverse() for b, w in zip(bn, fk_world)]
+        self.root = fk_world[0]
+        self.goal = None
+        self.stacks = [self._stack(i) for i in range(1, len(self.fk))]
+        # The root as the root turn leaves it: its BN joint at goal_root's
+        # orientation, keeping its own scale and place
+        want = om.MTransformationMatrix(_unscaled(goal_root))
+        have = om.MTransformationMatrix(_world(bn[0]))
+        want.setScale(have.scale(om.MSpace.kWorld), om.MSpace.kWorld)
+        want.setTranslation(have.translation(om.MSpace.kWorld), om.MSpace.kWorld)
+        self._goal_root = self.offsets[0].inverse() * want.asMatrix()
+        self._bn = bn
+
+    # -- the chain ------------------------------------------------------
+
+    def frames(self):
+        '''The BN joints' world matrices for the current values.'''
+        self._pass += 1
+        w = self.goal if self.goal is not None else self.root
+        out = [self.offsets[0] * w]
+        for pieces, offset in zip(self.stacks, self.offsets[1:]):
+            m = None
+            for constant, piece in pieces:
+                local = piece if constant else piece()
+                m = local if m is None else m * local
+            w = m * w
+            out.append(offset * w)
+        return out
+
+    def _agrees(self):
+        '''Whether the model reproduces the rig as it stands.'''
+        have = self.frames()
+        want = [_world(b) for b in self._bn]
+        bone = max(_distance(a, b) for a, b in zip(want, want[1:])) or 1.0
+        for h, w in zip(have, want):
+            if _distance(h, w) > self.TOLERANCE * bone:
+                return False
+            if max(abs(v) for v in _rotation_vector(
+                    _rotation_only(w) * _rotation_only(h).inverse())) > self.TOLERANCE:
+                return False
+        self.goal = self._goal_root
+        return True
+
+    def _stack(self, i):
+        '''
+        Joint i's local matrix and every group between it and joint i-1,
+        innermost first: constants merged, rotations driven by the controls
+        as closures returning the group's local matrix.
+        '''
+        parent = cmds.ls(self.fk[i - 1], long=True)[0]
+        nodes = [cmds.ls(self.fk[i], long=True)[0]]
+        while True:
+            up = cmds.listRelatives(nodes[-1], p=True, fullPath=True)
+            if not up:
+                raise _Unmodelled('chain')
+            if up[0] == parent:
+                break
+            nodes.append(up[0])
+            if len(nodes) > 64:
+                raise _Unmodelled('chain')
+
+        pieces = []
+        for k, node in enumerate(nodes):
+            for attr in ('translate', 'scale', 'shear'):
+                if self._compile(f'{node}.{attr}')[1]:
+                    raise _Unmodelled('driven translate')
+            rotate, driven = self._compile(f'{node}.rotate')
+            if not driven:
+                local = om.MMatrix(cmds.getAttr(f'{node}.matrix')) \
+                    * om.MMatrix(cmds.getAttr(f'{node}.offsetParentMatrix'))
+                if pieces and isinstance(pieces[-1], om.MMatrix):
+                    pieces[-1] = pieces[-1] * local
+                else:
+                    pieces.append(local)
+                continue
+            if k == 0 or cmds.nodeType(node) != 'transform':
+                raise _Unmodelled('driven joint')
+            for attr, rest in (('rotatePivot', 0), ('scalePivot', 0),
+                               ('rotatePivotTranslate', 0),
+                               ('scalePivotTranslate', 0), ('rotateAxis', 0),
+                               ('shear', 0), ('scale', 1)):
+                if any(abs(v - rest) > 1e-9 for v in cmds.getAttr(f'{node}.{attr}')[0]):
+                    raise _Unmodelled('pivots')
+            t = cmds.getAttr(f'{node}.translate')[0]
+            post = om.MTransformationMatrix()
+            post.setTranslation(om.MVector(*t), om.MSpace.kTransform)
+            post = post.asMatrix() * om.MMatrix(cmds.getAttr(f'{node}.offsetParentMatrix'))
+            order = cmds.getAttr(f'{node}.rotateOrder')
+            pieces.append(self._turned(rotate, order, post))
+        return [(isinstance(p, om.MMatrix), p) for p in pieces]
+
+    @staticmethod
+    def _turned(rotate, order, post):
+        def local():
+            x, y, z = rotate()
+            return om.MEulerRotation(x, y, z, order).asMatrix() * post
+        return local
+
+    # -- the network ----------------------------------------------------
+
+    def _compile(self, plug):
+        '''
+        (closure, driven) for a plug's value in internal units (radians for
+        angles); driven when it depends on a control channel the fit sets.
+        Closures shared by several plugs evaluate once per frames().
+        '''
+        if plug in self._compiled:
+            if self._compiled[plug] is None:
+                raise _Unmodelled('cycle')
+            return self._compiled[plug]
+        self._compiled[plug] = None
+        out = self._compile_new(plug)
+        fn, driven = out
+        if driven:
+            fn = self._once(fn)
+        self._compiled[plug] = (fn, driven)
+        return fn, driven
+
+    def _once(self, fn):
+        slot = [-1, None]
+
+        def cached():
+            if slot[0] != self._pass:
+                slot[0] = self._pass
+                slot[1] = fn()
+            return slot[1]
+        return cached
+
+    def _node_uuid(self, node):
+        if node not in self._uuid:
+            found = cmds.ls(node, uuid=True)
+            self._uuid[node] = found[0] if found else None
+        return self._uuid[node]
+
+    def _compile_new(self, plug):
+        node, attr = plug.split('.', 1)
+        var = self._vars.get((self._node_uuid(node), attr))
+        if var is not None:
+            values = self.values
+            if isinstance(var, tuple):
+                return (lambda: tuple(math.radians(values[p]) for p in var)), True
+            if attr in ROTATE:
+                return (lambda: math.radians(values[var])), True
+            return (lambda: values[var]), True
+
+        src = cmds.connectionInfo(plug, sourceFromDestination=True)
+        if src:
+            return self._compile(src)
+        if node not in self._kinds:
+            self._kinds[node] = cmds.nodeType(node)
+        kind = self._kinds[node]
+        if kind in self.MATH and not self._is_input(node, attr):
+            return self._compile_math(node, attr, kind)
+
+        base = attr.split('.')[-1].split('[')[0]
+        children = self._query(node, kind, base, 'listChildren')
+        if children:
+            prefix = attr if '[' in attr.split('.')[-1] else None
+            parts = [self._compile(f'{node}.{prefix}.{c}' if prefix else f'{node}.{c}')
+                     for c in children]
+            if not any(d for _f, d in parts):
+                value = tuple(f() for f, _d in parts)
+                return (lambda: value), False
+            fns = [f for f, _d in parts]
+            return (lambda: tuple(f() for f in fns)), True
+
+        parent = self._query(node, kind, base, 'listParent')
+        if parent:
+            psrc = cmds.connectionInfo(f'{node}.{parent[0]}', sourceFromDestination=True)
+            if psrc:
+                whole, driven = self._compile(psrc)
+                siblings = self._query(node, kind, parent[0], 'listChildren')
+                k = siblings.index(base)
+                return (lambda: whole()[k]), driven
+
+        # An unconnected stored channel (joint_pos, a group's translate) holds
+        # still; a computed output of a node the controls reach does not
+        long_node = (cmds.ls(node, long=True) or [node])[0]
+        if long_node in self._affected:
+            sel = om.MSelectionList()
+            sel.add(plug)
+            if not om.MFnAttribute(sel.getPlug(0).attribute()).storable:
+                raise _Unmodelled(f'unsupported {kind}.{attr}')
+        value = cmds.getAttr(plug)
+        if cmds.getAttr(plug, type=True) == 'doubleAngle':
+            value = math.radians(value)
+        return (lambda: value), False
+
+    def _query(self, node, kind, attr, flag):
+        '''attributeQuery's children or parent of attr, cached by node type;
+        a dynamic attribute is asked of its own node.'''
+        if node not in self._user:
+            self._user[node] = set(cmds.listAttr(node, userDefined=True) or [])
+        key = (node if attr in self._user[node] else kind, attr, flag)
+        if key not in self._queries:
+            self._queries[key] = cmds.attributeQuery(attr, n=node, **{flag: True}) or []
+        return self._queries[key]
+
+    OUTPUTS = ('output', 'outValue', 'output1D', 'output2D', 'output3D')
+
+    @classmethod
+    def _is_input(cls, node, attr):
+        base = attr.split('.')[-1].split('[')[0]
+        return base not in cls.OUTPUTS and not (
+            base[-1:] in 'XYZxyz' and base[:-1] in cls.OUTPUTS)
+
+    def _ramp(self, node):
+        points = []
+        for i in cmds.getAttr(f'{node}.value', mi=True) or []:
+            item = f'{node}.value[{i}]'
+            for child in ('value_Position', 'value_FloatValue', 'value_Interp'):
+                if cmds.connectionInfo(f'{item}.{child}', isDestination=True):
+                    raise _Unmodelled('ramp')
+            if cmds.getAttr(f'{item}.value_Interp') != 1:
+                raise _Unmodelled('ramp')
+            points.append((cmds.getAttr(f'{item}.value_Position'),
+                           cmds.getAttr(f'{item}.value_FloatValue')))
+        if not points:
+            raise _Unmodelled('ramp')
+        points.sort()
+        xs = [p for p, _v in points]
+        ys = [v for _p, v in points]
+
+        def sample(t):
+            if t <= xs[0]:
+                return ys[0]
+            if t >= xs[-1]:
+                return ys[-1]
+            for k in range(1, len(xs)):
+                if t <= xs[k]:
+                    span = xs[k] - xs[k - 1]
+                    u = (t - xs[k - 1]) / span if span > 0 else 1.0
+                    return ys[k - 1] + (ys[k] - ys[k - 1]) * u
+            return ys[-1]
+        return sample
+
+    def _compile_math(self, node, attr, kind):
+        def get(name):
+            return self._compile(f'{node}.{name}')
+
+        def result(fns, combine):
+            # Unrolled for one and two inputs: these closures run for every
+            # SDK group on every trial
+            if any(d for _f, d in fns):
+                calls = [f for f, _d in fns]
+                if len(calls) == 1:
+                    f0 = calls[0]
+                    return (lambda: combine(f0())), True
+                if len(calls) == 2:
+                    f0, f1 = calls
+                    return (lambda: combine(f0(), f1())), True
+                return (lambda: combine(*[f() for f in calls])), True
+            value = combine(*[f() for f, _d in fns])
+            return (lambda: value), False
+
+        def each(fn, *vectors):
+            if all(isinstance(v, tuple) for v in vectors):
+                return tuple(fn(*c) for c in zip(*vectors))
+            return fn(*vectors)
+
+        def scaled(v, k):
+            if type(v) is tuple and len(v) == 3:
+                return (v[0] * k, v[1] * k, v[2] * k)
+            return each(lambda a: a * k, v)
+
+        def multiplied(a, b):
+            if type(a) is tuple and type(b) is tuple and len(a) == len(b) == 3:
+                return (a[0] * b[0], a[1] * b[1], a[2] * b[2])
+            return each(lambda x, y: x * y, a, b)
+
+        suffix = ''
+        for tail in ('X', 'Y', 'Z', 'x', 'y', 'z'):
+            if attr.endswith(tail) and attr[:-1] in (
+                    'output', 'outValue', 'output3D', 'output2D'):
+                suffix, attr = tail, attr[:-1]
+        if suffix:
+            whole, driven = self._compile_math(node, attr, kind)
+            k = 'XYZxyz'.index(suffix) % 3
+            return (lambda: whole()[k]), driven
+
+        if kind == 'unitConversion' and attr == 'output':
+            factor = cmds.getAttr(f'{node}.conversionFactor')
+            return result([get('input')], lambda v: scaled(v, factor))
+        if kind in ('multDoubleLinear', 'multDL') and attr == 'output':
+            return result([get('input1'), get('input2')], lambda a, b: a * b)
+        if kind == 'multiplyDivide' and attr == 'output':
+            op = cmds.getAttr(f'{node}.operation')
+            ops = {0: lambda a, b: a, 1: lambda a, b: a * b,
+                   2: lambda a, b: a / b if b else 0.0, 3: lambda a, b: a ** b}
+            if op not in ops:
+                raise _Unmodelled('multiplyDivide')
+            if op == 1:
+                return result([get('input1'), get('input2')], multiplied)
+            f = ops[op]
+            return result([get('input1'), get('input2')], lambda a, b: each(f, a, b))
+        if kind == 'plusMinusAverage' and attr in ('output1D', 'output3D'):
+            name = 'input1D' if attr == 'output1D' else 'input3D'
+            op = cmds.getAttr(f'{node}.operation')
+            if op not in (1, 2, 3):
+                raise _Unmodelled('plusMinusAverage')
+            # getAttr's multiIndices leaves out elements that are only
+            # connected, never set; the plug's existing indices do not
+            sel = om.MSelectionList()
+            sel.add(node)
+            array = om.MFnDependencyNode(sel.getDependNode(0)).findPlug(name, False)
+            items = [get(f'{name}[{i}]')
+                     for i in array.getExistingArrayAttributeIndices()]
+
+            def combine(*vals):
+                if not vals:
+                    return 0.0 if name == 'input1D' else (0.0, 0.0, 0.0)
+                if op == 2:
+                    head = vals[0]
+                    for v in vals[1:]:
+                        head = each(lambda a, b: a - b, head, v)
+                    return head
+                total = vals[0]
+                for v in vals[1:]:
+                    total = each(lambda a, b: a + b, total, v)
+                return each(lambda a: a / len(vals), total) if op == 3 else total
+            return result(items, combine)
+        if kind == 'remapValue' and attr == 'outValue':
+            sample = self._ramp(node)
+
+            def remap(value, lo, hi, out_lo, out_hi):
+                t = (value - lo) / (hi - lo) if hi != lo else 0.0
+                return out_lo + (out_hi - out_lo) * sample(t)
+            return result([get('inputValue'), get('inputMin'), get('inputMax'),
+                           get('outputMin'), get('outputMax')], remap)
+        if kind == 'setRange' and attr == 'outValue':
+            def set_range(value, lo, hi, old_lo, old_hi):
+                def one(v, a, b, oa, ob):
+                    if ob == oa:
+                        return a
+                    v = min(max(v, min(oa, ob)), max(oa, ob))
+                    return a + (v - oa) / (ob - oa) * (b - a)
+                return each(one, value, lo, hi, old_lo, old_hi)
+            return result([get('value'), get('min'), get('max'), get('oldMin'),
+                           get('oldMax')], set_range)
+        raise _Unmodelled(f'{kind}.{attr}')
+
+
+def _distance(a, b):
+    return math.dist((a[12], a[13], a[14]), (b[12], b[13], b[14]))
 
 
 def _layouts(plugs, limits):
@@ -759,20 +1219,27 @@ def _unstretched(frames, joints):
     return out
 
 
-def _local_error(joints, frames):
+def _reader(joints, read):
+    '''read, or the joints' world matrices off the rig.'''
+    return read or (lambda: [_world(j) for j in joints])
+
+
+def _local_error(joints, frames, read=None):
     '''
     Each joint's orientation relative to its parent joint, against the
     target's, as rotation vectors in radians; the first joint is taken in
     world space. Zero exactly when the chain has the target's shape,
-    wherever its root stands.
+    wherever its root stands. read, when given, returns the joints' world
+    matrices in place of the rig.
     '''
     def locals_of(world):
         rot = [_rotation_only(m) for m in world]
         return [rot[0]] + [rot[i] * rot[i - 1].inverse() for i in range(1, len(rot))]
     want = locals_of(frames)
+    read = _reader(joints, read)
 
     def error():
-        have = locals_of([_world(j) for j in joints])
+        have = locals_of(read())
         out = []
         for h, w in zip(have, want):
             out += _rotation_vector(w * h.inverse())
@@ -780,12 +1247,12 @@ def _local_error(joints, frames):
     return error
 
 
-def _world_error(joints, frames):
+def _world_error(joints, frames, read=None):
     '''
     Each joint's world orientation against the target's, as a rotation
     vector in radians, and its distance from the target in bone lengths,
     so a radian of turn and a bone of drift cost alike. Every fit polishes
-    on it.
+    on it. read as in _local_error.
 
     Scored instead through points a bone along each joint's Y and Z axes,
     orientation and position blur together: where the controls cannot
@@ -796,11 +1263,11 @@ def _world_error(joints, frames):
     want = [(_rotation_only(f), om.MVector(f[12], f[13], f[14])) for f in frames]
     bones = [(b[1] - a[1]).length() for a, b in zip(want, want[1:])]
     bone = (sum(bones) / max(len(bones), 1)) or 1.0
+    read = _reader(joints, read)
 
     def error():
         out = []
-        for joint, (rot, point) in zip(joints, want):
-            have = _world(joint)
+        for have, (rot, point) in zip(read(), want):
             out += _rotation_vector(rot * _rotation_only(have).inverse())
             out += [(have[12] - point.x) / bone, (have[13] - point.y) / bone,
                     (have[14] - point.z) / bone]

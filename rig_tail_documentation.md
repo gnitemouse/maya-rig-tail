@@ -1288,6 +1288,22 @@ which turns FK's root, is solved for the root's orientation exactly. A twist
 the IK family left on that control, as an FK → IK → FK round trip does,
 therefore cannot turn the whole tail away from the pose.
 
+The trials run on a Python model of the chain, not on the rig. A layout fit
+takes about 1,500 trials. Evaluated on the rig, each cost a `setAttr` per
+control channel and a pull of every joint: 16 s on a 50-joint tail in
+mayapy, and more in a dressed scene, where every write dirties everything
+under the chain. Only the variable FK controls' rotate, position and falloff
+change during a fit, and they reach the joints through a few math nodes on
+the SDK groups' rotate channels. `_VariableFk` follows those connections
+back from each SDK group once and compiles them into closures; the rest of
+the chain is constant local matrices. The same fit then takes about 4 s, and
+the time no longer depends on the scene. The answer is written to the rig
+once. The model must reproduce the rig's current pose to 1e-5 before it is
+used. A node type it does not evaluate, an SDK group with pivots, or a
+mismatch sends the fit back to the rig; the reason is in
+`_VariableFk.refused`. Should the rig land further off than the model
+predicted, a short polish on the rig follows.
+
 FK stretches every bone alike and never moves its root. The target is
 therefore the captured pose rebuilt at FK's own bone lengths, once the dial
 has set them: every joint's orientation kept, each placed off its parent

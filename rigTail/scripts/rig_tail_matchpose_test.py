@@ -602,7 +602,8 @@ def test_variable_fk(seeds=FIT_SEEDS):
 
     Each is run with the layout kept (rotation only, the default) and
     with fit_layout, which may slide the controls and widen their reach.
-    Every case must also leave the FK chain the length of the pose.
+    Every case must also leave the FK chain the length of the pose, and fit
+    on the Python model of the chain rather than falling back to the rig.
     '''
     matcher = _matcher()
     print('\n=== VARIABLE FK ===')
@@ -632,6 +633,9 @@ def test_variable_fk(seeds=FIT_SEEDS):
         start = time.perf_counter()
         matcher.match_and_switch(rig, 'fk', fit_layout=layout)
         took = time.perf_counter() - start
+        # The fit runs on the Python model of the chain; falling back to the
+        # rig still lands, but many times slower, so it is a failure here
+        refused = getattr(getattr(matcher, '_VariableFk', None), 'refused', '')
         rt_fixture.evaluate()
         after = _frames(rig)
         pos = _max_distance(before, after)
@@ -641,12 +645,14 @@ def test_variable_fk(seeds=FIT_SEEDS):
         ok = (pos <= pos_max * length and bend <= bend_max and twist <= twist_max
               and abs(stretch) <= VAR_FK_LENGTH
               and rig.mode() == rig.mode_index('fk')
-              and (pos < raw_pos or raw_pos <= REST_POS))
+              and (pos < raw_pos or raw_pos <= REST_POS)
+              and not refused)
         fails += not ok
         print(f'  {"ok" if ok else "x "} {label:<10} {seed}  '
               f'{"layout" if layout else "rotate":<6}  pos {pos / length:6.2%}  '
               f'bend {bend:5.2f}  twist {twist:5.2f}  length {stretch:+.1e}  '
-              f'(raw {raw_pos / length:6.2%}, {raw[0]:5.1f})  {took:.2f}s')
+              f'(raw {raw_pos / length:6.2%}, {raw[0]:5.1f})  {took:.2f}s'
+              + (f'  MODEL REFUSED: {refused}' if refused else ''))
 
     def rest(_seed):
         rig.set_mode('ik')
