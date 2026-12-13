@@ -15,10 +15,11 @@ the scene as it is.
     Select All, Select Base and Active Mode are exclusive toggles over the
     picked tails; Active Mode follows a mode switch, and another selection
     turns a toggle off.
-    A Match Pose to button switches the picked tails holding the joints,
-    and is off for the mode they are in; a Switch Mode to button matches
-    or not as the checkbox says. The current mode's button and rows are
-    marked.
+    A Match Pose to button poses the current mode's controls to another
+    mode's pose without switching, and is off for the mode the tails are
+    in; a Switch Mode to button matches or not as the checkbox says, off
+    by default. The current mode's button and rows are marked.
+    With no tail picked, only Tails shows.
     Reset, Mirror, Flip and Key act on the selected controls of the picked
     tails, or on the picked tails when none of theirs is selected.
     A space combo switches its control, holding it, and shows the space
@@ -167,6 +168,12 @@ def _same(a, b):
     return set(cmds.ls(a, uuid=True) or []) == set(cmds.ls(b, uuid=True) or [])
 
 
+def _channels(ctrls):
+    '''Every control's translate and rotate, rounded against float noise.'''
+    return [tuple(round(v, 6) for v in cmds.getAttr(f'{c}.translate')[0]
+                  + cmds.getAttr(f'{c}.rotate')[0]) for c in ctrls]
+
+
 # TESTS ================================================================
 
 def test_tails(force=False):
@@ -208,6 +215,9 @@ def test_picking_tails(force=False):
         c.check('Select All picks every tail', len(picker.tails()) == len(rigs))
         picker.tail_list.clearSelection()
         c.check('Select None picks none', not picker.tails() and picker.rig is None)
+        c.check('and hides every panel but Tails',
+                all(box.isHidden() for box in (picker.controls_box, picker.pose_box,
+                                               picker.modes_box, picker.spaces_box)))
         picker.reset()
         c.check('and an action then asks for a tail',
                 'pick a tail' in picker.status.text(), picker.status.text())
@@ -218,6 +228,8 @@ def test_picking_tails(force=False):
         c.check('Get from Selected picks the tails of the selected controls',
                 set(picker.tails()) == {left, right}, str(picker.tails()))
         c.check('and shows the first selected', picker.rig == right, str(picker.rig))
+        c.check('with its panels', not picker.controls_box.isHidden()
+                and not picker.pose_box.isHidden())
         cmds.select(left.cog)
         picker.get_from_selected()
         c.check('the cog names no tail', set(picker.tails()) == {left, right})
@@ -297,38 +309,53 @@ def test_modes(force=False):
         picker, rigs = _picker(force)
         rig = rigs['C_tail']
         _show(picker, rig)
-        rig.set_mode('SplineIK')
+        rig.set_mode('Float')
         rt_pose_test.pose_tail(rig, 4)
         rt_fixture.evaluate()
         picker.sync()
         c.check('the current mode is marked',
-                picker._modes['SplineIK'].styleSheet() == rt_picker.MODE_ACTIVE_STYLE)
+                picker._modes['Float'].styleSheet() == rt_picker.MODE_ACTIVE_STYLE)
         rows = {label.text(): label.styleSheet() == rt_picker.ROW_ACTIVE_STYLE
                 for label, _kind in picker._rows}
-        c.check('and its rows', rows.get('Spline') and rows.get('Up vec')
-                and not rows.get('Float'), str(rows))
-
+        c.check('and its rows', rows.get('Float') and rows.get('Up vec')
+                and not rows.get('Spline'), str(rows))
         c.check("the current mode's Match Pose to is off",
-                not picker._match_modes['SplineIK'].isEnabled()
-                and picker._match_modes['Float'].isEnabled())
-
-        before = rt_fixture.bn_matrices(rig)
-        picker._match_modes['Float'].click()
-        c.check('Match Pose to switches', rig.mode() == rig.mode_index('Float'))
-        moved = _joints_moved(rig, before)
-        c.check('and holds the joints', moved < POS_TOL, f'{moved:.2e}')
-        c.check('the marks follow',
-                picker._modes['Float'].styleSheet() == rt_picker.MODE_ACTIVE_STYLE)
-        c.check('and its Match Pose to turns off',
                 not picker._match_modes['Float'].isEnabled()
-                and picker._match_modes['SplineIK'].isEnabled())
+                and picker._match_modes['IK'].isEnabled())
 
+        # Where IK's controls would put the joints
+        rig.set_mode('IK')
+        rt_fixture.evaluate()
+        want = rt_fixture.bn_matrices(rig)
+        rig.set_mode('Float')
+        rt_fixture.evaluate()
+        ik_before = _channels(rig.ik_ctrls)
+        float_before = _channels(rig.float_ctrls)
+        picker._match_modes['IK'].click()
+        c.check('Match Pose to stays in the mode', rig.mode() == rig.mode_index('Float'))
+        c.check("and poses the current mode's controls",
+                _channels(rig.float_ctrls) != float_before)
+        c.check("leaving the other mode's alone", _channels(rig.ik_ctrls) == ik_before)
+        # Before anything changes the time, which is an undo step of its own
+        cmds.undo()
+        c.check('one undo puts the controls back',
+                _channels(rig.float_ctrls) == float_before
+                and rig.mode() == rig.mode_index('Float'))
+        cmds.redo()
+        moved = _joints_moved(rig, want)
+        c.check("the joints take the other mode's pose", moved < POS_TOL, f'{moved:.2e}')
+
+        c.check('Match pose when switching is off by default',
+                not picker.chk_match.isChecked())
         picker.chk_match.setChecked(True)
         before = rt_fixture.bn_matrices(rig)
         picker._modes['SplineIK'].click()
         c.check('Switch Mode to matches with the box on',
                 rig.mode() == rig.mode_index('SplineIK')
                 and _joints_moved(rig, before) < POS_TOL)
+        c.check('the marks follow',
+                picker._modes['SplineIK'].styleSheet() == rt_picker.MODE_ACTIVE_STYLE
+                and not picker._match_modes['SplineIK'].isEnabled())
 
         picker.chk_match.setChecked(False)
         rt_pose_test.pose_tail(rig, 5)

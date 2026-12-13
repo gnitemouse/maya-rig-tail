@@ -24,8 +24,8 @@ import maya.mel as mel
 MODULE_NAME = 'rigTail'
 MOD_FILE = MODULE_NAME + '.mod'
 MANIFEST_FILE = MODULE_NAME + '.install.json'
-SHELF_LABELS = ('ChainBuild', 'TailSetup', 'TailBuild', 'TailPicker',
-                'TailReload')
+SHELF_LABELS = ('ChainBuild', 'TailSetup', 'TailBuild', 'TailReload',
+                'TailPicker')
 
 TOOL_DIR_RE = re.compile(r'^TOOL_DIR\s*=\s*r?[\'"](.+?)[\'"]\s*$', re.M)
 
@@ -201,6 +201,9 @@ def _deactivate_session(module_dirs, tool_dirs):
 
 def onMayaDroppedPythonFile(*args):
     '''Entry point Maya calls when this file is dropped into the viewport.'''
+    # Maya hands a second drop the module cached by the first: leave the
+    # cache so the next drop reads this file again (see install.py)
+    sys.modules.pop(__name__, None)
     modules_dir = os.path.join(cmds.internalVar(userAppDir=True), 'modules')
 
     try:

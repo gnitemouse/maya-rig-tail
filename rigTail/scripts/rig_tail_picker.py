@@ -24,24 +24,29 @@ THE PICKED TAILS
 THE WINDOW, TOP TO BOTTOM
 
     Tails: every tail in the scene, with Refresh, Select All, Select None
-    and Get from Selected. The first tail picked fills the panels below.
+    and Get from Selected. The first tail picked fills the panels below,
+    which hide while no tail is picked.
 
     Controls: a button per control of the first picked tail, a row per
     kind. A click selects, Shift toggles, Ctrl deselects, as in the
     viewport; a row's label picks the whole row. Buttons light up with the
     scene's selection, and the rows the current mode poses are marked.
-    Select All, Select Base and Active Mode are toggles, one on at a time,
+    All Controls, Base Control and Active Mode are toggles, one on at a time,
     that keep those controls of every picked tail selected: across a mode
     switch (Active Mode selects the new mode's) and a change of the tails
     picked. Selecting anything else turns the toggle off; turning it off
     deselects its controls.
 
-    Modes: Switch Mode to, a button per mode, the current one marked;
-    matched when 'Match pose when switching' is on, the raw switch the
-    channel box makes when it is off. Match Pose to always matches
-    (match_and_switch), and a button is off where there is nothing to
-    match: every picked tail already in that mode, or no direction to it
-    supported. Its tooltips say when a direction is fitted, not exact.
+    Modes: Switch Mode to, a button per mode, the current one marked; the
+    raw switch the channel box makes, or with 'Match pose when switching'
+    on (off by default, since a match takes time) match_and_switch, which
+    poses the new mode to hold the pose. Match Pose to goes the other
+    way and does not switch: it poses the current mode's controls to the
+    pose another mode's controls hold (switching raw to that mode, then
+    matching back). A button is off where there is nothing to match: every
+    picked tail already in that mode, or the direction not supported. Its
+    tooltips say when a direction is fitted, not exact. While a match runs
+    the status line says so.
 
     Pose: Reset, Mirror, Flip, Key, on the selected controls of the picked
     tails; with none of theirs selected, on the picked tails whole.
@@ -58,6 +63,8 @@ Usage:
     import rig_tail_picker
     rig_tail_picker.show_ui()
 '''
+
+from contextlib import contextmanager
 
 import maya.cmds as cmds
 from rig_tail_qt import QtWidgets, QtCore, wrapInstance
@@ -76,8 +83,8 @@ TAIL_ROWS_MIN = 4
 TAIL_ROWS_MAX = 6
 ROW_LABEL_WIDTH = 90
 # The selection toggles under Controls, as rt_pose.controls names them
-TOGGLES = (('Select All', 'all', 'every control of the picked tails'),
-           ('Select Base', 'base', "the picked tails' base controls"),
+TOGGLES = (('All Controls', 'all', 'every control of the picked tails'),
+           ('Base Control', 'base', "the picked tails' base controls"),
            ('Active Mode', 'active', "the controls the picked tails' current "
                                      'mode poses'))
 
@@ -284,10 +291,22 @@ class TailPicker(QtWidgets.QDialog):
         layout.setSpacing(8)
         layout.setContentsMargins(12, 10, 12, 10)
 
+        # Title and descriptor as one heading, as in the other tools
+        heading = QtWidgets.QVBoxLayout()
+        heading.setSpacing(2)
         title = QtWidgets.QLabel('TAIL PICKER')
         title.setStyleSheet('font-size: 18px; font-weight: bold; color: #FFFFFF;')
         title.setAlignment(QtCore.Qt.AlignCenter)
-        layout.addWidget(title)
+        heading.addWidget(title)
+        subtitle = QtWidgets.QLabel('Select, pose, match and switch the built tails')
+        subtitle.setStyleSheet('font-size: 10px; color: #999999;')
+        subtitle.setAlignment(QtCore.Qt.AlignCenter)
+        heading.addWidget(subtitle)
+        layout.addLayout(heading)
+        author = QtWidgets.QLabel('author Daisy Jane @gnitemouse')
+        author.setStyleSheet('font-size: 10px; font-weight: normal; color: #4A90E2;')
+        author.setAlignment(QtCore.Qt.AlignRight)
+        layout.addWidget(author)
 
         tails = _group_box('Tails')
         grid = QtWidgets.QGridLayout(tails)
@@ -340,11 +359,12 @@ class TailPicker(QtWidgets.QDialog):
         self.modes_layout = QtWidgets.QHBoxLayout()
         self.match_layout = QtWidgets.QHBoxLayout()
         for text, tip, lay in (
-                ('Switch Mode to', "Switch the picked tails' mode, matching "
-                 "the pose when 'Match pose when switching' is on",
+                ('Switch Mode to', "Switch the picked tails' mode; with "
+                 "'Match pose when switching' on, the new mode holds the pose",
                  self.modes_layout),
-                ('Match Pose to', "Pose the new mode's controls to hold the "
-                 'current pose, then switch', self.match_layout)):
+                ('Match Pose to', "Pose the current mode's controls to the "
+                 "pose another mode's controls hold, staying in the current "
+                 'mode', self.match_layout)):
             row = QtWidgets.QHBoxLayout()
             label = QtWidgets.QLabel(text)
             label.setStyleSheet('color: #999999;')
@@ -354,15 +374,18 @@ class TailPicker(QtWidgets.QDialog):
             row.addLayout(lay)
             box.addLayout(row)
         self.chk_match = QtWidgets.QCheckBox('Match pose when switching')
-        self.chk_match.setChecked(True)
+        # Off: a match takes a moment, a fit out of FK several seconds
+        self.chk_match.setChecked(False)
         self.chk_match.setToolTip(
-            'On: Switch Mode to holds the pose, as Match Pose to does. Off: '
-            'it is the raw switch, as the channel box does it')
+            "On: Switch Mode to poses the new mode's controls to hold the "
+            'pose, then switches. Off: the raw switch, as the channel box '
+            'does it')
         box.addWidget(self.chk_match)
         self.modes_box = modes
         layout.addWidget(modes)
 
         pose = _group_box('Pose')
+        self.pose_box = pose
         row = QtWidgets.QHBoxLayout(pose)
         for text, fn, tip in (
                 ('Reset', self.reset, 'Every channel back to its default'),
@@ -396,13 +419,17 @@ class TailPicker(QtWidgets.QDialog):
         self._modes, self._match_modes = {}, {}
         self._shown_mode = None
         rig = self.rig
+        # With no tail picked there is nothing to act on: only Tails shows
+        self.controls_box.setVisible(rig is not None)
+        self.pose_box.setVisible(rig is not None)
         self.modes_box.setVisible(bool(rig and rig.modes))
         self.spaces_box.setVisible(bool(rig and rig.space_ctrls))
+        notes = ('Pick a tail under Tails', 'No tail in the scene')
         if rig is None:
-            self.controls_box.setTitle('Controls')
-            self.rows_layout.addWidget(QtWidgets.QLabel(
-                'No tail picked' if self.tail_list.count() else 'No tail in the scene'))
+            self.status.setText(notes[0] if self.tail_list.count() else notes[1])
             return
+        if self.status.text() in notes:
+            self.status.setText('')
         self.controls_box.setTitle(f'Controls: {rig.rigname}')
         self._fk_upvec = rig.root_turn_ctrl is not None
 
@@ -426,15 +453,16 @@ class TailPicker(QtWidgets.QDialog):
             self.rows_layout.addLayout(row)
             self._rows.append((label, kind))
 
-        # Switch Mode to follows the checkbox; Match Pose to always matches
-        for match, lay, buttons in ((None, self.modes_layout, self._modes),
-                                    (True, self.match_layout, self._match_modes)):
-            for mode in rig.modes:
-                button = _button(mode)
-                button.clicked.connect(
-                    lambda _=False, m=mode, x=match: self.switch_mode(m, match=x))
-                lay.addWidget(button)
-                buttons[mode] = button
+        # Switch Mode to follows the checkbox; Match Pose to stays in the mode
+        for mode in rig.modes:
+            button = _button(mode)
+            button.clicked.connect(lambda _=False, m=mode: self.switch_mode(m))
+            self.modes_layout.addWidget(button)
+            self._modes[mode] = button
+            button = _button(mode)
+            button.clicked.connect(lambda _=False, m=mode: self.match_pose(m))
+            self.match_layout.addWidget(button)
+            self._match_modes[mode] = button
 
         for ctrl in rig.space_ctrls:
             combo = QtWidgets.QComboBox()
@@ -567,23 +595,36 @@ class TailPicker(QtWidgets.QDialog):
             switch.setToolTip(f'{mode} is the current mode' if current else
                               f"Switch to {mode}; matched when 'Match pose "
                               "when switching' is on")
-            checks = {}
-            for rig in tails:
-                try:
-                    if rig.mode() != rig.mode_index(mode):
-                        checks[rig] = rt_matchpose.can_match(rig, mode)
-                except ValueError:
-                    continue
+            checks = {rig: self._can_match_from(rig, mode) for rig in tails}
+            checks = {rig: check for rig, check in checks.items() if check}
             match.setEnabled(any(ok for ok, _exact, _why in checks.values()))
             if self.rig in checks:
+                here = self.rig.modes[index]
                 ok, exact, why = checks[self.rig]
-                match.setToolTip(f'Switch to {mode}, holding the pose' + (
-                    '' if ok and exact else f' ({"fitted" if ok else "no match"}: {why})'))
+                match.setToolTip(
+                    f"Pose {here}'s controls to {mode}'s pose, staying in {here}"
+                    + ('' if ok and exact else
+                       f' ({"fitted" if ok else "no match"}: {why})'))
             elif checks:
-                match.setToolTip(f'Switch the other picked tails to {mode}, '
-                                 'holding the pose')
+                match.setToolTip(f"Pose the other picked tails' controls to "
+                                 f"{mode}'s pose, staying in their modes")
             else:
                 match.setToolTip(f'The picked tails are in {mode}')
+
+    @staticmethod
+    def _can_match_from(rig, mode):
+        '''
+        can_match for posing rig's current mode to mode's pose; None when
+        rig is already in mode or has no such mode.
+        '''
+        try:
+            source = rig.mode_index(mode)
+        except ValueError:
+            return None
+        current = rig.mode()
+        if current is None or current == source:
+            return None
+        return rt_matchpose.can_match(rig, current, source=source)
 
     def sync_selection(self):
         selected = _uuids(cmds.ls(sl=True))
@@ -689,9 +730,12 @@ class TailPicker(QtWidgets.QDialog):
             match = self.chk_match.isChecked()
         tails = self._picked(mode)
         done = []
-        with rt_matchpose.undo_chunk('rigTail picker switch'):
+        # A tail switched along with an earlier one, by a switch they share
+        # (the cog's ALL), is not matched a second time
+        handled = set()
+        with rt_matchpose.undo_chunk('rigTail picker switch'), self._busy():
             for rig in tails:
-                if not rig.modes:
+                if not rig.modes or rig.rigname in handled:
                     continue
                 if not match:
                     ok = self._run(f'{rig.rigname}: {mode}', rig.set_mode, mode)
@@ -704,8 +748,11 @@ class TailPicker(QtWidgets.QDialog):
                     if not supported:
                         self._report(f'{rig.rigname}: cannot match to {mode}: {why}', warn=True)
                         continue
+                    self._working(f'Matching {rig.rigname} to {mode}...')
                     ok = self._run(f'{rig.rigname}: {mode}',
                                    rt_matchpose.match_and_switch, rig, mode)
+                    if isinstance(ok, dict):
+                        handled.update(ok)
                 if ok is not None:
                     done.append(rig.rigname)
             # Active Mode now selects the new mode's controls
@@ -714,6 +761,80 @@ class TailPicker(QtWidgets.QDialog):
         self.sync()
         if done:
             self._report(f"{mode}{' matched' if match else ''}: {', '.join(done)}")
+
+    def match_pose(self, mode):
+        '''
+        Pose each picked tail's current mode to the pose mode's controls
+        hold, staying in the current mode, as one undo step.
+
+        The tail is switched raw to mode, so the joints take mode's pose,
+        then matched back into its own mode (match_and_switch), which poses
+        the current mode's controls to hold that pose. mode's own controls
+        are not written; controls the two modes share (the up-vectors
+        within the IK modes, the up-vector base and the stretch dial into
+        FK) are, as any match writes them.
+        '''
+        tails = self._picked(f'Match Pose to {mode}')
+        done, handled = [], set()
+        with rt_matchpose.undo_chunk('rigTail picker match pose'), self._busy():
+            for rig in tails:
+                if not rig.modes or rig.rigname in handled:
+                    continue
+                check = self._can_match_from(rig, mode)
+                if check is None:
+                    continue
+                current = rig.modes[rig.mode()]
+                ok, _exact, why = check
+                if not ok:
+                    self._report(f'{rig.rigname}: cannot match {current} to '
+                                 f'{mode}: {why}', warn=True)
+                    continue
+                self._working(f'Matching {rig.rigname} {current} to {mode}...')
+                out = self._run(f'{rig.rigname}: {current} matched to {mode}',
+                                self._match_from, rig, mode)
+                if isinstance(out, dict):
+                    handled.update(out)
+                    done.append(rig.rigname)
+            if done and self._toggle:
+                self._select_toggle(self._toggle)
+        self.sync()
+        if done:
+            self._report(f"Matched to {mode}: {', '.join(done)}")
+        elif tails and not handled:
+            self._report(f'Match Pose to {mode}: nothing to match')
+
+    @staticmethod
+    def _match_from(rig, mode):
+        '''Switch raw to mode, then match back into the current mode.'''
+        current = rig.mode()
+        rig.set_mode(mode)
+        try:
+            return rt_matchpose.match_and_switch(rig, current)
+        except Exception:
+            # Back to where the tail was, so a refusal leaves it in its mode
+            rig.set_mode(current)
+            raise
+
+    @contextmanager
+    def _busy(self):
+        '''A wait cursor while a switch or match runs.'''
+        try:
+            cmds.waitCursor(state=True)
+        except RuntimeError:
+            pass
+        try:
+            yield
+        finally:
+            try:
+                if cmds.waitCursor(q=True, state=True):
+                    cmds.waitCursor(state=False)
+            except RuntimeError:
+                pass
+
+    def _working(self, text):
+        '''Show text in the status line now, before a slow call blocks.'''
+        self.status.setText(text)
+        self.status.repaint()
 
     def _pose_target(self, label):
         '''

@@ -317,10 +317,11 @@ taper.
 Launch from the **TailPicker** shelf button or `rig_tail_picker.show_ui()`.
 It is the animator's window for the tails picked in its list (**Get from
 Selected** picks the tails of the selected controls): a button per control
-that lights with the scene's selection, **Select All**, **Select Base** and
-**Active Mode** toggles, the mode switch (**Switch Mode to**, and **Match
-Pose to**, which holds the pose), **Reset**, **Mirror**, **Flip** and
-**Key**, and a space menu for each space control.
+that lights with the scene's selection, **All Controls**, **Base Control**
+and **Active Mode** toggles, the mode switch (**Switch Mode to**), **Match
+Pose to**, which poses the current mode to another mode's pose without
+switching, **Reset**, **Mirror**, **Flip** and **Key**, and a space menu for
+each space control.
 Every action is one undo step and keys only what is already animated. The
 picker finds tails through their manifests, so it works on a referenced rig
 under any namespace.

@@ -747,6 +747,11 @@ def _add_shelf_buttons(icons_dir, tool_dir, selection):
 
 def onMayaDroppedPythonFile(*args):
     '''Entry point Maya calls when this file is dropped into the viewport.'''
+    # Maya loads a dropped file with importlib.import_module, which hands
+    # back the module cached by an earlier drop, so a second drop in the
+    # same session would run the old installer. Leaving the cache now
+    # makes the next drop read this file from disk again.
+    sys.modules.pop(__name__, None)
     src_dir = _source_dir()
     modules_dir = os.path.join(cmds.internalVar(userAppDir=True), 'modules')
 

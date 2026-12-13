@@ -1539,9 +1539,9 @@ so it works on referenced rigs under any namespace.
 
 | Panel | What it does |
 |-------|--------------|
-| Tails | Every tail in the scene, with Refresh, Select All, Select None and Get from Selected (the tails of the selected controls). The first picked fills the panels below; everything the window does acts on the picked tails only |
-| Controls | A button per control of the first picked tail, a row per kind. Click selects, Shift toggles, Ctrl deselects; a row's label picks the row. Buttons light with the scene's selection, and the current mode's rows are marked. Select All, Select Base and Active Mode are exclusive toggles that keep those controls of every picked tail selected, across a mode switch and a change of tails; another selection turns them off |
-| Modes | Switch Mode to, a button per mode, the current one marked, matched when *Match pose when switching* is on and raw when it is off. Match Pose to always calls `match_and_switch`, is off where no picked tail can be matched to that mode, and its tooltips say when a direction is fitted |
+| Tails | Every tail in the scene, with Refresh, Select All, Select None and Get from Selected (the tails of the selected controls). The first picked fills the panels below, which hide while none is picked; everything the window does acts on the picked tails only |
+| Controls | A button per control of the first picked tail, a row per kind. Click selects, Shift toggles, Ctrl deselects; a row's label picks the row. Buttons light with the scene's selection, and the current mode's rows are marked. All Controls, Base Control and Active Mode are exclusive toggles that keep those controls of every picked tail selected, across a mode switch and a change of tails; another selection turns them off |
+| Modes | Switch Mode to, a button per mode, the current one marked: the raw switch, or `match_and_switch` with *Match pose when switching* on (off by default, since a match takes time). Match Pose to does not switch: it poses the current mode's controls to the pose another mode's controls hold, by a raw switch to that mode and `match_and_switch` back. A button is off where no picked tail can be matched from that mode, and its tooltips say when a direction is fitted. The status line says what is being matched while it runs |
 | Pose | Reset, Mirror, Flip and Key on the selected controls of the picked tails, or on the picked tails whole when none of theirs is selected |
 | Spaces | Each space control's space; picking one calls `switch_space` |
 
