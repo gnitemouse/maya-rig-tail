@@ -1538,7 +1538,7 @@ so it works on referenced rigs under any namespace.
 |-------|--------------|
 | Tails | Every tail in the scene; the first picked fills the panels below, and Modes and Pose act on every one picked |
 | Controls | A button per control, a row per kind. Click selects, Shift toggles, Ctrl deselects; a row's label picks the row. Buttons light with the scene's selection, and the current mode's rows are marked. Select All and Active Mode pick the tail's controls |
-| Modes | A button per mode. With Match on, `match_and_switch`; the tooltip says when a direction is fitted. Off, the raw switch |
+| Modes | Two rows of a button per mode. Switch Mode is the raw switch; Match Pose to calls `match_and_switch`, and its tooltips say when a direction is fitted |
 | Pose | Reset, Mirror, Flip and Key on the selected controls, or on the picked tails when no control is selected |
 | Spaces | Each space control's space; picking one calls `switch_space` |
 

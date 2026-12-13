@@ -24,9 +24,9 @@ THE WINDOW, TOP TO BOTTOM
     the current mode poses are marked. Select All and Active Mode pick the
     tail's controls, every one or the current mode's.
 
-    Modes: a button per mode. With Match on, the switch holds the pose
-    (match_and_switch), and the tooltip says when a direction is fitted
-    rather than exact; off, it is the raw switch the channel box makes.
+    Modes: two rows of a button per mode. Switch Mode is the raw switch
+    the channel box makes; Match Pose to holds the pose (match_and_switch),
+    and its tooltips say when a direction is fitted rather than exact.
 
     Pose: Reset, Mirror, Flip, Key, on the selected controls; with no
     control of a tail selected, on the picked tails whole.
@@ -56,6 +56,11 @@ SPLINE_LABELS = ['Bot', 'Bot s', 'Mid', 'Top s', 'Top', 'Mid rot']
 UPVEC_LABELS = ['Base', 'End']
 ROW_COLUMNS = 8
 IK_FAMILY = ('spline', 'ik', 'float')
+# The tail list grows with the scene's tails between these, then scrolls:
+# a rig with a dozen tails (a squid's arms) fits without scrolling
+TAIL_ROWS_MIN = 4
+TAIL_ROWS_MAX = 12
+ROW_LABEL_WIDTH = 90
 
 ACCENT = '#4A90E2'
 ACTIVE = '#6B7A45'
@@ -224,7 +229,6 @@ class TailPicker(QtWidgets.QDialog):
         self.tail_list = QtWidgets.QListWidget()
         self.tail_list.setStyleSheet(LIST_STYLE)
         self.tail_list.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
-        self.tail_list.setMaximumHeight(84)
         self.tail_list.itemSelectionChanged.connect(self._tail_picked)
         row.addWidget(self.tail_list)
         refresh = _button('Refresh', 'Find the tails in the scene again')
@@ -249,13 +253,22 @@ class TailPicker(QtWidgets.QDialog):
 
         modes = _group_box('Modes')
         box = QtWidgets.QVBoxLayout(modes)
+        box.setSpacing(4)
         self.modes_layout = QtWidgets.QHBoxLayout()
-        box.addLayout(self.modes_layout)
-        self.chk_match = QtWidgets.QCheckBox('Match pose when switching')
-        self.chk_match.setChecked(True)
-        self.chk_match.setToolTip('On: the switch holds the pose. Off: the raw '
-                                  'switch, as the channel box does it')
-        box.addWidget(self.chk_match)
+        self.match_layout = QtWidgets.QHBoxLayout()
+        for text, tip, lay in (
+                ('Switch Mode', 'Switch without matching, as the channel box '
+                 "does: the tail jumps to the new mode's controls", self.modes_layout),
+                ('Match Pose to', "Pose the new mode's controls to hold the "
+                 'current pose, then switch', self.match_layout)):
+            row = QtWidgets.QHBoxLayout()
+            label = QtWidgets.QLabel(text)
+            label.setStyleSheet('color: #999999;')
+            label.setToolTip(tip)
+            label.setFixedWidth(ROW_LABEL_WIDTH)
+            row.addWidget(label)
+            row.addLayout(lay)
+            box.addLayout(row)
         self.modes_box = modes
         layout.addWidget(modes)
 
@@ -285,9 +298,11 @@ class TailPicker(QtWidgets.QDialog):
 
     def _fill(self):
         '''Rebuild the control, mode and space panels for self.rig.'''
-        for lay in (self.rows_layout, self.modes_layout, self.spaces_layout):
+        for lay in (self.rows_layout, self.modes_layout, self.match_layout,
+                    self.spaces_layout):
             _clear(lay)
-        self._buttons, self._rows, self._modes, self._combos = {}, [], {}, {}
+        self._buttons, self._rows, self._combos = {}, [], {}
+        self._modes, self._match_modes = {}, {}
         self._shown_mode = None
         rig = self.rig
         self.modes_box.setVisible(bool(rig and rig.modes))
@@ -299,7 +314,7 @@ class TailPicker(QtWidgets.QDialog):
         for name, kind, ctrls, labels in self._control_rows(rig):
             row = QtWidgets.QHBoxLayout()
             label = _button(name, f'Pick every {name} control', ROW_STYLE)
-            label.setFixedWidth(70)
+            label.setFixedWidth(ROW_LABEL_WIDTH)
             label.clicked.connect(lambda _=False, c=list(ctrls): self._clicked(c))
             row.addWidget(label, 0, QtCore.Qt.AlignTop)
             grid = QtWidgets.QGridLayout()
@@ -316,11 +331,14 @@ class TailPicker(QtWidgets.QDialog):
             self.rows_layout.addLayout(row)
             self._rows.append((label, kind))
 
-        for mode in rig.modes:
-            button = _button(mode)
-            button.clicked.connect(lambda _=False, m=mode: self.switch_mode(m))
-            self.modes_layout.addWidget(button)
-            self._modes[mode] = button
+        for match, lay, buttons in ((False, self.modes_layout, self._modes),
+                                    (True, self.match_layout, self._match_modes)):
+            for mode in rig.modes:
+                button = _button(mode)
+                button.clicked.connect(
+                    lambda _=False, m=mode, x=match: self.switch_mode(m, match=x))
+                lay.addWidget(button)
+                buttons[mode] = button
 
         for ctrl in rig.space_ctrls:
             combo = QtWidgets.QComboBox()
@@ -368,7 +386,19 @@ class TailPicker(QtWidgets.QDialog):
         if not self.tail_list.selectedItems() and self.tail_list.count():
             self.tail_list.item(0).setSelected(True)
         self.tail_list.blockSignals(False)
+        self._fit_tail_list()
         self._tail_picked()
+
+    def _fit_tail_list(self):
+        '''Show every tail, between TAIL_ROWS_MIN and TAIL_ROWS_MAX rows.'''
+        lst = self.tail_list
+        # An empty list has no row to measure, so measure a font line
+        row = lst.sizeHintForRow(0) if lst.count() else -1
+        if row <= 0:
+            row = lst.fontMetrics().height() + 4
+        rows = max(TAIL_ROWS_MIN, min(TAIL_ROWS_MAX, lst.count()))
+        # The style sheet's padding and border, and the frame, around the rows
+        lst.setFixedHeight(rows * row + 2 * lst.frameWidth() + 8)
 
     def _tail_picked(self):
         items = self.tail_list.selectedItems()
@@ -412,13 +442,20 @@ class TailPicker(QtWidgets.QDialog):
         for label, row_kind in self._rows:
             on = row_kind == kind or (row_kind == 'upvec' and kind in IK_FAMILY)
             label.setStyleSheet(ROW_ACTIVE_STYLE if on else ROW_STYLE)
-        for i, (mode, button) in enumerate(self._modes.items()):
-            button.setStyleSheet(MODE_ACTIVE_STYLE if i == index else BUTTON_STYLE)
-            if i == index:
-                button.setToolTip(f'{mode} is the current mode')
-            else:
-                ok, exact, why = rt_matchpose.can_match(self.rig, mode)
-                button.setToolTip(f'Switch to {mode}' + (
+        for i, mode in enumerate(self._modes):
+            current = i == index
+            for button in (self._modes[mode], self._match_modes[mode]):
+                button.setStyleSheet(MODE_ACTIVE_STYLE if current else BUTTON_STYLE)
+            if current:
+                self._modes[mode].setToolTip(f'{mode} is the current mode')
+                self._match_modes[mode].setToolTip(f'{mode} is the current mode')
+                continue
+            self._modes[mode].setToolTip(
+                f'Switch to {mode} without matching: the tail jumps to '
+                f"{mode}'s controls where they are")
+            ok, exact, why = rt_matchpose.can_match(self.rig, mode)
+            self._match_modes[mode].setToolTip(
+                f'Switch to {mode}, holding the pose' + (
                     '' if ok and exact else f' ({"fitted" if ok else "no match"}: {why})'))
 
     def sync_selection(self):
@@ -451,9 +488,8 @@ class TailPicker(QtWidgets.QDialog):
     def select_mode(self, mode):
         self._run('Select', rt_pose.select, self.tails(), mode=mode)
 
-    def switch_mode(self, mode):
-        '''Switch every picked tail, matching the pose when Match is on.'''
-        match = self.chk_match.isChecked()
+    def switch_mode(self, mode, match=True):
+        '''Switch every picked tail: matched (match_and_switch) or raw.'''
         done = []
         for rig in self.tails():
             if not rig.modes:

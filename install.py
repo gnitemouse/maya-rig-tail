@@ -6,7 +6,7 @@ Install Rig Tail as a Maya module and add shelf launchers.
 
 Drag this file into Maya, choose an install location, and tick the shelf
 buttons you want. The Tail Builder is always installed; the Joint Chain
-Builder, Tail Setup, Tail Picker and Tail Reload launchers are optional.
+Builder, Tail Setup, Tail Reload and Tail Picker launchers are optional.
 Installing to a folder copies only the files the ticked buttons need -- running in place
 copies nothing at all. The module registration and install manifest are
 written under ~/Documents/maya/modules/. Reinstalling updates files in place.
@@ -46,7 +46,8 @@ SETUP = 'setup'
 BUILD = 'build'
 PICKER = 'picker'
 RELOAD = 'reload'
-COMPONENTS = (CHAIN, SETUP, BUILD, PICKER, RELOAD)
+# Shelf order, dialog order and the order of the dialog's result flags
+COMPONENTS = (CHAIN, SETUP, BUILD, RELOAD, PICKER)
 
 TOOL_NAMES = {
     CHAIN: 'ChainBuild',
@@ -522,11 +523,11 @@ def _choose_destination(src_dir, modules_dir):
             label="- 'Tail Builder' builds the rig, and is always installed.",
             align='left')
         cmds.text(
-            label="- 'Tail Picker' is the animator's window for a built tail.",
-            align='left')
-        cmds.text(
             label="- 'Tail Reload' reloads all modules and binds them in the "
                   'Script Editor.',
+            align='left')
+        cmds.text(
+            label="- 'Tail Picker' is the animator's window for a built tail.",
             align='left')
         cmds.separator(style='in', height=10)
 
@@ -538,8 +539,8 @@ def _choose_destination(src_dir, modules_dir):
         # as an option that went missing
         boxes[BUILD] = cmds.checkBox(
             label='Tail Builder', value=True, enable=False)
-        boxes[PICKER] = cmds.checkBox(label='Tail Picker', value=True)
         boxes[RELOAD] = cmds.checkBox(label='Tail Reload', value=True)
+        boxes[PICKER] = cmds.checkBox(label='Tail Picker', value=True)
         cmds.separator(style='in', height=10)
         cmds.rowLayout(numberOfColumns=2, adjustableColumn=1,
                        columnAttach=(1, 'both', 0))

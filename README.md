@@ -30,8 +30,8 @@ package.
 | **Tail Build** | `TailBuild` | Build the rig | yes |
 | **Tail Setup** | `TailSetup` | Orient, mirror and roll the raw skeleton | optional |
 | **Joint Chain Build** | `ChainBuild` | Create a BN chain, or re-space one at a different joint count | optional |
-| **Tail Picker** | `TailPicker` | Select, pose, mode-switch and space-switch a built tail | optional |
 | **Tail Reload** | `TailReload` | Re-import the package after editing it | utility |
+| **Tail Picker** | `TailPicker` | Select, pose, mode-switch and space-switch a built tail | optional |
 
 The handover between them is the BN joint chain. Chain Build writes
 positions, Setup writes orientations, and Build reads both. None of them
@@ -316,7 +316,8 @@ taper.
 
 Launch from the **TailPicker** shelf button or `rig_tail_picker.show_ui()`.
 It is the animator's window for a built tail: a button per control that
-lights with the scene's selection, the mode switch with matching, **Reset**,
+lights with the scene's selection, the mode switch raw (**Switch Mode**) or
+holding the pose (**Match Pose to**), **Reset**,
 **Mirror**, **Flip** and **Key**, and a space menu for each space control.
 Every action is one undo step and keys only what is already animated. The
 picker finds tails through their manifests, so it works on a referenced rig

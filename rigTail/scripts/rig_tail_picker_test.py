@@ -10,8 +10,9 @@ the scene as it is.
     The tail list holds every tail, and the panels show the first.
     A control button selects its control; Shift toggles, Ctrl deselects,
     and the buttons light up with the selection made anywhere.
-    A mode button switches the picked tails, matched (the joints hold) or
-    raw; the current mode's button and rows are marked.
+    A Match Pose to button switches the picked tails holding the joints; a
+    Switch Mode button switches them raw. The current mode's buttons and
+    rows are marked.
     Reset, Mirror, Flip and Key act on the selected controls, or on the
     picked tails when no control is selected.
     A space combo switches its control, holding it, and shows the space
@@ -176,6 +177,11 @@ def test_tails(force=False):
                 sorted(picker._buttons) == sorted(shown.controls()),
                 f'{len(picker._buttons)} vs {len(shown.controls())}')
         c.check('a mode button per mode', list(picker._modes) == shown.modes)
+        c.check('and a match button per mode', list(picker._match_modes) == shown.modes)
+        lst = picker.tail_list
+        c.check('the list shows every tail without scrolling',
+                lst.height() >= lst.count() * lst.sizeHintForRow(0),
+                f'{lst.height()}px for {lst.count()} rows')
         c.check('a space combo per space control',
                 list(picker._combos) == shown.space_ctrls)
         _show(picker, rigs['L_tail'])
@@ -239,22 +245,27 @@ def test_modes(force=False):
         c.check('and its rows', rows.get('Spline') and rows.get('Up vec')
                 and not rows.get('Float'), str(rows))
 
+        c.check('in both rows',
+                picker._match_modes['SplineIK'].styleSheet() == rt_picker.MODE_ACTIVE_STYLE)
+
         before = rt_fixture.bn_matrices(rig)
-        picker.chk_match.setChecked(True)
-        picker.switch_mode('Float')
-        c.check('Match switches', rig.mode() == rig.mode_index('Float'))
+        picker._match_modes['Float'].click()
+        c.check('Match Pose to switches', rig.mode() == rig.mode_index('Float'))
         moved = _joints_moved(rig, before)
         c.check('and holds the joints', moved < POS_TOL, f'{moved:.2e}')
         c.check('the marks follow',
                 picker._modes['Float'].styleSheet() == rt_picker.MODE_ACTIVE_STYLE)
 
-        picker.chk_match.setChecked(False)
-        picker.switch_mode('SplineIK')
-        c.check('raw switches', rig.mode() == rig.mode_index('SplineIK'))
+        rt_pose_test.pose_tail(rig, 5)
+        rt_fixture.evaluate()
+        before = rt_fixture.bn_matrices(rig)
+        picker._modes['IK'].click()
+        c.check('Switch Mode switches', rig.mode() == rig.mode_index('IK'))
+        moved = _joints_moved(rig, before)
+        c.check('raw, so the joints jump', moved > POS_TOL, f'{moved:.2e}')
 
         _show(picker, rigs['L_tail'], rigs['R_tail'])
-        picker.chk_match.setChecked(True)
-        picker.switch_mode('IK')
+        picker.switch_mode('IK', match=True)
         c.check('every picked tail switches',
                 all(r.mode() == r.mode_index('IK') for r in (rigs['L_tail'], rigs['R_tail'])))
         picker.close()
