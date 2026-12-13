@@ -6,8 +6,8 @@ Install Rig Tail as a Maya module and add shelf launchers.
 
 Drag this file into Maya, choose an install location, and tick the shelf
 buttons you want. The Tail Builder is always installed; the Joint Chain
-Builder, Tail Setup and Tail Reload launchers are optional. Installing
-to a folder copies only the files the ticked buttons need -- running in place
+Builder, Tail Setup, Tail Picker and Tail Reload launchers are optional.
+Installing to a folder copies only the files the ticked buttons need -- running in place
 copies nothing at all. The module registration and install manifest are
 written under ~/Documents/maya/modules/. Reinstalling updates files in place.
 
@@ -39,17 +39,20 @@ SHELF_ICON_CHAIN = 'octopus_white.png'
 SHELF_ICON_SETUP = 'octopus_light_grey.png'
 SHELF_ICON_BUILD = 'octopus_dark_grey.png'
 SHELF_ICON_RELOAD = 'octopus_black.png'
+SHELF_ICON_PICKER = 'octopus_blue.png'
 
 CHAIN = 'chain'
 SETUP = 'setup'
 BUILD = 'build'
+PICKER = 'picker'
 RELOAD = 'reload'
-COMPONENTS = (CHAIN, SETUP, BUILD, RELOAD)
+COMPONENTS = (CHAIN, SETUP, BUILD, PICKER, RELOAD)
 
 TOOL_NAMES = {
     CHAIN: 'ChainBuild',
     SETUP: 'TailSetup',
     BUILD: 'TailBuild',
+    PICKER: 'TailPicker',
     RELOAD: 'TailReload',
 }
 
@@ -57,6 +60,7 @@ OVERLAY_LABELS = {
     CHAIN: 'Chain',
     SETUP: 'Setup',
     BUILD: 'Build',
+    PICKER: 'Picker',
     RELOAD: 'Reload',
 }
 
@@ -67,6 +71,7 @@ COMPONENT_ICONS = {
     CHAIN: SHELF_ICON_CHAIN,
     SETUP: SHELF_ICON_SETUP,
     BUILD: SHELF_ICON_BUILD,
+    PICKER: SHELF_ICON_PICKER,
     RELOAD: SHELF_ICON_RELOAD,
 }
 
@@ -89,6 +94,11 @@ OVERLAY_TEXT_COLOR = (1.0, 1.0, 1.0)
 # (rig_tail_chain_build._orient_chain), so Chain needs the file even when the
 # Setup button is not installed. Its UI and tests stay Setup-only.
 #
+# The Picker owns only its window and that window's tests. The runtime
+# modules it drives (meta, matchpose, pose, space) are core: the build writes
+# the manifest and the space switches through them, and they work from the
+# Script Editor without the window.
+#
 # The Builder deliberately owns nothing here: rig_tail.py defers its
 # rig_tail_setup import into setup_tails() so the build never needs a Setup
 # file on disk. Keep it that way -- a top-level import there would make every
@@ -105,6 +115,10 @@ COMPONENT_SCRIPTS = {
         'rig_tail_setup.py',
         'rig_tail_setup_ui.py',
         'rig_tail_setup_test.py',
+    ),
+    PICKER: (
+        'rig_tail_picker.py',
+        'rig_tail_picker_test.py',
     ),
 }
 
@@ -186,6 +200,15 @@ import rig_tail_setup_test as rt_setup_test
 rt_setup_ui.show_ui()
 '''
 
+LAUNCH_PICKER_COMMAND = '''# Launch Tail Picker
+#@TOOL_DIR@
+
+#@PURGE@
+import rig_tail_picker as rt_picker
+import rig_tail_picker_test as rt_picker_test
+rt_picker.show_ui()
+'''
+
 # Reload: loads/reloads the modules and runs commands rather than opening
 # a UI. It force-reimports every module for a clean slate and keeps
 # handles bound for interactive use in the Script Editor. Commented lines
@@ -223,7 +246,6 @@ import rig_tail_matchpose as rt_matchpose
 import rig_tail_meta as rt_meta
 import rig_tail_mirror as rt_mirror
 import rig_tail_naming as rt_naming
-import rig_tail_picker as rt_picker
 import rig_tail_pose as rt_pose
 import rig_tail_qt as rt_qt
 import rig_tail_restpose as rt_rest
@@ -234,7 +256,6 @@ import rig_tail_meta_test as rt_meta_test
 import rig_tail_matchpose_test as rt_matchpose_test
 import rig_tail_pose_test as rt_pose_test
 import rig_tail_space_test as rt_space_test
-import rig_tail_picker_test as rt_picker_test
 import rig_tail_test_fixture as rt_fixture
 '''
 
@@ -245,6 +266,9 @@ RELOAD_IMPORT_SETUP_TEST = 'import rig_tail_setup_test as rt_setup_test\n'
 RELOAD_IMPORT_CHAIN = '''import rig_tail_chain_build as rt_chain
 import rig_tail_chain_spacing as rt_chain_spacing
 import rig_tail_chain_test as rt_chain_test
+'''
+RELOAD_IMPORT_PICKER = '''import rig_tail_picker as rt_picker
+import rig_tail_picker_test as rt_picker_test
 '''
 
 RELOAD_PHASE_CHAIN = '''
@@ -280,11 +304,13 @@ RELOAD_TEST_BUILD = '''#rt_build_test.run_all('squid')                          
 #rt_matchpose.match_selected('FK')                       # match and switch the selected tails
 #rt_pose.mirror()                                        # mirror the selected controls across
 #rt_space.switch_space('World')                          # the selected space controls, held in place
-#rt_picker.show_ui()                                     # the Tail Picker window
 #rt_meta_test.run_all()                                  # manifest tests (new scene)
 #rt_matchpose_test.run_all()                             # pose-match spec (new scene)
 #rt_pose_test.run_all()                                  # select/reset/mirror/key tests (new scene)
 #rt_space_test.run_all()                                 # space switch spec (new scene)
+'''
+
+RELOAD_TEST_PICKER = '''#rt_picker.show_ui()                                     # the Tail Picker window
 #rt_picker_test.run_all()                                # Tail Picker wiring (new scene)
 '''
 
@@ -313,6 +339,7 @@ def _reload_command(selection):
     '''
     chain = selection.get(CHAIN)
     setup = selection.get(SETUP)
+    picker = selection.get(PICKER)
 
     parts = [RELOAD_HEAD]
     if chain or setup:
@@ -321,6 +348,8 @@ def _reload_command(selection):
         parts.append(RELOAD_IMPORT_SETUP_TEST)
     if chain:
         parts.append(RELOAD_IMPORT_CHAIN)
+    if picker:
+        parts.append(RELOAD_IMPORT_PICKER)
 
     if chain:
         parts.append(RELOAD_PHASE_CHAIN)
@@ -330,6 +359,8 @@ def _reload_command(selection):
     if chain:
         parts.append(RELOAD_TEST_CHAIN)
     parts.append(RELOAD_TEST_BUILD)
+    if picker:
+        parts.append(RELOAD_TEST_PICKER)
     return ''.join(parts)
 
 
@@ -491,6 +522,9 @@ def _choose_destination(src_dir, modules_dir):
             label="- 'Tail Builder' builds the rig, and is always installed.",
             align='left')
         cmds.text(
+            label="- 'Tail Picker' is the animator's window for a built tail.",
+            align='left')
+        cmds.text(
             label="- 'Tail Reload' reloads all modules and binds them in the "
                   'Script Editor.',
             align='left')
@@ -504,6 +538,7 @@ def _choose_destination(src_dir, modules_dir):
         # as an option that went missing
         boxes[BUILD] = cmds.checkBox(
             label='Tail Builder', value=True, enable=False)
+        boxes[PICKER] = cmds.checkBox(label='Tail Picker', value=True)
         boxes[RELOAD] = cmds.checkBox(label='Tail Reload', value=True)
         cmds.separator(style='in', height=10)
         cmds.rowLayout(numberOfColumns=2, adjustableColumn=1,
@@ -675,12 +710,14 @@ def _add_shelf_buttons(icons_dir, tool_dir, selection):
         CHAIN: LAUNCH_CHAIN_COMMAND,
         SETUP: LAUNCH_SETUP_COMMAND,
         BUILD: LAUNCH_BUILD_COMMAND,
+        PICKER: LAUNCH_PICKER_COMMAND,
         RELOAD: _reload_command(selection),
     }
     annotations = {
         CHAIN: 'Chain Builder UI (create and re-space joint chains)',
         SETUP: 'Tail Setup UI (orient and mirror the skeleton)',
         BUILD: 'Tail Builder UI (build the rig)',
+        PICKER: 'Tail Picker UI (select, pose, match and switch spaces)',
         RELOAD: 'Reload every module and bind them in the Script Editor',
     }
 

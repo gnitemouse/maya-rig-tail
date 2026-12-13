@@ -11,7 +11,7 @@ installation and day-to-day use.
 ## Overview
 
 Rig Tail turns a BN joint chain into a spline-driven tail rig with IK/FK
-switching. It ships as four shelf buttons over one shared core:
+switching. It ships as five shelf buttons over one shared core:
 
 ```
 [Chain Builder]  ->  [Tail Setup]  ->  [Tail Build]
@@ -26,7 +26,9 @@ switching. It ships as four shelf buttons over one shared core:
    and rolls the raw skeleton so tails move coherently.
 3. **Joint Chain Build** (`rig_tail_chain_*`) creates BN chains and re-spaces
    existing ones at any joint count.
-4. **Tail Reload** re-imports the package.
+4. **Tail Picker** (`rig_tail_picker`) is the animator's window over a built
+   tail, driving the runtime modules.
+5. **Tail Reload** re-imports the package.
 
 The handover between the three tools is the BN chain. Chain Build writes
 positions, Setup writes orientations, and Build reads both. None of them
@@ -149,8 +151,8 @@ resolve in the Script Editor.
 Every button drops modules from `sys.modules` and imports again. What differs
 is how much it drops.
 
-- **`ChainBuild`, `TailSetup` and `TailBuild`** drop every `rig_tail*` module
-  except `rig_tail_constants`. The purge is whole rather than per-tool
+- **`ChainBuild`, `TailSetup`, `TailBuild` and `TailPicker`** drop every
+  `rig_tail*` module except `rig_tail_constants`. The purge is whole rather than per-tool
   because each tool sits on the shared core, and dropping only a tool's own
   modules would leave that core at whatever version it was first imported at.
   `rig_tail_constants` is held back because it carries the session's roster
@@ -1546,6 +1548,14 @@ exception out of a button. The window follows the scene through script jobs
 (selection, time, undo, scene changes) and kills them when it closes. It
 imports nothing from the build (`rig_tail_picker_test.test_containment`).
 
+`show_ui()` closes any open picker before it opens a new one, and finds it
+with `open_pickers()` by the window's object name. A module global cannot
+do this, since the `TailPicker` shelf button purges the module before every
+launch, and an old window left open would keep its script jobs running.
+The installer treats the picker as optional: it owns `rig_tail_picker` and
+its test, while the runtime modules it drives are core, since the build
+writes through them.
+
 ### rig_tail_test_fixture.py (rt_fixture)
 
 | Function | Purpose |
@@ -1659,7 +1669,7 @@ main window through `get_maya_window()`.
 | `rig_tail_matchpose_test` | `run_all(force=False, global_scales=(1.0, 2.0))`, `test_rest_agreement(rig)`, `test_pose_sensitivity(rig)`, `test_exact_directions(rig)`, `check_direction(rig, src, dst, seed, matcher)`, `test_fit_directions(rig)`, `pose_fk(rig, seed, smooth=True)`, `test_undo(rig)`, `test_keys(rig)`, `test_refused(rig)`, `test_fk_length(rig)`, `test_shared_switch()`, `test_shared_length()`, `test_variable_fk(seeds)`, `test_long_tail(joints)` |
 | `rig_tail_pose_test` | `run_all(force=False)`, `test_controls()`, `test_select()`, `test_reset()`, `test_reset_keys()`, `test_key()`, `test_mirror()`, `test_flip()`, `test_mirror_mode()`, `test_mirror_refused()`, `test_mirror_undo()`, `test_referenced()`, `test_reader_containment()` |
 | `rig_tail_space_test` | `run_all(force=False)`, `test_spaces_built()`, `test_rest()`, `test_follow()`, `test_switch_holds()`, `test_undo_and_keys()`, `test_targets()`, `test_extra_space()`, `test_rebuild_keeps()`, `test_matchpose_in_space()`, `test_referenced()`, `test_reader_containment()` |
-| `rig_tail_picker_test` | `main(png=None)` (headless), `run_all(force=False)`, `snapshot(path)`, `test_tails()`, `test_pick()`, `test_modes()`, `test_pose()`, `test_spaces()`, `test_jobs()`, `test_containment()` |
+| `rig_tail_picker_test` | `main(png=None)` (headless), `run_all(force=False)`, `snapshot(path)`, `test_tails()`, `test_pick()`, `test_modes()`, `test_pose()`, `test_spaces()`, `test_jobs()`, `test_relaunch()`, `test_containment()` |
 
 `rig_tail_build_test` also carries per-system checks (`test_matrix`,
 `test_ikfk_drive`, `test_override_routing`, `test_stretch`,

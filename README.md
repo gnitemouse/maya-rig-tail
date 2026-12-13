@@ -15,8 +15,9 @@ who wants to adapt it.
 
 ## Overview
 
-Rig Tail is four shelf buttons over one shared core. Two of them prepare the
-skeleton, one builds the rig, and one re-imports the package.
+Rig Tail is five shelf buttons over one shared core. Two of them prepare the
+skeleton, one builds the rig, one animates it, and one re-imports the
+package.
 
 ```
 [Chain Builder]  ->  [Tail Setup]  ->  [Tail Build]
@@ -29,6 +30,7 @@ skeleton, one builds the rig, and one re-imports the package.
 | **Tail Build** | `TailBuild` | Build the rig | yes |
 | **Tail Setup** | `TailSetup` | Orient, mirror and roll the raw skeleton | optional |
 | **Joint Chain Build** | `ChainBuild` | Create a BN chain, or re-space one at a different joint count | optional |
+| **Tail Picker** | `TailPicker` | Select, pose, mode-switch and space-switch a built tail | optional |
 | **Tail Reload** | `TailReload` | Re-import the package after editing it | utility |
 
 The handover between them is the BN joint chain. Chain Build writes
@@ -69,7 +71,7 @@ rigTail/
 
 **Drag-and-drop.** Drag `install.py` from a file browser into the Maya
 viewport. It asks where to install and which shelf buttons to add, then puts
-them on the active shelf. All four are ticked by default, and **TailBuild**
+them on the active shelf. All five are ticked by default, and **TailBuild**
 is the tool itself, so it always installs. This takes effect immediately,
 with no restart and no `userSetup.py` edits. Keep `install.py` next to
 `rigTail/` when dragging it.
@@ -115,7 +117,7 @@ rt.rig_tail_multiple(root='tail', fk=True, ik=True)   # every part in RIGPARTS
 rt.main()                                             # or launch the Builder UI
 ```
 
-A module edited mid-session is picked up by clicking any of the three tool
+A module edited mid-session is picked up by clicking any of the four tool
 buttons, which re-import the package. Click **TailReload** after editing
 `rig_tail_constants.py`.
 
@@ -230,9 +232,7 @@ intact, or the mesh is unbound and rebound from scratch.
   import rig_tail_space as rt_space
   rt_space.switch_space('World')        # plant the selected space controls
   ```
-- The Tail Picker (`rig_tail_picker.show_ui()`) puts all of this in one
-  window: a button per control, the mode switch with matching, reset,
-  mirror, flip and key, and each space control's space.
+- The [Tail Picker](#tail-picker) puts all of this in one window.
 - Stretch and squash, wave, curl and noise are separate options, each driven
   from the same control set.
 - Excluded rig parts are frozen. The build neither tears them down nor
@@ -312,13 +312,23 @@ taper.
   optional **Orient joints** tick calls the same code Setup uses, so the two
   tools agree.
 
+## Tail Picker
+
+Launch from the **TailPicker** shelf button or `rig_tail_picker.show_ui()`.
+It is the animator's window for a built tail: a button per control that
+lights with the scene's selection, the mode switch with matching, **Reset**,
+**Mirror**, **Flip** and **Key**, and a space menu for each space control.
+Every action is one undo step and keys only what is already animated. The
+picker finds tails through their manifests, so it works on a referenced rig
+under any namespace.
+
 ## Tail Reload
 
 Runs script only, no UI. It drops every `rig_tail*` module from
 `sys.modules`, imports them again under their usual aliases, and leaves a
 commented workflow in the Script Editor.
 
-The other three buttons re-import the package as well, holding
+The other four buttons re-import the package as well, holding
 `rig_tail_constants` back so that the session's roster and unsaved settings
 survive a relaunch. **TailReload** is therefore the button that picks up an
 edit to `rig_tail_constants`, and it resets that session state to the loaded

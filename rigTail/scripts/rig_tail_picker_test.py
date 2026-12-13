@@ -19,6 +19,7 @@ the scene as it is.
     A refusal (mirroring a tail with no partner) becomes a warning in the
     status line, never an exception out of a button.
     The window's script jobs die with it.
+    Launching again closes the open window, even from a purged module.
     The picker imports nothing from the build.
 
 Headless, Qt runs on the offscreen platform, and main() is the entry point:
@@ -355,6 +356,36 @@ def test_jobs(force=False):
     return c.result()
 
 
+def test_relaunch(force=False):
+    '''
+    Launching again closes the open picker, also after the shelf button has
+    purged the module that made it.
+    '''
+    c = _Checks('RELAUNCH')
+    with rt_fixture.isolated_constants():
+        rt_fixture.build_fixture(PARTS, force=force)
+        app = _app()
+        import rig_tail_picker as rt_picker
+        rt_picker.show_ui()
+        second = rt_picker.show_ui()
+        app.processEvents()
+        c.check('a second launch replaces the first',
+                rt_picker.open_pickers() == [second])
+
+        # What the shelf button does before it launches
+        del sys.modules['rig_tail_picker']
+        import rig_tail_picker as rt_picker
+        third = rt_picker.show_ui()
+        app.processEvents()
+        c.check('a launch after a purge replaces it',
+                rt_picker.open_pickers() == [third],
+                str(len(rt_picker.open_pickers())))
+        third.close()
+        app.processEvents()
+        c.check('none left open', not rt_picker.open_pickers())
+    return c.result()
+
+
 def test_containment():
     '''The picker imports Maya, Qt, the standard library and the runtime APIs only.'''
     import rig_tail_picker as rt_picker
@@ -406,6 +437,7 @@ def run_all(force=False):
         'pose': test_pose(True),
         'spaces': test_spaces(True),
         'jobs': test_jobs(True),
+        'relaunch': test_relaunch(True),
         'containment': test_containment(),
     }
     print('\n=== SUMMARY ===')

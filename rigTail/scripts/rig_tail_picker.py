@@ -561,14 +561,29 @@ def get_maya_window():
     return wrapInstance(int(ptr), QtWidgets.QWidget) if ptr else None
 
 
+def open_pickers(visible=True):
+    '''Every Tail Picker window, from any import of this module.
+
+    With visible=False, also the closed ones not yet deleted.
+
+    '''
+    return [widget for widget in QtWidgets.QApplication.topLevelWidgets()
+            if widget.objectName() == 'rigTailPicker'
+            and (widget.isVisible() or not visible)]
+
+
 def show_ui():
-    '''Show the Tail Picker, closing any previous one.'''
+    '''Show the Tail Picker, closing any previous one.
+
+    The previous window is found by its object name rather than through a
+    module global, because the shelf button purges this module before every
+    launch and the global goes with it. Closing it kills its script jobs.
+
+    '''
     global picker_window
-    try:
-        picker_window.close()
-        picker_window.deleteLater()
-    except (NameError, RuntimeError):
-        pass
+    for old in open_pickers(visible=False):
+        old.close()
+        old.deleteLater()
     picker_window = TailPicker(parent=get_maya_window())
     picker_window.show()
     return picker_window

@@ -24,7 +24,8 @@ import maya.mel as mel
 MODULE_NAME = 'rigTail'
 MOD_FILE = MODULE_NAME + '.mod'
 MANIFEST_FILE = MODULE_NAME + '.install.json'
-SHELF_LABELS = ('ChainBuild', 'TailSetup', 'TailBuild', 'TailReload')
+SHELF_LABELS = ('ChainBuild', 'TailSetup', 'TailBuild', 'TailPicker',
+                'TailReload')
 
 TOOL_DIR_RE = re.compile(r'^TOOL_DIR\s*=\s*r?[\'"](.+?)[\'"]\s*$', re.M)
 
