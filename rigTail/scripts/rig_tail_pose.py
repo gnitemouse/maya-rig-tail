@@ -22,10 +22,12 @@ WHAT A TARGET NAMES
     The mode argument widens a target to whole tails and picks from them:
         None      what the target names, as above
         'all'     every control of each tail named, base control first
+        'base'    each tail's base control
         'active'  the controls of the mode each tail is in now
         a mode    as RigPart.mode_index takes it: index, name or kind
     A mode's controls are RigPart.mode_controls: the IK-family modes list
-    the up-vector pair with them, and none lists the base control.
+    the up-vector pair with them, FK the base one that turns its root, and
+    none lists the base control.
 
 WHICH CHANNELS
 
@@ -126,7 +128,8 @@ def controls(target=None, mode=None):
     Arguments
         target: None for the selection; a RigPart, a node, or a list of
             them (see the module notes)
-        mode: None, 'all', 'active', or a mode as RigPart.mode_index takes
+        mode: None, 'all', 'base', 'active', or a mode as
+            RigPart.mode_index takes
 
     Return
         list: control names
@@ -150,6 +153,8 @@ def _targets(target, mode):
             picked = named
         elif mode is None or mode == 'all':
             picked = rig.controls()
+        elif mode == 'base':
+            picked = [rig.basectrl] if rig.basectrl else []
         elif mode == 'active':
             picked = rig.mode_controls(rig.mode() or 0)
         else:

@@ -1143,7 +1143,10 @@ class RigPartsEditor(QtWidgets.QDialog):
             'Everything lands in Include; any existing exclusion is cleared.')
         self.btn_get_rigparts.clicked.connect(self.get_rigparts_from_selection)
         self.parent().style_button(self.btn_get_rigparts, 2)
-        self.btn_get_rigparts.setFixedHeight(self.BUTTON_H)
+        # The yellow style pads 8px above and below the text, which
+        # BUTTON_H leaves too little room for, so size it from the font
+        self.btn_get_rigparts.setFixedHeight(
+            self.btn_get_rigparts.fontMetrics().height() + 2 * 8 + 6)
 
         button_box = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel

@@ -13,23 +13,38 @@ It reads tails through their manifests (rig_tail_meta) only, so it works on
 referenced rigs under any namespace, and like the modules it drives it
 imports nothing from the build (rig_tail_picker_test.test_containment).
 
+THE PICKED TAILS
+
+    Everything the window does acts on the tails picked under Tails, and
+    on nothing else: a control selected in the viewport that belongs to
+    another tail is ignored. Get from Selected picks the tails of the
+    selected controls, which is how an animator working in the viewport
+    brings the window to the tails in hand.
+
 THE WINDOW, TOP TO BOTTOM
 
-    Tails: every tail in the scene. The first one picked fills the panels
-    below; picking several makes Modes and Pose act on all of them.
+    Tails: every tail in the scene, with Refresh, Select All, Select None
+    and Get from Selected. The first tail picked fills the panels below.
 
-    Controls: a button per control, a row per kind. A click selects, Shift
-    toggles, Ctrl deselects, as in the viewport; a row's label picks the
-    whole row. Buttons light up with the scene's selection, and the rows
-    the current mode poses are marked. Select All and Active Mode pick the
-    tail's controls, every one or the current mode's.
+    Controls: a button per control of the first picked tail, a row per
+    kind. A click selects, Shift toggles, Ctrl deselects, as in the
+    viewport; a row's label picks the whole row. Buttons light up with the
+    scene's selection, and the rows the current mode poses are marked.
+    Select All, Select Base and Active Mode are toggles, one on at a time,
+    that keep those controls of every picked tail selected: across a mode
+    switch (Active Mode selects the new mode's) and a change of the tails
+    picked. Selecting anything else turns the toggle off; turning it off
+    deselects its controls.
 
-    Modes: two rows of a button per mode. Switch Mode is the raw switch
-    the channel box makes; Match Pose to holds the pose (match_and_switch),
-    and its tooltips say when a direction is fitted rather than exact.
+    Modes: Switch Mode to, a button per mode, the current one marked;
+    matched when 'Match pose when switching' is on, the raw switch the
+    channel box makes when it is off. Match Pose to always matches
+    (match_and_switch), and a button is off where there is nothing to
+    match: every picked tail already in that mode, or no direction to it
+    supported. Its tooltips say when a direction is fitted, not exact.
 
-    Pose: Reset, Mirror, Flip, Key, on the selected controls; with no
-    control of a tail selected, on the picked tails whole.
+    Pose: Reset, Mirror, Flip, Key, on the selected controls of the picked
+    tails; with none of theirs selected, on the picked tails whole.
 
     Spaces: what each space control follows. Picking a space switches it
     holding the control where it stands.
@@ -56,14 +71,23 @@ SPLINE_LABELS = ['Bot', 'Bot s', 'Mid', 'Top s', 'Top', 'Mid rot']
 UPVEC_LABELS = ['Base', 'End']
 ROW_COLUMNS = 8
 IK_FAMILY = ('spline', 'ik', 'float')
-# The tail list grows with the scene's tails between these, then scrolls:
-# a rig with a dozen tails (a squid's arms) fits without scrolling
+# The tail list grows with the scene's tails between these, then scrolls
 TAIL_ROWS_MIN = 4
-TAIL_ROWS_MAX = 12
+TAIL_ROWS_MAX = 6
 ROW_LABEL_WIDTH = 90
+# The selection toggles under Controls, as rt_pose.controls names them
+TOGGLES = (('Select All', 'all', 'every control of the picked tails'),
+           ('Select Base', 'base', "the picked tails' base controls"),
+           ('Active Mode', 'active', "the controls the picked tails' current "
+                                     'mode poses'))
 
 ACCENT = '#4A90E2'
-ACTIVE = '#6B7A45'
+# The Tail Builder's colors: Force Rebuild's burnt orange marks the current
+# mode, Build Rig's olive a selection toggle that is on, and the yellow of
+# Get from Selected Joints reads a selection
+MODE_COLOR = '#8F3B12'
+MODE_TEXT = '#E08A5C'
+ON_COLOR = '#6B7A45'
 
 GROUP_STYLE = '''
     QGroupBox {
@@ -90,6 +114,41 @@ BUTTON_STYLE = '''
     }
     QPushButton:hover { background-color: #4a4a4a; border-color: #666666; }
     QPushButton:pressed { background-color: #2a2a2a; }
+    QPushButton:disabled {
+        background-color: #303030;
+        color: #666666;
+        border-color: #444444;
+    }
+'''
+
+TOGGLE_STYLE = f'''
+    QPushButton {{
+        background-color: #3a3a3a;
+        color: #cccccc;
+        border: 1px solid #555555;
+        border-radius: 4px;
+        padding: 6px 12px;
+    }}
+    QPushButton:hover {{ background-color: #4a4a4a; border-color: #666666; }}
+    QPushButton:checked {{
+        background-color: {ON_COLOR};
+        color: white;
+        border: 1px solid {ON_COLOR};
+        font-weight: bold;
+    }}
+    QPushButton:checked:hover {{ background-color: #7C8C52; }}
+'''
+
+GET_STYLE = '''
+    QPushButton {
+        background-color: #F5D041;
+        color: #555555;
+        border: none;
+        border-radius: 4px;
+        padding: 6px 16px;
+    }
+    QPushButton:hover { background-color: #ECBE0C; }
+    QPushButton:pressed { background-color: #A58509; }
 '''
 
 PICK_STYLE = f'''
@@ -123,9 +182,9 @@ ROW_STYLE = '''
 ROW_ACTIVE_STYLE = f'''
     QPushButton {{
         background: transparent;
-        color: {ACTIVE};
+        color: {MODE_TEXT};
         border: none;
-        border-left: 3px solid {ACTIVE};
+        border-left: 3px solid {MODE_COLOR};
         text-align: left;
         padding: 2px 4px;
         font-weight: bold;
@@ -135,13 +194,14 @@ ROW_ACTIVE_STYLE = f'''
 
 MODE_ACTIVE_STYLE = f'''
     QPushButton {{
-        background-color: {ACTIVE};
+        background-color: {MODE_COLOR};
         color: white;
-        border: none;
+        border: 1px solid {MODE_COLOR};
         border-radius: 4px;
         padding: 4px 8px;
         font-weight: bold;
     }}
+    QPushButton:hover {{ background-color: #A6461A; }}
 '''
 
 LIST_STYLE = f'''
@@ -200,16 +260,21 @@ class TailPicker(QtWidgets.QDialog):
         super().__init__(parent)
         self.setWindowTitle('Tail Picker')
         self.setObjectName('rigTailPicker')
-        self.setMinimumWidth(440)
+        self.setMinimumWidth(460)
         self.rig = None
         self._buttons = {}      # control -> pick button
         self._rows = []         # (label button, kind)
-        self._modes = {}        # mode name -> button
+        self._modes = {}        # mode name -> Switch Mode to button
+        self._match_modes = {}  # mode name -> Match Pose to button
         self._combos = {}       # space control -> combo
-        self._shown_mode = None # (tail, mode index) the marks show
+        self._toggles = {}      # selection toggle mode -> button
+        self._toggle = None     # the toggle that is on
+        self._toggle_sel = set()  # the uuids it selected
+        self._shown_mode = None # the picked tails' modes the marks show
+        self._fk_upvec = False  # the shown tail's up-vector base turns FK's root
         self._jobs = []
         self._build()
-        self.refresh()
+        self.refresh(pick_first=True)
         self._start_jobs()
 
     # LAYOUT -----------------------------------------------------------
@@ -225,15 +290,29 @@ class TailPicker(QtWidgets.QDialog):
         layout.addWidget(title)
 
         tails = _group_box('Tails')
-        row = QtWidgets.QHBoxLayout(tails)
+        grid = QtWidgets.QGridLayout(tails)
+        grid.setSpacing(6)
         self.tail_list = QtWidgets.QListWidget()
         self.tail_list.setStyleSheet(LIST_STYLE)
         self.tail_list.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
-        self.tail_list.itemSelectionChanged.connect(self._tail_picked)
-        row.addWidget(self.tail_list)
-        refresh = _button('Refresh', 'Find the tails in the scene again')
-        refresh.clicked.connect(self.refresh)
-        row.addWidget(refresh, 0, QtCore.Qt.AlignTop)
+        self.tail_list.setToolTip('The tails the window acts on')
+        self.tail_list.itemSelectionChanged.connect(lambda: self._tail_picked())
+        grid.addWidget(self.tail_list, 0, 0)
+        side = QtWidgets.QVBoxLayout()
+        side.setSpacing(4)
+        for text, tip, fn in (
+                ('Refresh', 'Find the tails in the scene again', self.refresh),
+                ('Select All', 'Pick every tail', self.tail_list.selectAll),
+                ('Select None', 'Pick no tail', self.tail_list.clearSelection)):
+            button = _button(text, tip)
+            button.clicked.connect(lambda _=False, f=fn: f())
+            side.addWidget(button)
+        side.addStretch(1)
+        grid.addLayout(side, 0, 1)
+        get = _button('Get from Selected', 'Pick the tails of the controls '
+                      'selected in the scene', GET_STYLE)
+        get.clicked.connect(lambda: self.get_from_selected())
+        grid.addWidget(get, 1, 0, 1, 2)
         layout.addWidget(tails)
 
         controls = _group_box('Controls')
@@ -242,13 +321,17 @@ class TailPicker(QtWidgets.QDialog):
         self.rows_layout.setSpacing(3)
         box.addLayout(self.rows_layout)
         row = QtWidgets.QHBoxLayout()
-        for text, mode, tip in (
-                ('Select All', 'all', "Select every control of the tail"),
-                ('Active Mode', 'active', "Select the controls the current mode poses")):
-            button = _button(text, tip)
-            button.clicked.connect(lambda _=False, m=mode: self.select_mode(m))
+        row.setSpacing(6)
+        for text, mode, tip in TOGGLES:
+            button = _button(text, f'Keep {tip} selected; click again to '
+                             'deselect them', TOGGLE_STYLE)
+            button.setCheckable(True)
+            button.clicked.connect(
+                lambda on=False, m=mode: self.toggle_select(m, on))
             row.addWidget(button)
+            self._toggles[mode] = button
         box.addLayout(row)
+        self.controls_box = controls
         layout.addWidget(controls)
 
         modes = _group_box('Modes')
@@ -257,8 +340,9 @@ class TailPicker(QtWidgets.QDialog):
         self.modes_layout = QtWidgets.QHBoxLayout()
         self.match_layout = QtWidgets.QHBoxLayout()
         for text, tip, lay in (
-                ('Switch Mode', 'Switch without matching, as the channel box '
-                 "does: the tail jumps to the new mode's controls", self.modes_layout),
+                ('Switch Mode to', "Switch the picked tails' mode, matching "
+                 "the pose when 'Match pose when switching' is on",
+                 self.modes_layout),
                 ('Match Pose to', "Pose the new mode's controls to hold the "
                  'current pose, then switch', self.match_layout)):
             row = QtWidgets.QHBoxLayout()
@@ -269,6 +353,12 @@ class TailPicker(QtWidgets.QDialog):
             row.addWidget(label)
             row.addLayout(lay)
             box.addLayout(row)
+        self.chk_match = QtWidgets.QCheckBox('Match pose when switching')
+        self.chk_match.setChecked(True)
+        self.chk_match.setToolTip(
+            'On: Switch Mode to holds the pose, as Match Pose to does. Off: '
+            'it is the raw switch, as the channel box does it')
+        box.addWidget(self.chk_match)
         self.modes_box = modes
         layout.addWidget(modes)
 
@@ -279,8 +369,9 @@ class TailPicker(QtWidgets.QDialog):
                 ('Mirror', self.mirror, "Pose the other side as this side's mirror image"),
                 ('Flip', self.flip, "Swap the two sides' poses"),
                 ('Key', self.key, 'Key every channel at the current frame')):
-            button = _button(text, tip + '; the selected controls, or the '
-                             'picked tails when none is selected')
+            button = _button(text, tip + '; the selected controls of the '
+                             'picked tails, or the picked tails whole when '
+                             'none of theirs is selected')
             button.clicked.connect(lambda _=False, f=fn: f())
             row.addWidget(button)
         layout.addWidget(pose)
@@ -308,8 +399,12 @@ class TailPicker(QtWidgets.QDialog):
         self.modes_box.setVisible(bool(rig and rig.modes))
         self.spaces_box.setVisible(bool(rig and rig.space_ctrls))
         if rig is None:
-            self.rows_layout.addWidget(QtWidgets.QLabel('No tail in the scene'))
+            self.controls_box.setTitle('Controls')
+            self.rows_layout.addWidget(QtWidgets.QLabel(
+                'No tail picked' if self.tail_list.count() else 'No tail in the scene'))
             return
+        self.controls_box.setTitle(f'Controls: {rig.rigname}')
+        self._fk_upvec = rig.root_turn_ctrl is not None
 
         for name, kind, ctrls, labels in self._control_rows(rig):
             row = QtWidgets.QHBoxLayout()
@@ -331,7 +426,8 @@ class TailPicker(QtWidgets.QDialog):
             self.rows_layout.addLayout(row)
             self._rows.append((label, kind))
 
-        for match, lay, buttons in ((False, self.modes_layout, self._modes),
+        # Switch Mode to follows the checkbox; Match Pose to always matches
+        for match, lay, buttons in ((None, self.modes_layout, self._modes),
                                     (True, self.match_layout, self._match_modes)):
             for mode in rig.modes:
                 button = _button(mode)
@@ -370,27 +466,8 @@ class TailPicker(QtWidgets.QDialog):
             return 'Float tip'
         return _short(ctrl)
 
-    # STATE ------------------------------------------------------------
-
-    def refresh(self):
-        '''Find the tails again, keeping the ones picked where they remain.'''
-        picked = {i.data(QtCore.Qt.UserRole) for i in self.tail_list.selectedItems()}
-        self.tail_list.blockSignals(True)
-        self.tail_list.clear()
-        for rig in rt_meta.find_rigs():
-            label = f'{rig.namespace}:{rig.rigname}' if rig.namespace else rig.rigname
-            item = QtWidgets.QListWidgetItem(label)
-            item.setData(QtCore.Qt.UserRole, rig.node)
-            self.tail_list.addItem(item)
-            item.setSelected(rig.node in picked)
-        if not self.tail_list.selectedItems() and self.tail_list.count():
-            self.tail_list.item(0).setSelected(True)
-        self.tail_list.blockSignals(False)
-        self._fit_tail_list()
-        self._tail_picked()
-
     def _fit_tail_list(self):
-        '''Show every tail, between TAIL_ROWS_MIN and TAIL_ROWS_MAX rows.'''
+        '''Show the tails, between TAIL_ROWS_MIN and TAIL_ROWS_MAX rows.'''
         lst = self.tail_list
         # An empty list has no row to measure, so measure a font line
         row = lst.sizeHintForRow(0) if lst.count() else -1
@@ -400,11 +477,40 @@ class TailPicker(QtWidgets.QDialog):
         # The style sheet's padding and border, and the frame, around the rows
         lst.setFixedHeight(rows * row + 2 * lst.frameWidth() + 8)
 
-    def _tail_picked(self):
-        items = self.tail_list.selectedItems()
-        node = items[0].data(QtCore.Qt.UserRole) if items else None
+    # STATE ------------------------------------------------------------
+
+    def refresh(self, pick_first=False):
+        '''
+        Find the tails again, keeping the ones picked where they remain.
+        With pick_first, pick the first tail when none is: on opening, and
+        in a scene just opened.
+        '''
+        picked = {i.data(QtCore.Qt.UserRole) for i in self.tail_list.selectedItems()}
+        if pick_first:
+            self._set_toggle(None)
+        self.tail_list.blockSignals(True)
+        self.tail_list.clear()
+        for rig in rt_meta.find_rigs():
+            label = f'{rig.namespace}:{rig.rigname}' if rig.namespace else rig.rigname
+            item = QtWidgets.QListWidgetItem(label)
+            item.setData(QtCore.Qt.UserRole, rig.node)
+            self.tail_list.addItem(item)
+            item.setSelected(rig.node in picked)
+        if pick_first and not self.tail_list.selectedItems() and self.tail_list.count():
+            self.tail_list.item(0).setSelected(True)
+        self.tail_list.blockSignals(False)
+        self._fit_tail_list()
+        self._tail_picked()
+
+    def _tail_picked(self, node=None):
+        '''Show node's tail, or the first picked; keep an on toggle's selection.'''
+        if node is None:
+            items = self.tail_list.selectedItems()
+            node = items[0].data(QtCore.Qt.UserRole) if items else None
         self.rig = rt_meta.RigPart(node) if node and cmds.objExists(node) else None
         self._fill()
+        if self._toggle:
+            self._select_toggle(self._toggle)
         self.sync()
 
     def tails(self):
@@ -417,6 +523,13 @@ class TailPicker(QtWidgets.QDialog):
             out.insert(0, self.rig)
         return out
 
+    def _picked(self, label):
+        '''The picked tails, warning when there are none.'''
+        tails = self.tails()
+        if not tails:
+            self._report(f'{label}: pick a tail under Tails', warn=True)
+        return tails
+
     def sync(self):
         '''Show the scene's selection, mode and spaces.'''
         if self.rig is not None and not cmds.objExists(self.rig.node):
@@ -425,45 +538,89 @@ class TailPicker(QtWidgets.QDialog):
         self.sync_selection()
         if self.rig is None:
             return
-        index = self.rig.mode()
+        tails = [r for r in self.tails() if r.modes]
         # timeChanged runs this every frame of playback: restyle only on a change
-        if (self.rig, index) != self._shown_mode:
-            self._shown_mode = (self.rig, index)
-            self._show_mode(index)
+        state = tuple((r.node, r.mode()) for r in tails)
+        if state != self._shown_mode:
+            self._shown_mode = state
+            self._show_mode(self.rig.mode(), tails)
         for ctrl, combo in self._combos.items():
             if cmds.objExists(ctrl):
                 combo.blockSignals(True)
                 combo.setCurrentIndex(int(cmds.getAttr(f'{ctrl}.{rt_space.SPACE_ATTR}')))
                 combo.blockSignals(False)
 
-    def _show_mode(self, index):
-        '''Mark the current mode's button and rows; say how the others match.'''
+    def _show_mode(self, index, tails):
+        '''
+        Mark the shown tail's mode and the rows it poses. A Match Pose to
+        button is on where some picked tail can be matched to its mode.
+        '''
         kind = self.rig.mode_kinds[index] if index is not None else 'fk'
         for label, row_kind in self._rows:
-            on = row_kind == kind or (row_kind == 'upvec' and kind in IK_FAMILY)
+            on = row_kind == kind or (row_kind == 'upvec' and (
+                kind in IK_FAMILY or self._fk_upvec))
             label.setStyleSheet(ROW_ACTIVE_STYLE if on else ROW_STYLE)
         for i, mode in enumerate(self._modes):
+            switch, match = self._modes[mode], self._match_modes[mode]
             current = i == index
-            for button in (self._modes[mode], self._match_modes[mode]):
-                button.setStyleSheet(MODE_ACTIVE_STYLE if current else BUTTON_STYLE)
-            if current:
-                self._modes[mode].setToolTip(f'{mode} is the current mode')
-                self._match_modes[mode].setToolTip(f'{mode} is the current mode')
-                continue
-            self._modes[mode].setToolTip(
-                f'Switch to {mode} without matching: the tail jumps to '
-                f"{mode}'s controls where they are")
-            ok, exact, why = rt_matchpose.can_match(self.rig, mode)
-            self._match_modes[mode].setToolTip(
-                f'Switch to {mode}, holding the pose' + (
+            switch.setStyleSheet(MODE_ACTIVE_STYLE if current else BUTTON_STYLE)
+            switch.setToolTip(f'{mode} is the current mode' if current else
+                              f"Switch to {mode}; matched when 'Match pose "
+                              "when switching' is on")
+            checks = {}
+            for rig in tails:
+                try:
+                    if rig.mode() != rig.mode_index(mode):
+                        checks[rig] = rt_matchpose.can_match(rig, mode)
+                except ValueError:
+                    continue
+            match.setEnabled(any(ok for ok, _exact, _why in checks.values()))
+            if self.rig in checks:
+                ok, exact, why = checks[self.rig]
+                match.setToolTip(f'Switch to {mode}, holding the pose' + (
                     '' if ok and exact else f' ({"fitted" if ok else "no match"}: {why})'))
+            elif checks:
+                match.setToolTip(f'Switch the other picked tails to {mode}, '
+                                 'holding the pose')
+            else:
+                match.setToolTip(f'The picked tails are in {mode}')
 
     def sync_selection(self):
         selected = _uuids(cmds.ls(sl=True))
+        # A selection made anywhere else turns the toggle off
+        if self._toggle and selected != self._toggle_sel:
+            self._set_toggle(None)
         for ctrl, button in self._buttons.items():
             button.setChecked(bool(selected) and bool(_uuids([ctrl]) & selected))
 
     # ACTIONS ----------------------------------------------------------
+
+    def get_from_selected(self):
+        '''Pick the tails of the selected controls, the first one shown.'''
+        rigs = []
+        for node in cmds.ls(sl=True) or []:
+            rig = rt_meta.rig_from_node(node)
+            # Every tail shares the cog, so it names none of them
+            if rig is None or (rig.cog and _uuids([node]) == _uuids([rig.cog])):
+                continue
+            if rig not in rigs:
+                rigs.append(rig)
+        if not rigs:
+            self._report('Get from Selected: select a control of a tail', warn=True)
+            return []
+        nodes = [r.node for r in rigs]
+        lst = self.tail_list
+        lst.blockSignals(True)
+        lst.clearSelection()
+        for i in range(lst.count()):
+            item = lst.item(i)
+            item.setSelected(item.data(QtCore.Qt.UserRole) in nodes)
+            if item.data(QtCore.Qt.UserRole) == nodes[0]:
+                lst.scrollToItem(item)
+        lst.blockSignals(False)
+        self._tail_picked(nodes[0])
+        self._report(f"Picked {', '.join(r.rigname for r in rigs)}")
+        return rigs
 
     def _clicked(self, ctrls):
         mods = QtWidgets.QApplication.keyboardModifiers()
@@ -485,52 +642,108 @@ class TailPicker(QtWidgets.QDialog):
             cmds.select(ctrls, r=True)
         self.sync_selection()
 
-    def select_mode(self, mode):
-        self._run('Select', rt_pose.select, self.tails(), mode=mode)
+    def toggle_select(self, mode, on=True):
+        '''
+        Turn a selection toggle ('all', 'base', 'active') on, selecting
+        those controls of every picked tail and turning the others off, or
+        off, deselecting them.
+        '''
+        if not on:
+            ctrls = [c for c in rt_pose.controls(self.tails(), mode) if cmds.objExists(c)]
+            self._set_toggle(None)
+            if ctrls:
+                cmds.select(ctrls, d=True)
+            self.sync_selection()
+            return
+        if not self._picked('Select'):
+            self._set_toggle(None)
+            return
+        self._set_toggle(mode)
+        self._select_toggle(mode)
+        self.sync_selection()
 
-    def switch_mode(self, mode, match=True):
-        '''Switch every picked tail: matched (match_and_switch) or raw.'''
+    def _set_toggle(self, mode):
+        self._toggle = mode
+        if mode is None:
+            self._toggle_sel = set()
+        for name, button in self._toggles.items():
+            button.setChecked(name == mode)
+
+    def _select_toggle(self, mode):
+        '''Select the toggle's controls of the picked tails, or turn it off.'''
+        ctrls = [c for c in rt_pose.controls(self.tails(), mode) if cmds.objExists(c)]
+        if not ctrls:
+            self._set_toggle(None)
+            return
+        # Before selecting: SelectionChanged can run inside cmds.select, and
+        # would turn the toggle off against the old set
+        self._toggle_sel = _uuids(ctrls)
+        cmds.select(ctrls, r=True)
+
+    def switch_mode(self, mode, match=None):
+        '''
+        Switch every picked tail, as one undo step: matched
+        (match_and_switch) or raw; match=None follows the checkbox.
+        '''
+        if match is None:
+            match = self.chk_match.isChecked()
+        tails = self._picked(mode)
         done = []
-        for rig in self.tails():
-            if not rig.modes:
-                continue
-            if not match:
-                ok = self._run(f'{rig.rigname}: {mode}', rig.set_mode, mode)
-            else:
-                try:
-                    supported, _exact, why = rt_matchpose.can_match(rig, mode)
-                except ValueError as exc:
-                    self._report(str(exc), warn=True)
+        with rt_matchpose.undo_chunk('rigTail picker switch'):
+            for rig in tails:
+                if not rig.modes:
                     continue
-                if not supported:
-                    self._report(f'{rig.rigname}: cannot match to {mode}: {why}', warn=True)
-                    continue
-                ok = self._run(f'{rig.rigname}: {mode}',
-                               rt_matchpose.match_and_switch, rig, mode)
-            if ok is not None:
-                done.append(rig.rigname)
+                if not match:
+                    ok = self._run(f'{rig.rigname}: {mode}', rig.set_mode, mode)
+                else:
+                    try:
+                        supported, _exact, why = rt_matchpose.can_match(rig, mode)
+                    except ValueError as exc:
+                        self._report(str(exc), warn=True)
+                        continue
+                    if not supported:
+                        self._report(f'{rig.rigname}: cannot match to {mode}: {why}', warn=True)
+                        continue
+                    ok = self._run(f'{rig.rigname}: {mode}',
+                                   rt_matchpose.match_and_switch, rig, mode)
+                if ok is not None:
+                    done.append(rig.rigname)
+            # Active Mode now selects the new mode's controls
+            if done and self._toggle:
+                self._select_toggle(self._toggle)
+        self.sync()
         if done:
             self._report(f"{mode}{' matched' if match else ''}: {', '.join(done)}")
 
-    def _pose_target(self):
-        '''The selection when it holds a control of a tail, else the picked tails.'''
-        for node in cmds.ls(sl=True) or []:
-            rig = rt_meta.rig_from_node(node)
-            if rig and _uuids([node]) & _uuids(rig.controls()):
-                return None
-        return self.tails()
+    def _pose_target(self, label):
+        '''
+        The selected controls of the picked tails, or the picked tails when
+        none of theirs is selected; None when no tail is picked.
+        '''
+        tails = self._picked(label)
+        if not tails:
+            return None
+        selected = _uuids(cmds.ls(sl=True))
+        ctrls = [c for rig in tails for c in rig.controls()
+                 if selected and _uuids([c]) & selected]
+        return ctrls or tails
+
+    def _pose(self, label, fn, **kwargs):
+        target = self._pose_target(label)
+        if target is not None:
+            self._run(label, fn, target, **kwargs)
 
     def reset(self):
-        self._run('Reset', rt_pose.reset, self._pose_target())
+        self._pose('Reset', rt_pose.reset)
 
     def mirror(self):
-        self._run('Mirror', rt_pose.mirror, self._pose_target())
+        self._pose('Mirror', rt_pose.mirror)
 
     def flip(self):
-        self._run('Flip', rt_pose.mirror, self._pose_target(), flip=True)
+        self._pose('Flip', rt_pose.mirror, flip=True)
 
     def key(self):
-        self._run('Key', rt_pose.key, self._pose_target())
+        self._pose('Key', rt_pose.key)
 
     def switch_space(self, ctrl, space):
         name = rt_space.spaces(ctrl)[space] if isinstance(space, int) else space
@@ -563,10 +776,13 @@ class TailPicker(QtWidgets.QDialog):
     # SCENE FOLLOWING --------------------------------------------------
 
     def _start_jobs(self):
+        def opened():
+            self.refresh(pick_first=True)
+
         events = (('SelectionChanged', self.sync_selection),
                   ('timeChanged', self.sync), ('Undo', self.sync),
-                  ('Redo', self.sync), ('SceneOpened', self.refresh),
-                  ('NewSceneOpened', self.refresh))
+                  ('Redo', self.sync), ('SceneOpened', opened),
+                  ('NewSceneOpened', opened))
         for event, fn in events:
             try:
                 job = cmds.scriptJob(event=[event, fn])

@@ -1449,8 +1449,11 @@ the partner tail, key them. Like the matcher, it reads the rig only through
 A target is `None` for the selection, a `RigPart`, a node, or a list of
 them. A control names itself; a tail, or any other node of one, names every
 control. The cog names nothing, since all tails share it. `mode` widens the
-target to whole tails: `'all'`, `'active'` (the mode each tail is in now),
-or a mode by index, name or kind. The channels are every keyable channel
+target to whole tails: `'all'`, `'base'` (the base control), `'active'`
+(the mode each tail is in now), or a mode by index, name or kind. A mode's
+controls are `RigPart.mode_controls`: the IK modes list the up-vector pair,
+and FK the up-vector base control, which turns FK's root
+(`RigPart.root_turn_ctrl`). The channels are every keyable channel
 but visibility and the proxies, which would write their master; locked or
 driven channels are left and reported. `key` works as in the matcher.
 
@@ -1536,10 +1539,10 @@ so it works on referenced rigs under any namespace.
 
 | Panel | What it does |
 |-------|--------------|
-| Tails | Every tail in the scene; the first picked fills the panels below, and Modes and Pose act on every one picked |
-| Controls | A button per control, a row per kind. Click selects, Shift toggles, Ctrl deselects; a row's label picks the row. Buttons light with the scene's selection, and the current mode's rows are marked. Select All and Active Mode pick the tail's controls |
-| Modes | Two rows of a button per mode. Switch Mode is the raw switch; Match Pose to calls `match_and_switch`, and its tooltips say when a direction is fitted |
-| Pose | Reset, Mirror, Flip and Key on the selected controls, or on the picked tails when no control is selected |
+| Tails | Every tail in the scene, with Refresh, Select All, Select None and Get from Selected (the tails of the selected controls). The first picked fills the panels below; everything the window does acts on the picked tails only |
+| Controls | A button per control of the first picked tail, a row per kind. Click selects, Shift toggles, Ctrl deselects; a row's label picks the row. Buttons light with the scene's selection, and the current mode's rows are marked. Select All, Select Base and Active Mode are exclusive toggles that keep those controls of every picked tail selected, across a mode switch and a change of tails; another selection turns them off |
+| Modes | Switch Mode to, a button per mode, the current one marked, matched when *Match pose when switching* is on and raw when it is off. Match Pose to always calls `match_and_switch`, is off where no picked tail can be matched to that mode, and its tooltips say when a direction is fitted |
+| Pose | Reset, Mirror, Flip and Key on the selected controls of the picked tails, or on the picked tails whole when none of theirs is selected |
 | Spaces | Each space control's space; picking one calls `switch_space` |
 
 Every action is one undo step and keys only what is already animated. A

@@ -354,6 +354,11 @@ def _is_manifest(node):
             and cmds.attributeQuery(MARKER, n=node, ex=True))
 
 
+def _same_node(a, b):
+    '''Whether two names are one node, however each is spelled.'''
+    return cmds.ls(a, uuid=True) == cmds.ls(b, uuid=True)
+
+
 def _namespace(node):
     '''The namespace a node sits in, '' for the root namespace.'''
     leaf = node.split('|')[-1]
@@ -556,17 +561,39 @@ class RigPart(object):
         text = cmds.getAttr(f'{self.node}.restFit')
         return json.loads(text) if text else None
 
+    @property
+    def root_turn_ctrl(self):
+        '''
+        The control that turns FK's root joint (the up-vector base control,
+        rig_tail_fk.connect_root_turn), read off the joint's rotate; None on
+        a rig built without one.
+        '''
+        if not self.fk_joints:
+            return None
+        node = f'{self.fk_joints[0]}.rotate'
+        for kind, plug in (('decomposeMatrix', 'inputMatrix'),
+                           ('multMatrix', 'matrixIn[1]'),
+                           ('pickMatrix', 'inputMatrix'), ('transform', None)):
+            found = cmds.listConnections(node, s=True, d=False, type=kind) or []
+            if not found:
+                return None
+            node = f'{found[0]}.{plug}' if plug else found[0]
+        return node
+
     def mode_controls(self, mode):
         '''
         The controls an animator poses in one mode. The up-vector pair is
-        shared by every IK mode and listed with each of them.
+        shared by every IK mode and listed with each of them; FK lists the
+        base one too where it turns FK's root.
 
         Arguments
             mode (int or str): Mode index, name or kind
         '''
         kind = self.mode_kinds[self.mode_index(mode)] if self.modes else 'fk'
         if kind == 'fk':
-            return self.varfk_ctrls + self.indivfk_ctrls
+            turn = self.root_turn_ctrl
+            upvec = [c for c in self.upvec_ctrls if turn and _same_node(c, turn)]
+            return self.varfk_ctrls + self.indivfk_ctrls + upvec
         lists = {'spline': self.spline_ctrls, 'ik': self.ik_ctrls,
                  'float': self.float_ctrls}
         return lists[kind] + self.upvec_ctrls

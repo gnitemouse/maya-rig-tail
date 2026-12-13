@@ -8,13 +8,19 @@ part of the window calls the right API on the right controls and shows
 the scene as it is.
 
     The tail list holds every tail, and the panels show the first.
+    Select All and None pick the tails; Get from Selected picks the tails
+    of the selected controls.
     A control button selects its control; Shift toggles, Ctrl deselects,
     and the buttons light up with the selection made anywhere.
-    A Match Pose to button switches the picked tails holding the joints; a
-    Switch Mode button switches them raw. The current mode's buttons and
-    rows are marked.
-    Reset, Mirror, Flip and Key act on the selected controls, or on the
-    picked tails when no control is selected.
+    Select All, Select Base and Active Mode are exclusive toggles over the
+    picked tails; Active Mode follows a mode switch, and another selection
+    turns a toggle off.
+    A Match Pose to button switches the picked tails holding the joints,
+    and is off for the mode they are in; a Switch Mode to button matches
+    or not as the checkbox says. The current mode's button and rows are
+    marked.
+    Reset, Mirror, Flip and Key act on the selected controls of the picked
+    tails, or on the picked tails when none of theirs is selected.
     A space combo switches its control, holding it, and shows the space
     the control is in.
     A refusal (mirroring a tail with no partner) becomes a warning in the
@@ -165,6 +171,7 @@ def _same(a, b):
 
 def test_tails(force=False):
     '''Every tail is listed, the first is shown, with a button per control.'''
+    import rig_tail_picker as rt_picker
     c = _Checks('TAILS')
     with rt_fixture.isolated_constants():
         picker, rigs = _picker(force)
@@ -179,13 +186,41 @@ def test_tails(force=False):
         c.check('a mode button per mode', list(picker._modes) == shown.modes)
         c.check('and a match button per mode', list(picker._match_modes) == shown.modes)
         lst = picker.tail_list
+        row = lst.sizeHintForRow(0)
         c.check('the list shows every tail without scrolling',
-                lst.height() >= lst.count() * lst.sizeHintForRow(0),
-                f'{lst.height()}px for {lst.count()} rows')
+                lst.height() >= lst.count() * row, f'{lst.height()}px for {lst.count()} rows')
+        c.check('and is no taller than its most rows',
+                lst.height() <= (rt_picker.TAIL_ROWS_MAX + 1) * row, f'{lst.height()}px')
         c.check('a space combo per space control',
                 list(picker._combos) == shown.space_ctrls)
         _show(picker, rigs['L_tail'])
         c.check('picking another tail shows it', picker.rig == rigs['L_tail'])
+        picker.close()
+    return c.result()
+
+
+def test_picking_tails(force=False):
+    '''Select All and None pick the tails; Get from Selected reads the selection.'''
+    c = _Checks('PICKING TAILS')
+    with rt_fixture.isolated_constants():
+        picker, rigs = _picker(force)
+        picker.tail_list.selectAll()
+        c.check('Select All picks every tail', len(picker.tails()) == len(rigs))
+        picker.tail_list.clearSelection()
+        c.check('Select None picks none', not picker.tails() and picker.rig is None)
+        picker.reset()
+        c.check('and an action then asks for a tail',
+                'pick a tail' in picker.status.text(), picker.status.text())
+
+        left, right = rigs['L_tail'], rigs['R_tail']
+        cmds.select(right.ik_ctrls[0], left.float_ctrls[1], left.cog)
+        picker.get_from_selected()
+        c.check('Get from Selected picks the tails of the selected controls',
+                set(picker.tails()) == {left, right}, str(picker.tails()))
+        c.check('and shows the first selected', picker.rig == right, str(picker.rig))
+        cmds.select(left.cog)
+        picker.get_from_selected()
+        c.check('the cog names no tail', set(picker.tails()) == {left, right})
         picker.close()
     return c.result()
 
@@ -216,11 +251,39 @@ def test_pick(force=False):
         c.check('and an empty one none',
                 not any(b.isChecked() for b in picker._buttons.values()))
 
-        picker.select_mode('active')
+        toggles = picker._toggles
+        toggles['active'].click()
         c.check('Active Mode selects the mode controls',
                 _same(cmds.ls(sl=True), rig.mode_controls(rig.mode())))
-        picker.select_mode('all')
+        toggles['all'].click()
         c.check('Select All selects the tail', _same(cmds.ls(sl=True), rig.controls()))
+        c.check('and turns Active Mode off',
+                toggles['all'].isChecked() and not toggles['active'].isChecked())
+        toggles['base'].click()
+        c.check('Select Base selects the base control',
+                _same(cmds.ls(sl=True), [rig.basectrl]))
+        toggles['base'].click()
+        c.check('clicking it again deselects it and turns it off',
+                not cmds.ls(sl=True) and not any(b.isChecked() for b in toggles.values()))
+
+        _show(picker, rig, rigs['L_tail'])
+        toggles['active'].click()
+        both = rig.mode_controls(rig.mode()) + rigs['L_tail'].mode_controls(
+            rigs['L_tail'].mode())
+        c.check('a toggle selects across the picked tails', _same(cmds.ls(sl=True), both))
+        picker.switch_mode('Float', match=False)
+        c.check('Active Mode follows a mode switch',
+                _same(cmds.ls(sl=True), rig.float_ctrls + rig.upvec_ctrls
+                      + rigs['L_tail'].float_ctrls + rigs['L_tail'].upvec_ctrls))
+        c.check('and stays on', toggles['active'].isChecked())
+        picker.pick([rig.ik_ctrls[0]])
+        c.check('selecting anything else turns it off',
+                not toggles['active'].isChecked())
+
+        picker.switch_mode('FK', match=False)
+        c.check("FK's controls include the up-vector base that turns its root",
+                rig.upvec_ctrls[0] in rig.mode_controls('fk')
+                and rig.upvec_ctrls[1] not in rig.mode_controls('fk'))
         picker.close()
     return c.result()
 
@@ -245,8 +308,9 @@ def test_modes(force=False):
         c.check('and its rows', rows.get('Spline') and rows.get('Up vec')
                 and not rows.get('Float'), str(rows))
 
-        c.check('in both rows',
-                picker._match_modes['SplineIK'].styleSheet() == rt_picker.MODE_ACTIVE_STYLE)
+        c.check("the current mode's Match Pose to is off",
+                not picker._match_modes['SplineIK'].isEnabled()
+                and picker._match_modes['Float'].isEnabled())
 
         before = rt_fixture.bn_matrices(rig)
         picker._match_modes['Float'].click()
@@ -255,14 +319,30 @@ def test_modes(force=False):
         c.check('and holds the joints', moved < POS_TOL, f'{moved:.2e}')
         c.check('the marks follow',
                 picker._modes['Float'].styleSheet() == rt_picker.MODE_ACTIVE_STYLE)
+        c.check('and its Match Pose to turns off',
+                not picker._match_modes['Float'].isEnabled()
+                and picker._match_modes['SplineIK'].isEnabled())
 
+        picker.chk_match.setChecked(True)
+        before = rt_fixture.bn_matrices(rig)
+        picker._modes['SplineIK'].click()
+        c.check('Switch Mode to matches with the box on',
+                rig.mode() == rig.mode_index('SplineIK')
+                and _joints_moved(rig, before) < POS_TOL)
+
+        picker.chk_match.setChecked(False)
         rt_pose_test.pose_tail(rig, 5)
         rt_fixture.evaluate()
         before = rt_fixture.bn_matrices(rig)
         picker._modes['IK'].click()
-        c.check('Switch Mode switches', rig.mode() == rig.mode_index('IK'))
+        c.check('and switches raw with it off', rig.mode() == rig.mode_index('IK'))
+        # Before anything changes the time, which is an undo step of its own
+        cmds.undo()
+        c.check('one undo puts the switch back',
+                rig.mode() == rig.mode_index('SplineIK'), str(rig.mode()))
+        cmds.redo()
         moved = _joints_moved(rig, before)
-        c.check('raw, so the joints jump', moved > POS_TOL, f'{moved:.2e}')
+        c.check('so the joints jump', moved > POS_TOL, f'{moved:.2e}')
 
         _show(picker, rigs['L_tail'], rigs['R_tail'])
         picker.switch_mode('IK', match=True)
@@ -292,6 +372,16 @@ def test_pose(force=False):
         picker.reset()
         c.check('with nothing selected it resets the tail',
                 cmds.getAttr(f'{b}.translateX') == 0.0)
+
+        other = rigs['C_tail'].ik_ctrls[1]
+        for ctrl in (b, other):
+            cmds.setAttr(f'{ctrl}.translateX', 1.0)
+        cmds.select(other)
+        picker.reset()
+        c.check("a control of a tail not picked is ignored",
+                cmds.getAttr(f'{other}.translateX') == 1.0
+                and cmds.getAttr(f'{b}.translateX') == 0.0)
+        cmds.setAttr(f'{other}.translateX', 0.0)
 
         cmds.select(a)
         cmds.setAttr(f'{a}.translateY', 0.5)
@@ -443,6 +533,7 @@ def run_all(force=False):
     rt_fixture.guard_unsaved(force)
     results = {
         'tails': test_tails(True),
+        'picking tails': test_picking_tails(True),
         'pick': test_pick(True),
         'modes': test_modes(True),
         'pose': test_pose(True),
