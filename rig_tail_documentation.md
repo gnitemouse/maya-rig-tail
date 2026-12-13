@@ -397,17 +397,37 @@ and `rig_tail_stretch` before binding geometry.
 `IKFK_MODES_ALL` is positional: SplineIK, IK, Float, FK.
 
 On a rig with two or more parts and `MAIN_CONTROLLER` on, `rig_tail_ctrlall`
-adds a dashboard to the cog: an ALL section holding one `all_*` copy of each
-routed attribute, and an OVERRIDE section holding a per-tail flag choosing
-ALL against the tail's own values. The flag reads `Cog` or `Basectrl`, naming
-which control wins rather than reporting a state, since both sit in the same
-channel box.
+adds a dashboard to the cog: an ALL TAILS section holding one `all_*` copy of
+each routed dial (stretch, twist, animation FX), and an INHERIT section
+holding a per-tail flag, `{Tail} Inherit`, choosing those ALL TAILS values
+against the tail's own. The flag reads `Cog` or `Base`, naming the control
+whose dials count rather than reporting a state, since both sit in the same
+channel box. Every control of the tail shows it as `Inherit` under an ALL
+TAILS divider. The flag never decides the mode: each tail's own IKFK switch
+does, so switching one tail never switches another.
 
 **Consumers must read the routed value.** `rt_ctrlall.resolved_plug(rigname,
 attr)` returns the plug to read, and `rt_ctrlall.ikfk_driver(rigname)`
-returns the mode. Reading the raw per-tail switch or the plain basectrl
-attribute bypasses the override flag silently: the controls still obey it, so
-only the thing that skipped it misbehaves.
+returns the mode. Reading the plain basectrl attribute bypasses the Inherit
+flag silently: the controls still obey it, so only the thing that skipped it
+misbehaves.
+
+Builds before v1.1 also routed the mode through the flag, with an ALL IKFK
+switch on the cog. The next build of such a scene retires it
+(`retire_all_ikfk`): a tail that took its mode from ALL IKFK gets ALL IKFK's
+value or keys on its own switch, and one whose flag is keyed gets its mode
+baked, stepped, at every frame any of them was keyed. An excluded part keeps
+its hidden `{rigname}_ikfk_resolved` driver, fed from its own switch, until it
+is rebuilt.
+
+Maya lists dynamic attributes in creation order and cannot move one. When no
+control is left proxying the cog's TAIL IKFK, ALL TAILS and INHERIT
+attributes (after Remove Rig, or a Force Rebuild with no part excluded),
+`lift_cog_layout` takes them off and the build makes them again in order,
+with their values, keys and connections. A light rebuild keeps the controls,
+whose proxies pin the attributes, so a tail added to the roster lists its
+switch and flag at the bottom until the next Force Rebuild. Attributes Rig
+Tail did not make stay above the sections laid down again.
 
 ### 8. Animation FX
 
@@ -624,7 +644,7 @@ stay renameable, and still resolve for L/R pairing.
 | Build | Is not torn down and not rebuilt. Its controls, curves, clusters, SDK curves, FX network and geometry bind are left as they are, and its IKFK mode is not reset. |
 
 Two things stay roster-wide. Anything the cog owns per tail (the IKFK switch,
-the dashboard override flag) is still created for excluded parts, because
+the dashboard Inherit flag) is still created for excluded parts, because
 their rig is still in the scene and still needs those channels. Cleanup
 treats such a node as stale only when its part leaves `RIGPARTS` entirely.
 And `cleanup_rig`'s SDK animation-curve sweep spares the curves whose driven
@@ -795,9 +815,10 @@ whose falloffs are too narrow to bend every joint, and the FK chain must end
 the pose's length. Once the matcher exists, the
 suite also checks how it behaves in a shot: one undo restores everything (an
 FK fit included), an animated shot gets keys where the matcher wrote, a
-direction it cannot solve changes nothing, tails sharing the ALL switch
-are matched together, and a stretch dial shared by two tails is set only
-when both want it (`test_shared_length`, which first checks with
+direction it cannot solve changes nothing, a tail inheriting from the cog
+switches alone, and a stretch dial shared by two tails is set only when both
+want it, the tail needing its own length being switched to Base otherwise
+(`test_shared_length`, which first checks with
 `rig_tail_build_test.test_indiv_fk_gain` that the pair's mirrored Indiv FK
 controls turn their joints fully).
 
@@ -1058,15 +1079,15 @@ The Main Controller dashboard for rigs with two or more tails.
 | Function | Purpose |
 |----------|---------|
 | `active()` | Whether the dashboard should be built |
-| `add_dashboard_to_cog(cog_ctrl, fk, ik)` | Build the ALL and OVERRIDE sections |
-| `add_all_ikfk_to_cog(cog_ctrl, ...)` | The ALL IKFK dial |
-| `order_all_section(cog_ctrl, specs)` | Hold the ALL section in a stable order |
-| `add_override_to_control(rigname, control)` | Add the per-tail override flag |
-| `build_override_conditions(rigname, fk, ik)` | Condition network routing ALL against own |
+| `add_dashboard_to_cog(cog_ctrl, fk, ik)` | Build the ALL TAILS and INHERIT sections |
+| `order_all_section(cog_ctrl, specs)` | Hold the ALL TAILS section in a stable order, keys kept |
+| `cog_layout(fk, ik)` / `lift_cog_layout(cog_ctrl, fk, ik)` / `lift_attrs(node, attrs)` / `restore_attrs(node, held, fresh=())` | Lay the cog's sections down again in order when no control proxies them |
+| `add_override_to_control(rigname, control)` | Add the per-tail Inherit proxy, relabeling an older one |
+| `build_override_conditions(rigname, fk, ik)` | Condition network routing ALL TAILS against own, per dial |
 | `resolved_plug(rigname, attr)` | The plug a consumer must read |
-| `ikfk_driver(rigname)` | The mode a consumer must read |
-| `routed_attr_specs()` / `all_attr(attr)` / `condition_node(...)` | Dashboard naming helpers |
-| `hide_resolved_attrs(rigname)` | Keep the routing nodes out of the channel box |
+| `ikfk_driver(rigname)` | The mode a consumer must read: the tail's own switch |
+| `retire_all_ikfk(cog_ctrl, rebuilt)` | Take a pre-v1.1 ALL IKFK out of a scene, each tail keeping its mode |
+| `routed_attr_specs()` / `all_attr(attr)` / `condition_node(...)` / `inherit_nice_name(rigname)` | Dashboard naming helpers |
 | `cleanup_ctrlall(fk, ik)` | Remove dashboard nodes for parts that left the roster |
 
 ### rig_tail_setup.py (rt_setup)
@@ -1231,13 +1252,23 @@ references and renames, where stored names would not.
 | `find_rig(rigname, namespace=None)` | One part; raises when the name is ambiguous across namespaces |
 | `rig_from_node(node)` | The part a control or joint belongs to |
 | `rig_scale(rig)` | The uniform scale the rig is under, read off its base control |
-| `RigPart` | Typed access: node lists base to tip, `space_ctrls`, `rest_fit`, `mode_controls(mode)`, `mode_index(mode)`, `mode_plug()`, `mode()`, `set_mode(mode)` |
+| `RigPart` | Typed access: node lists base to tip, `space_ctrls`, `rest_fit`, `mode_controls(mode)`, `mode_index(mode)`, `mode_plug()`, `mode()`, `set_mode(mode)`, `inherit_plug()`, `inherits()`, `inherited_dials()`, `set_inherit(cog)` |
+| `copy_channel(src, dst)` / `clear_channel(plug)` | Make one channel hold what another does at every frame (its keys copied); take a channel's driver off |
 
 Modes are recorded by kind as well as by name (`spline`, `ik`, `float`,
 `fk`), because the build gives a mode its behavior by position, so a renamed
 mode keeps its kind. `mode_plug()` returns the attribute that decides the
-mode now: `cog_ctrl.all_ikfk` while the Main Controller is built and the
-part's override follows ALL, otherwise the part's own switch.
+mode: the part's own switch. On a rig built before v1.1 under the Main
+Controller and not rebuilt since, it is `cog_ctrl.all_ikfk` while the part
+inherits from the cog.
+
+Under the Main Controller, `inherits()` says whether the part takes its dials
+from the cog's ALL TAILS, and `inherited_dials()` pairs each base control
+dial with the ALL TAILS dial it gives way to, read off the flag's condition
+nodes. `set_inherit(False)` moves the part to Base without anything moving:
+the ALL TAILS values and keys are copied onto its own dials first.
+`set_inherit(True)` puts it back on Cog, taking the ALL TAILS values as they
+are. A keyed, driven or locked flag is refused.
 
 Manifest version 2 adds `restFit`: where every SplineIK, IK, Float and
 up-vector control, and every cluster pivot, sits relative to its nearest BN
@@ -1334,13 +1365,15 @@ every joint kinked on its own, within 1.3%, 14° and 10°, which is what the
 curve can represent.
 
 Into FK, the length comes first. FK lengthens only through the stretch dial
-in effect, the tail's own or, under the Main Controller, the cog's ALL dial
-when the tail follows ALL. The matcher solves that dial, within its limits,
-for the FK chain to measure what the captured pose does. A dial shared by
-several tails is set only when every one of them wants the same value to
-within `FIT_LENGTH_AGREE` (0.2%); otherwise setting it would pop the tails
-not being matched, so it is left alone and the animator is warned to set the
-tail's override to Basectrl. A locked dial, or one driven by anything but a
+in effect, the tail's own or, under the Main Controller, the cog's ALL TAILS
+dial when the tail inherits from the cog. The matcher solves that dial,
+within its limits, for the FK chain to measure what the captured pose does.
+A dial shared by several tails is set only when every one of them wants the
+same value to within `FIT_LENGTH_AGREE` (0.2%); otherwise setting it would
+pop the tails not being matched, so it is left alone, and the tail needing
+another length is switched to Base (`RigPart.set_inherit`, nothing moving)
+and given it on its own dial. A tail whose Inherit flag is keyed or locked
+is left, with a warning. A locked dial, or one driven by anything but a
 key, is left alone as well.
 
 Into FK on a rig without Indiv FK, only the variable FK controls can hold
@@ -1469,8 +1502,18 @@ with Auto Key off so the round trip leaves no keys. Dials copy unchanged
 because the build signs them for `MIRROR_BEHAVIOR` 'mirror' and
 'symmetric'; under 'parallel' a copied dial is not its mirror. Naming a
 whole tail or a mode copies the mode too, unless the partner's switch also
-decides a third tail (ALL under the Main Controller). A center tail has no
-partner and is skipped with a warning.
+decides a third tail (ALL IKFK, on a rig built before v1.1). A center tail
+has no partner and is skipped with a warning.
+
+Under the Main Controller, a tail on Cog takes its dials from the cog's ALL
+TAILS, and the copies on its base control drive nothing. A `reset` or
+`mirror` that would change one of those dials switches the tail to Base
+first (`RigPart.set_inherit`, copying the ALL TAILS values and keys so
+nothing else moves), so the write lands on that tail alone and every other
+tail on Cog stays as it was; a write that changes none of them switches
+nothing. `mirror` reads an inheriting source's dials from ALL TAILS, the
+values it shows. `key` leaves out the base control's copies of inherited
+dials: the shared values are the cog's to key.
 
 ### rig_tail_space.py (rt_space)
 
@@ -1542,7 +1585,8 @@ so it works on referenced rigs under any namespace.
 | Tails | Every tail in the scene, with Refresh, Select All, Select None and Get from Selected (the tails of the selected controls). The first picked fills the panels below, which hide while none is picked; everything the window does acts on the picked tails only |
 | Controls | A button per control of the first picked tail, a row per kind. Click selects, Shift toggles, Ctrl deselects; a row's label picks the row. Buttons light with the scene's selection, and the current mode's rows are marked. All Controls, Base Control and Active Mode are exclusive toggles that keep those controls of every picked tail selected, across a mode switch and a change of tails; another selection turns them off |
 | Modes | Switch Mode to, a button per mode, the current one marked: the raw switch, or `match_and_switch` with *Match pose when switching* on (off by default, since a match takes time). Match Pose to does not switch: it poses the current mode's controls to the pose another mode's controls hold, by a raw switch to that mode and `match_and_switch` back. A button is off where no picked tail can be matched from that mode, and its tooltips say when a direction is fitted. The status line says what is being matched while it runs |
-| Pose | Reset, Mirror, Flip and Key on the selected controls of the picked tails, or on the picked tails whole when none of theirs is selected |
+| Inherit | Main Controller only. *Dials from* Cog or Base for the picked tails, the shown tail's marked: Cog takes the cog's ALL TAILS values; Base the tail's own, starting from the ALL TAILS values and keys so nothing moves (`RigPart.set_inherit`). The mode is never inherited: every tail switches alone |
+| Pose | Reset, Mirror, Flip and Key on the selected controls of the picked tails, or on the picked tails whole when none of theirs is selected. One that changes a dial a tail inherits switches that tail to Base first (see `rig_tail_pose`), and the status line names it |
 | Spaces | Each space control's space; picking one calls `switch_space` |
 
 Every action is one undo step and keys only what is already animated. A
@@ -1675,7 +1719,7 @@ main window through `get_maya_window()`.
 | `rig_tail_picker_test` | `main(png=None)` (headless), `run_all(force=False)`, `snapshot(path)`, `test_tails()`, `test_pick()`, `test_modes()`, `test_pose()`, `test_spaces()`, `test_jobs()`, `test_relaunch()`, `test_containment()` |
 
 `rig_tail_build_test` also carries per-system checks (`test_matrix`,
-`test_ikfk_drive`, `test_override_routing`, `test_stretch`,
+`test_ikfk_drive`, `test_inherit_routing`, `test_cog_layout`, `test_stretch`,
 `test_global_scale`, `test_indiv_fk_gain`, `test_wave`, `test_curl`, `test_solver_curve_shape`,
 and others) plus scene inspection
 helpers (`show_data_flow`, `print_chain`, `dump_chain`, `print_matrix`).

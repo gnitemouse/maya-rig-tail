@@ -71,23 +71,25 @@ HOW EACH DIRECTION IS SOLVED
     FK length, into either FK.
         FK lengthens only through a stretch dial, so a Float or IK pose
         whose curve grew would land short at the tip by the stretch. The
-        dial FK reads (the tail's own, or the cog's ALL when the Main
-        Controller routes it there) is set first so the FK chain is as long
-        as the pose, within the stretch clamp. Bones stretch evenly in FK,
-        so an unevenly stretched pose is matched in shape at those bones. A
-        dial several tails share is set only when they all agree on its
-        value; otherwise it is left, with a warning naming the tail that
-        needed it. FK never moves the root joint, so a pose whose base was
-        moved lands only as close as that allows.
+        dial FK reads (the tail's own, or the cog's ALL TAILS one when the
+        tail inherits it) is set first so the FK chain is as long as the
+        pose, within the stretch clamp. Bones stretch evenly in FK, so an
+        unevenly stretched pose is matched in shape at those bones. A dial
+        several tails share is set only when they all agree on its value;
+        otherwise each tail needing another length is switched to its own
+        dials (Inherit: Base, nothing moving) and given its length there.
+        FK never moves the root joint, so a pose whose base was moved lands
+        only as close as that allows.
 
     Refused with NotImplementedError: out of FK on a manifest without rest
     frames, and into FK on a rig with no FK controls.
 
 SWITCHES SHARED BY SEVERAL TAILS
 
-    With the Main Controller, a tail following the cog's ALL switch is
-    switched by writing ALL, which switches every tail following it. All
-    of them are matched together, so none pops.
+    Every tail has its own switch. On a rig built before v1.1 under the
+    Main Controller and not rebuilt since, a tail inheriting from the cog
+    is switched by writing ALL IKFK, which switches every tail following
+    it. All of them are matched together, so none pops.
 
 KEYS
 
@@ -155,7 +157,7 @@ FIT_REACH_DIAL = 0.5
 # fit_layout runs its full fit from this many of the starting layouts
 # _layouts offers, the ones a rotation-only fit scores best at
 FIT_LAYOUT_STARTS = 2
-# A stretch dial shared by several tails (the Main Controller's ALL) is set
+# A stretch dial shared by several tails (the Main Controller's ALL TAILS) is set
 # only when it gives every one of them its length within this fraction
 FIT_LENGTH_AGREE = 2e-3
 
@@ -537,11 +539,14 @@ def _fit_lengths(rigs, captured, written, skipped):
     tip by the stretch, whatever the rotations do. FK length follows the
     dial linearly up to the stretch clamp, so a few secant steps find it.
 
-    A dial can be shared: every tail following the Main Controller's ALL
-    takes its length from the cog's. It is set only when the tails it
-    lengthens agree on a value, since a compromise would move tails already
-    holding their pose. Otherwise it is left alone and the animator is told
-    how to free the tail that needed it.
+    A dial can be shared: every tail inheriting the Main Controller's ALL
+    TAILS takes its length from the cog's. It is set only when the tails
+    it lengthens agree on a value, since a compromise would move tails
+    already holding their pose. Otherwise each tail that needs another
+    length is switched to Base (RigPart.set_inherit, which copies the ALL
+    TAILS values onto its own dials so nothing moves) and given its length
+    on its own dial; one whose Inherit flag is keyed or locked is left,
+    with a warning.
     '''
     groups = {}
     for r in rigs:
@@ -570,14 +575,23 @@ def _fit_lengths(rigs, captured, written, skipped):
         miss = max(abs(length - want[r]) / want[r] for r, length in lengths().items())
         cmds.setAttr(plug, start)
         if len(sharing) > 1 and miss > FIT_LENGTH_AGREE:
-            needed = [r.rigname for r in moving
+            needed = [r for r in moving
                       if abs(have[r] - want[r]) > FIT_LENGTH_AGREE * want[r]]
-            if needed:
-                cmds.warning(
-                    f'rigTail match: {", ".join(needed)} cannot match length in FK: '
-                    f'{plug} sets the length of {len(sharing)} tails, which need '
-                    f'different values. Set the tail\'s override to Basectrl to '
-                    f'give it its own stretch.')
+            freed = []
+            for r in needed:
+                try:
+                    if r.set_inherit(False):
+                        freed.append(r)
+                except ValueError as exc:
+                    cmds.warning(
+                        f'rigTail match: {r.rigname} cannot match length in FK: '
+                        f'{plug} sets the length of {len(sharing)} tails, which '
+                        f'need different values, and {exc}')
+            if freed:
+                om.MGlobal.displayInfo(
+                    f"rigTail match: {', '.join(r.rigname for r in freed)} now "
+                    f"use their own dials (Inherit: Base) to match length in FK")
+                _fit_lengths(freed, captured, written, skipped)
             continue
         _set(plug, value, written, skipped)
 

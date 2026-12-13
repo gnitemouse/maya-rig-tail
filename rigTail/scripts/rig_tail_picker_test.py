@@ -22,6 +22,9 @@ the scene as it is.
     With no tail picked, only Tails shows.
     Reset, Mirror, Flip and Key act on the selected controls of the picked
     tails, or on the picked tails when none of theirs is selected.
+    Under the Main Controller the Inherit row sets where the picked tails'
+    dials come from, and the status line names a tail an action switched
+    to Base.
     A space combo switches its control, holding it, and shows the space
     the control is in.
     A refusal (mirroring a tail with no partner) becomes a warning in the
@@ -128,9 +131,9 @@ def main(png=None):
     return ok
 
 
-def _picker(force):
+def _picker(force, **kwargs):
     '''A fresh fixture and a picker over it: (picker, {name: RigPart}).'''
-    rigs = rt_fixture.build_fixture(PARTS, force=force)
+    rigs = rt_fixture.build_fixture(PARTS, force=force, **kwargs)
     _app()
     import rig_tail_picker as rt_picker
     return rt_picker.TailPicker(), rigs
@@ -443,6 +446,58 @@ def test_pose(force=False):
     return c.result()
 
 
+def test_inherit(force=False):
+    '''
+    The Inherit row shows under the Main Controller only, marks the shown
+    tail's choice and sets it for the picked tails. A Reset that changes
+    a dial a tail inherits switches that tail to Base, and says so. A mode
+    switch moves the picked tail alone.
+    '''
+    import rig_tail_picker as rt_picker
+    c = _Checks('INHERIT')
+    with rt_fixture.isolated_constants():
+        picker, rigs = _picker(force)
+        _show(picker, rigs['C_tail'])
+        c.check('hidden without the Main Controller', picker.inherit_box.isHidden())
+        picker.close()
+
+        picker, rigs = _picker(True, main_controller=True)
+        center, left, right = rigs['C_tail'], rigs['L_tail'], rigs['R_tail']
+        _show(picker, left, right)
+        cog, base = picker._inherit[True], picker._inherit[False]
+        c.check('shown under the Main Controller', not picker.inherit_box.isHidden())
+        c.check('Cog marked', cog.styleSheet() == rt_picker.MODE_ACTIVE_STYLE)
+        base.click()
+        c.check('Base sets every picked tail', not left.inherits() and not right.inherits())
+        c.check('and only them', center.inherits())
+        c.check('Base marked', base.styleSheet() == rt_picker.MODE_ACTIVE_STYLE
+                and cog.styleSheet() != rt_picker.MODE_ACTIVE_STYLE)
+        c.check('the status names them', 'Inherit Base: L_tail, R_tail'
+                in picker.status.text(), picker.status.text())
+        cog.click()
+        c.check('Cog sets them back', left.inherits() and right.inherits())
+
+        cmds.setAttr(f'{left.cog}.all_twist', 20)
+        _show(picker, left)
+        cmds.select(cl=True)
+        picker.reset()
+        c.check('a Reset changing an inherited dial switches the tail to Base',
+                not left.inherits() and right.inherits() and center.inherits())
+        c.check('and the status says so', 'L_tail now Inherit: Base'
+                in picker.status.text(), picker.status.text())
+
+        for rig in (center, left, right):
+            rig.set_mode('Float')
+        _show(picker, center)
+        picker.switch_mode('IK', match=False)
+        c.check('a mode switch moves the picked tail alone',
+                center.mode() == center.mode_index('IK')
+                and left.mode() == right.mode() == left.mode_index('Float'),
+                f'{center.mode()}, {left.mode()}, {right.mode()}')
+        picker.close()
+    return c.result()
+
+
 def test_spaces(force=False):
     '''A space combo switches its control, holding it, and shows its space.'''
     import rig_tail_space as rt_space
@@ -564,6 +619,7 @@ def run_all(force=False):
         'pick': test_pick(True),
         'modes': test_modes(True),
         'pose': test_pose(True),
+        'inherit': test_inherit(True),
         'spaces': test_spaces(True),
         'jobs': test_jobs(True),
         'relaunch': test_relaunch(True),

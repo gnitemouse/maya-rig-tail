@@ -49,8 +49,8 @@ or left uninstalled.
   keyed when the shot is animated
 - **Stretch and squash:** with optional volume preservation
 - **Wave and curl FX:** procedural animation effects
-- **Main Controller:** a cog dashboard driving every tail at once, with a
-  per-tail override, for multi-tail rigs
+- **Main Controller:** a cog dashboard whose ALL TAILS dials drive every
+  tail at once, with a per-tail Inherit choice, for multi-tail rigs
 - **Skin preservation:** rebuilds keep existing skinClusters and their
   painted weights
 - **JSON configs:** every setting round-trips to a file, so a setup can be
@@ -193,7 +193,10 @@ intact, or the mesh is unbound and rebound from scratch.
 - IK/FK switches live on the cog control, and every control carrying those
   dials shows proxies of them, so an animator can switch from whichever
   control is already selected. On a multi-tail rig the Main Controller adds
-  ALL dials plus a per-tail override.
+  ALL TAILS dials (stretch, twist and the FX) on the cog, and each tail's
+  **Inherit** flag takes its dials from there (Cog) or from its own base
+  control (Base). The mode is never inherited: every tail has its own
+  switch.
 - The switch itself is a hard snap, so `rig_tail_matchpose` poses the
   target mode's controls to hold the pose first, then switches. Within
   SplineIK, IK and Float, and from them into Indiv FK, the joints stay put to
@@ -205,7 +208,8 @@ intact, or the mesh is unbound and rebound from scratch.
   the pose's shape and then to its joints, which finds a variable FK pose
   again exactly, even on a long tail. Into FK, the matcher sets the stretch
   dial for the pose's length; a dial shared by several tails is set only
-  when they all want the same value, and the animator is told otherwise.
+  when they all want the same value, and otherwise the tail that needs its
+  own length is switched to Base and given it there.
 
   ```python
   import rig_tail_matchpose as rt_matchpose
@@ -320,8 +324,12 @@ Selected** picks the tails of the selected controls): a button per control
 that lights with the scene's selection, **All Controls**, **Base Control**
 and **Active Mode** toggles, the mode switch (**Switch Mode to**), **Match
 Pose to**, which poses the current mode to another mode's pose without
-switching, **Reset**, **Mirror**, **Flip** and **Key**, and a space menu for
-each space control.
+switching, **Inherit** (under the Main Controller: whether the picked
+tails' dials come from the cog or their own base controls), **Reset**,
+**Mirror**, **Flip** and **Key**, and a space menu for each space control.
+A Reset, Mirror or Flip that changes a dial a tail inherits from the cog
+switches that tail to its own dials first, so the other tails stay put; the
+status line says when it does.
 Every action is one undo step and keys only what is already animated. The
 picker finds tails through their manifests, so it works on a referenced rig
 under any namespace.

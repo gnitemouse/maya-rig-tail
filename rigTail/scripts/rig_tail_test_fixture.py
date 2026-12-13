@@ -112,7 +112,7 @@ def _make_chain(rigname, n):
 def build_fixture(parts=('C_tail',), joints=12, indiv_fk=True,
                   num_ctrl_ik=5, num_ctrl_fk=3, main_controller=False,
                   effects=('stretchy',), spaces_extra=(), force=False,
-                  new_scene=True):
+                  new_scene=True, force_rebuild=False):
     '''
     Open a new scene, make one synthetic BN chain per part and build them.
 
@@ -130,6 +130,8 @@ def build_fixture(parts=('C_tail',), joints=12, indiv_fk=True,
         spaces_extra (tuple): SPACES_EXTRA, nodes the caller has made
         force (bool): Discard unsaved changes in the open scene
         new_scene (bool): False to rebuild in the open scene instead
+        force_rebuild (bool): FORCE_REBUILD, the Tail Builder's Force
+            Rebuild: tear every part down rather than reuse it
 
     Return
         dict: {rigname: rig_tail_meta.RigPart}
@@ -148,7 +150,7 @@ def build_fixture(parts=('C_tail',), joints=12, indiv_fk=True,
     rt_constants.INDIV_FK = indiv_fk
     rt_constants.MAIN_CONTROLLER = main_controller
     rt_constants.BIND_GEOMETRY = False
-    rt_constants.FORCE_REBUILD = False
+    rt_constants.FORCE_REBUILD = force_rebuild
     rt_constants.NUM_CTRL_IK = num_ctrl_ik
     rt_constants.NUM_CTRL_FK = num_ctrl_fk
     rt_constants.SPACES_EXTRA = list(spaces_extra)
@@ -175,6 +177,12 @@ def evaluate():
 def bn_matrices(rig):
     '''World matrix of every BN joint, base to tip.'''
     return [cmds.xform(j, q=True, ws=True, m=True) for j in rig.bn_joints]
+
+
+def bn_matrices_at(rig, frame):
+    '''bn_matrices at a frame, the current time moved there.'''
+    cmds.currentTime(frame, e=True)
+    return bn_matrices(rig)
 
 
 def _rows(m):

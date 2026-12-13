@@ -38,6 +38,28 @@ WHICH CHANNELS
     switch) already cover. A locked channel, or one driven by anything but
     an animCurve, is left alone and reported in a warning.
 
+DIALS A TAIL INHERITS
+
+    Under the Main Controller a tail whose Inherit flag reads Cog takes its
+    stretch, twist and animation dials from the cog's ALL TAILS section,
+    and the copies on its own base control drive nothing. Every tail on
+    Cog shares those values, so writing them would change all of them.
+    Instead:
+        reset, mirror, flip   a write that would change a dial the tail
+                              inherits switches the tail to Base first
+                              (RigPart.set_inherit), which copies the ALL
+                              TAILS values and keys onto its own dials so
+                              nothing else moves; then the write lands on
+                              the tail alone. A write that leaves the dial
+                              where it is switches nothing.
+        mirror, flip          read an inheriting source tail's dials from
+                              ALL TAILS: the values it shows.
+        key                   leaves out the base control's copies of the
+                              dials a tail inherits, which nothing reads.
+                              The shared values are the cog's to key.
+    A tail whose flag is keyed or locked is not switched; its dials are
+    left alone, with a warning.
+
 KEYS
 
     key=None (default) keys only the channels written that already carry
@@ -75,8 +97,8 @@ HOW A POSE IS MIRRORED
 
     The tail's mode goes across too when a whole tail is named, or a mode
     is; naming single controls copies just those. A partner whose switch
-    also decides some third tail (the cog's ALL, under the Main
-    Controller) is left in its mode, with a warning.
+    also decides some third tail (the cog's ALL IKFK, on a rig built
+    before v1.1 and not rebuilt since) is left in its mode, with a warning.
 
     A center tail has no partner and is skipped with a warning.
 
@@ -245,9 +267,10 @@ def reset(target=None, mode=None, key=None):
     ctrls = controls(target, mode)
     written, skipped = {}, []
     with _undo_chunk('rigTail reset'):
-        for ctrl in ctrls:
-            for plug in _channels(ctrl):
-                _set(plug, _default(plug), written, skipped)
+        plan = {plug: _default(plug) for ctrl in ctrls for plug in _channels(ctrl)}
+        _free_dials(plan)
+        for plug, value in plan.items():
+            _set(plug, value, written, skipped)
         _key(written, key)
     _warn_skipped(skipped)
     return written
@@ -310,8 +333,10 @@ def mirror(target=None, mode=None, flip=False, key=None):
     written, skipped = {}, []
     with _undo_chunk('rigTail mirror'), _autokey_off():
         values = {src: _read(src) for src, _ in moves}
+        _read_inherited(values)
         modes = {r: r.mode() for pair in switched for r in pair}
         signs = _measure_signs(pairs, tails)
+        plan = {}
         for src, dst in moves:
             s = signs[(src, dst)] if (src, dst) in signs else signs[(dst, src)]
             det = s[0] * s[1] * s[2]
@@ -323,7 +348,10 @@ def mirror(target=None, mode=None, flip=False, key=None):
                     value *= s[ROTATE.index(attr)] * det
                 plug = f'{dst}.{attr}'
                 if plug in channels:
-                    _set(plug, value, written, skipped)
+                    plan[plug] = value
+        _free_dials(plan)
+        for plug, value in plan.items():
+            _set(plug, value, written, skipped)
         for rig, partner in switched:
             _mirror_mode(partner, modes[rig], [rig], written, skipped)
             if flip:
@@ -475,16 +503,84 @@ def key(target=None, mode=None):
     '''
     plugs, skipped = [], []
     with _undo_chunk('rigTail key'):
-        for ctrl in controls(target, mode):
-            for plug in _channels(ctrl):
-                if _writable(plug):
-                    node, attr = plug.split('.', 1)
-                    cmds.setKeyframe(node, attribute=attr)
-                    plugs.append(plug)
-                else:
-                    skipped.append(plug)
+        channels = [plug for ctrl in controls(target, mode) for plug in _channels(ctrl)]
+        # Copies of dials the tail takes from the cog: nothing reads them
+        unread = _inheriting(channels)
+        for plug in channels:
+            if plug in unread:
+                continue
+            if _writable(plug):
+                node, attr = plug.split('.', 1)
+                cmds.setKeyframe(node, attribute=attr)
+                plugs.append(plug)
+            else:
+                skipped.append(plug)
     _warn_skipped(skipped)
     return plugs
+
+
+# INHERITED DIALS ======================================================
+
+def _inheriting(plugs):
+    '''
+    {plug: (RigPart, shared plug)} for those of plugs that are base control
+    dials their tail takes from the cog's ALL TAILS right now.
+    '''
+    plugs = set(plugs)
+    out, seen = {}, set()
+    for plug in plugs:
+        node = plug.split('.', 1)[0]
+        if node in seen:
+            continue
+        seen.add(node)
+        rig = rt_meta.rig_from_node(node)
+        if rig is None or not _same(node, rig.basectrl) or not rig.inherits():
+            continue
+        for own, shared in rig.inherited_dials().items():
+            if own in plugs:
+                out[own] = (rig, shared)
+    return out
+
+
+def _read_inherited(values):
+    '''Replace, in {control: {attr: value}}, the inherited dials by the values they show.'''
+    plugs = [f'{ctrl}.{attr}' for ctrl, attrs in values.items() for attr in attrs]
+    for own, (_rig, shared) in _inheriting(plugs).items():
+        ctrl, attr = own.split('.', 1)
+        values[ctrl][attr] = cmds.getAttr(shared)
+
+
+def _free_dials(plan):
+    '''
+    Ready a {plug: value} write for the tails that inherit some of its
+    dials: switch to Base each tail whose inherited dials it would change
+    (see DIALS A TAIL INHERITS), and take out of plan the inherited dials
+    left, which already show their value or whose tail could not be
+    switched.
+
+    Return
+        list: the RigParts switched to Base
+    '''
+    dials = _inheriting(plan)
+    changing = []
+    for own, (rig, shared) in dials.items():
+        if rig not in changing and abs(cmds.getAttr(shared) - plan[own]) > 1e-9:
+            changing.append(rig)
+    freed = []
+    for rig in changing:
+        try:
+            rig.set_inherit(False)
+            freed.append(rig)
+        except ValueError as exc:
+            cmds.warning(f'rigTail pose: {exc}')
+    for own, (rig, _shared) in dials.items():
+        if rig not in freed:
+            del plan[own]
+    if freed:
+        om.MGlobal.displayInfo(
+            f"rigTail pose: {', '.join(r.rigname for r in freed)} now use "
+            f"their own dials (Inherit: Base)")
+    return freed
 
 
 # CHANNELS =============================================================

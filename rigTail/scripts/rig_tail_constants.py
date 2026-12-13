@@ -379,27 +379,33 @@ TWIST_DIVIDER = ('twist_divider', '----------', 'TWIST')
 SCALE_DIVIDER = ('scale_divider', '----------', 'JNT SCALE')
 
 # Naming Template: main controller dashboard (see rig_tail_ctrlall).
-# Real ALL values and per-tail override flags live on the cog control
-# (like the per-tail IKFK switches); each basectrl carries a proxy of
-# its own override flag.
-ALL_DIVIDER = ('all_divider', '----------', 'ALL')
-# OVERRIDE labels the per-tail flag section on the cog; OVERRIDE ALL
-# labels the flag's proxy on each control ('Override All' = override
-# the ALL section with this tail's own values)
-OVERRIDE_DIVIDER = ('override_divider', '----------', 'OVERRIDE')
-OVERRIDE_ALL_DIVIDER = ('override_all_divider', '----------', 'OVERRIDE ALL')
-# Per-tail override flag on the cog: Cog (0, default) = the tail follows
-# the ALL section, Basectrl (1) = it uses its own values. The enum names
-# the control that wins rather than the flag's state, because both dials
-# sit in the same channel box and a bare Off/On does not say which of the
-# two an animator is reading. The positions are the contract - the
-# override conditions test == 1 - so the labels can be renamed but not
-# reordered.
+# The shared ALL TAILS values and the per-tail Inherit flags live on the
+# cog control (like the per-tail IKFK switches); each control of a tail
+# carries a proxy of its own flag.
+ALL_DIVIDER = ('all_divider', '----------', 'ALL TAILS')
+# INHERIT labels the per-tail flag section on the cog. On a tail's
+# controls the flag's proxy sits under ALL TAILS, naming the section it
+# inherits from. The long names are the ones earlier builds made, so a
+# rebuild relabels the existing dividers in place.
+OVERRIDE_DIVIDER = ('override_divider', '----------', 'INHERIT')
+OVERRIDE_ALL_DIVIDER = ('override_all_divider', '----------', 'ALL TAILS')
+# Per-tail Inherit flag on the cog: Cog (0, default) = the tail takes its
+# dials from the ALL TAILS section, Base (1) = from its own base control.
+# The enum names the control whose values count rather than the flag's
+# state, because both sets of dials sit in the same channel box and a
+# bare Off/On does not say which of the two an animator is reading. The
+# positions are the contract - the override conditions test == 1 - so
+# the labels can be renamed but not reordered. The long name keeps its
+# old '_override' spelling so scenes built before the rename keep their
+# flags. The flag never decides the mode: each tail's own switch does.
 OVERRIDE = '{rigname}_override'
-OVERRIDE_ENUM = 'Cog:Basectrl'
-# Hidden resolved IKFK driver on the cog (all_ikfk vs the tail's own
-# switch, picked by its override condition); the mode SDKs are driven
-# from this when the dashboard is active
+OVERRIDE_ENUM = 'Cog:Base'
+INHERIT_NICE = 'Inherit'
+# Hidden IKFK driver that builds before v1.1 left on the cog (ALL IKFK vs
+# the tail's own switch, picked by its flag). No longer built: a rebuild
+# retires it (rig_tail_ctrlall.retire_all_ikfk), except on an excluded
+# part, whose untouched mode network still reads it and where it is fed
+# straight from the tail's own switch instead
 IKFK_RESOLVED = '{rigname}_ikfk_resolved'
 # Prefix of the ALL attributes on the cog ('all_ikfk', 'all_stretch', ...)
 ALL_PREFIX = 'all_'

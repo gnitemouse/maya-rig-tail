@@ -16,7 +16,7 @@ Usage:
     rt_meta_test.test_manifest_contents()         # counts, modes, switch plug
     rt_meta_test.test_rebuild_refresh()           # light rebuild reuses, count change re-lists
     rt_meta_test.test_remove_rig()                # Remove Rig takes the manifest too
-    rt_meta_test.test_dashboard_routing()         # mode plug follows the override flag
+    rt_meta_test.test_dashboard_routing()         # own switches; Inherit routes dials
     rt_meta_test.test_referenced_namespaces()     # two references, found apart
     rt_meta_test.test_reference_isolation()       # no rig node escapes its namespace
     rt_meta_test.test_shared_node_migration()     # an older rig's shared nodes go on rebuild
@@ -159,29 +159,60 @@ def test_remove_rig(force=False):
 
 def test_dashboard_routing(force=False):
     '''
-    With the Main Controller on, a tail follows the ALL switch until its
-    override flag reads Basectrl, and mode_plug names whichever plug is
-    deciding. The L/R pair also records each other as mirror partners.
+    With the Main Controller on, each tail's own switch decides its mode
+    whatever its Inherit flag reads, so switching one never switches
+    another. The flag routes the dials: set_inherit to Base copies the ALL
+    TAILS values and keys onto the tail's own dials, so nothing moves; back
+    to Cog the tail takes the shared values again. The L/R pair also
+    records each other as mirror partners.
     '''
     c = _Checks('DASHBOARD ROUTING')
     with rt_fixture.isolated_constants():
         rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'),
                                         main_controller=True, force=force)
         left, right = rigs['L_tail'], rigs['R_tail']
-        override = f'{left.cog}.L_tail_override'
-        cmds.setAttr(override, 0)
-        c.check('Cog: ALL decides', left.mode_plug() == 'cog_ctrl.all_ikfk',
-                str(left.mode_plug()))
-        left.set_mode('Float')
-        right_follows = rig_mode_after(right)
-        c.check('writing ALL moves a following tail too',
-                right_follows == right.mode_index('Float'), str(right_follows))
-        cmds.setAttr(override, 1)
-        c.check('Basectrl: the tail switch decides',
+        flag = f'{left.cog}.L_tail_override'
+        c.check('the Inherit flag', left.inherit_plug() == flag, str(left.inherit_plug()))
+        c.check('Cog by default', left.inherits() and right.inherits())
+        c.check('no ALL IKFK', not cmds.attributeQuery('all_ikfk', n=left.cog, ex=True))
+        c.check('Cog: the tail switch decides',
                 left.mode_plug() == 'cog_ctrl.L_tail_ikfk', str(left.mode_plug()))
-        left.set_mode('IK')
-        c.check('effective mode follows the tail switch',
-                rig_mode_after(left) == left.mode_index('IK'))
+        right.set_mode('IK')
+        left.set_mode('Float')
+        c.check('switching one tail leaves the other',
+                rig_mode_after(right) == right.mode_index('IK'), str(right.mode()))
+        c.check('and switches the one',
+                rig_mode_after(left) == left.mode_index('Float'), str(left.mode()))
+
+        dials = left.inherited_dials()
+        stretch = f'{left.basectrl}.stretch'
+        c.check('inherited dials pair the base control with ALL TAILS',
+                dials.get(stretch) == 'cog_ctrl.all_stretch', str(dials.get(stretch)))
+        c.check('the mode is not among them',
+                not any(p.startswith('cog_ctrl.') for p in dials), str(list(dials)))
+        cmds.setKeyframe(left.cog, attribute='all_stretch', t=1, v=0)
+        cmds.setKeyframe(left.cog, attribute='all_stretch', t=10, v=4)
+        cmds.setAttr(stretch, -2)
+        before = {t: rt_fixture.bn_matrices_at(left, t) for t in (1, 5, 10)}
+        c.check('to Base', left.set_inherit(False) is True)
+        after = {t: rt_fixture.bn_matrices_at(left, t) for t in (1, 5, 10)}
+        c.check('nothing moves at any frame', all(
+            rt_fixture.compare_matrices(before[t], after[t])['pos'] < 1e-4
+            for t in before))
+        c.check('the keys came across',
+                cmds.getAttr(stretch, time=10) == 4, str(cmds.getAttr(stretch, time=10)))
+        c.check('and the flag reads Base', not left.inherits())
+        c.check('to Base again changes nothing', left.set_inherit(False) is False)
+        cmds.setKeyframe(left.cog, attribute='all_stretch', t=10, v=1)
+        c.check('the cog no longer moves it',
+                cmds.getAttr(stretch, time=10) == 4)
+        c.check('back to Cog', left.set_inherit(True) and left.inherits())
+        cmds.setKeyframe(left.cog, attribute='L_tail_override', t=1, v=0)
+        try:
+            left.set_inherit(False)
+            c.check('a keyed flag is refused', False)
+        except ValueError as err:
+            c.check('a keyed flag is refused', left.inherits(), str(err))
         c.check('mirror partners', (left.mirror_partner, right.mirror_partner)
                 == (right, left))
         c.check('sides', (left.side, right.side) == ('L', 'R'))

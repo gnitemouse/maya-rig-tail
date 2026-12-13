@@ -47,10 +47,12 @@ EXACT DIRECTIONS
         dials are left at zero, since FK's twist and offset are
         approximations of IK's.
 
-    Shared stretch. Under the Main Controller every tail following ALL
-    takes its FK length from one dial on the cog. test_shared_length
-    holds the matcher to setting it only when every tail sharing it
-    wants the same value, and to warning, and leaving it, otherwise.
+    Shared stretch. Under the Main Controller every tail inheriting ALL
+    TAILS takes its FK length from one dial on the cog. test_shared_length
+    holds the matcher to setting it only when every tail sharing it wants
+    the same value, and otherwise to leaving it and switching the tail
+    that needs its own length to Base. test_shared_switch holds every tail
+    to switching alone.
 
 FITTED DIRECTIONS
 
@@ -99,10 +101,10 @@ Usage:
     rt_matchpose_test.test_exact_directions(rig)
     rt_matchpose_test.test_fit_directions(rig)  # FK -> IK family, to a budget
     rt_matchpose_test.test_undo(rig)           # workflow: undo, keys, refusals,
-    rt_matchpose_test.test_keys(rig)            # and a switch shared by two tails
+    rt_matchpose_test.test_keys(rig)
     rt_matchpose_test.test_refused(rig)
     rt_matchpose_test.test_fk_length(rig)       # Float -> FK, stretched and squashed
-    rt_matchpose_test.test_shared_switch()      # builds its own two-tail rig
+    rt_matchpose_test.test_shared_switch()      # builds its own two-tail rig: own switches
     rt_matchpose_test.test_shared_length()      # and its own, sharing one stretch dial
     rt_matchpose_test.test_variable_fk()        # builds its own, without Indiv FK
     rt_matchpose_test.test_long_tail()          # the same on a 49-joint tail
@@ -914,28 +916,35 @@ def test_refused(rig):
 
 def test_shared_switch(seed=3):
     '''
-    Two tails following the Main Controller's ALL switch are matched
-    together: switching one switches both, and neither pops.
+    Under the Main Controller, two tails inheriting from the cog still
+    switch alone: matching one into IK switches it and holds its pose,
+    and leaves the other in its mode, unmoved.
     '''
     matcher = _matcher()
     rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
                                     force=True)
     left, right = rigs['L_tail'], rigs['R_tail']
-    shared = left.mode_plug() == right.mode_plug()
-    left.set_mode('float')
+    own = left.mode_plug() != right.mode_plug()
     for i, rig in enumerate((left, right)):
+        rig.set_mode('float')
         pose_ik_family(rig, 'float', seed + i)
     rt_fixture.evaluate()
     before = {r: rt_fixture.bn_matrices(r) for r in (left, right)}
-    matcher.match_and_switch(left, 'ik')
+    done = matcher.match_and_switch(left, 'ik')
     rt_fixture.evaluate()
-    checks = [('both tails follow ALL', shared, left.mode_plug() or '')]
-    for rig in (left, right):
-        err = rt_fixture.compare_matrices(before[rig], rt_fixture.bn_matrices(rig))
-        checks.append((f'{rig.rigname} switched', rig.mode() == rig.mode_index('ik'),
-                       str(rig.mode())))
-        checks.append((f'{rig.rigname} held its pose', _within(err), _fmt(err)))
-    return _report('SHARED SWITCH', checks)
+    err = {r: rt_fixture.compare_matrices(before[r], rt_fixture.bn_matrices(r))
+           for r in (left, right)}
+    checks = [
+        ('each tail has its own switch', own and left.inherits() and right.inherits(),
+         f'{left.mode_plug()}, {right.mode_plug()}'),
+        ('only L_tail reported', list(done) == ['L_tail'], str(done)),
+        ('L_tail switched', left.mode() == left.mode_index('ik'), str(left.mode())),
+        ('L_tail held its pose', _within(err[left]), _fmt(err[left])),
+        ('R_tail left in Float', right.mode() == right.mode_index('float'),
+         str(right.mode())),
+        ('R_tail did not move', _within(err[right]), _fmt(err[right])),
+    ]
+    return _report('OWN SWITCHES', checks)
 
 
 def test_fk_length(rig, seed=4):
@@ -965,10 +974,12 @@ def test_fk_length(rig, seed=4):
 
 def test_shared_length(seed=5):
     '''
-    Two tails following ALL take their FK length from one dial on the cog.
-    With one tail stretched and the other not they disagree, so the dial
-    is left alone, the unstretched tail still matches exactly, and the
-    animator is warned; stretched alike, both get their length.
+    Two tails inheriting ALL TAILS take their FK length from one dial on
+    the cog. Unstretched, the dial already serves both: matching switches
+    nothing to Base. With one tail stretched, the other still wants the
+    length it has, so the dial is left alone and the stretched tail is
+    switched to Base and given its length on its own dial. Both hold their
+    poses either way.
     '''
     matcher = _matcher()
     rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
@@ -986,36 +997,44 @@ def test_shared_length(seed=5):
     warning = matcher.cmds.warning
     matcher.cmds.warning = lambda msg, *a, **k: warnings.append(msg)
     try:
-        for label, stretches in (('one stretched', (LENGTH_STRETCHES[0], 1.0)),
-                                 ('both stretched', (LENGTH_STRETCHES[0],) * 2)):
+        for label, stretches in (('unstretched', (1.0, 1.0)),
+                                 ('one stretched', (LENGTH_STRETCHES[0], 1.0))):
             for rig in (left, right):
                 rt_fixture.reset_pose(rig)
+                rig.set_inherit(True)
             cmds.setAttr(plug, 0)
-            left.set_mode('float')
+            for rig in (left, right):
+                rig.set_mode('float')
             for i, (rig, stretch) in enumerate(zip((left, right), stretches)):
                 pose_float_stretched(rig, seed + i, stretch)
             before = {r: rt_fixture.bn_matrices(r) for r in (left, right)}
             del warnings[:]
-            matcher.match_and_switch(left, 'fk')
+            for rig in (left, right):
+                matcher.match_and_switch(rig, 'fk')
             rt_fixture.evaluate()
             err = {r: rt_fixture.compare_matrices(before[r], rt_fixture.bn_matrices(r))
                    for r in (left, right)}
             dial = cmds.getAttr(plug)
+            own = cmds.getAttr(f'{left.basectrl}.stretch')
             if label == 'one stretched':
                 checks += [
-                    (f'{label}: dial left alone', dial == 0, f'{dial:+.3f}'),
-                    (f'{label}: R_tail, unstretched, held its pose',
-                     _within(err[right]), _fmt(err[right])),
-                    (f'{label}: warned about L_tail',
-                     any('L_tail' in w for w in warnings), ' | '.join(warnings)[:120]),
+                    # R_tail, alone on it once L_tail leaves, may trim it
+                    (f'{label}: shared dial barely moved', abs(dial) < 0.05,
+                     f'{dial:+.2e}'),
+                    (f'{label}: L_tail switched to Base', not left.inherits(), ''),
+                    (f'{label}:   and its own dial set', abs(own) > 0.1, f'{own:+.3f}'),
+                    (f'{label}: R_tail left on Cog', right.inherits(), ''),
                 ]
             else:
                 checks += [
-                    (f'{label}: dial set', abs(dial) > 0.1, f'{dial:+.3f}'),
-                    (f'{label}: no warning', not warnings, ' | '.join(warnings)[:120]),
+                    (f'{label}: shared dial barely moved', abs(dial) < 0.05, f'{dial:+.3f}'),
+                    (f'{label}: both left on Cog',
+                     left.inherits() and right.inherits(), ''),
                 ]
-                checks += [(f'{label}: {r.rigname} held its pose', _within(err[r]),
-                            _fmt(err[r])) for r in (left, right)]
+            checks.append((f'{label}: no warning', not warnings,
+                           ' | '.join(warnings)[:120]))
+            checks += [(f'{label}: {r.rigname} held its pose', _within(err[r]),
+                        _fmt(err[r])) for r in (left, right)]
     finally:
         matcher.cmds.warning = warning
     return _report('SHARED LENGTH', checks)

@@ -64,10 +64,8 @@ def build_matrix_offset_network(rigname, fk, ik):
         return
 
     joints = rt_constants.JOINTS_BN[rigname]
-    # The same resolved plug the mode SDKs read, not the tail's own switch.
-    # The joints are what 'the tail is in FK' means, so a raw switch here
-    # puts them in a mode the dashboard is holding every other consumer out
-    # of - and does it silently, since the controls still obey the flag.
+    # The same plug the mode SDKs read: the joints are what 'the tail is in
+    # FK' means, so they must never read a different mode than the controls
     ikfk_plug = rt_ctrlall.ikfk_driver(rigname)
 
     # Build FX list from constants

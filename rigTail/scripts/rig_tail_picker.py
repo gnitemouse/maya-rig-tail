@@ -48,8 +48,20 @@ THE WINDOW, TOP TO BOTTOM
     tooltips say when a direction is fitted, not exact. While a match runs
     the status line says so.
 
+    Inherit (Main Controller only): where the picked tails' stretch, twist
+    and animation dials come from, the shown tail's marked. Cog takes the
+    cog's ALL TAILS values, shared with every tail on Cog; Base the tail's
+    own base control, starting from the ALL TAILS values and keys so
+    nothing moves (RigPart.set_inherit). The mode is never inherited:
+    each tail switches alone.
+
     Pose: Reset, Mirror, Flip, Key, on the selected controls of the picked
-    tails; with none of theirs selected, on the picked tails whole.
+    tails; with none of theirs selected, on the picked tails whole. A Reset,
+    Mirror or Flip that changes a dial a tail inherits switches that tail
+    to Base first, so the other tails on Cog stay as they are; Key leaves
+    inherited dials to the cog (rig_tail_pose, DIALS A TAIL INHERITS). So
+    can a match into FK that needs a tail's own stretch. The status line
+    names every tail an action switched to Base.
 
     Spaces: what each space control follows. Picking a space switches it
     holding the control where it stands.
@@ -384,6 +396,28 @@ class TailPicker(QtWidgets.QDialog):
         self.modes_box = modes
         layout.addWidget(modes)
 
+        inherit = _group_box('Inherit')
+        row = QtWidgets.QHBoxLayout(inherit)
+        label = QtWidgets.QLabel('Dials from')
+        label.setStyleSheet('color: #999999;')
+        label.setToolTip('Where the stretch, twist and animation dials of the '
+                         'picked tails come from')
+        label.setFixedWidth(ROW_LABEL_WIDTH)
+        row.addWidget(label)
+        self._inherit = {}
+        for text, cog, tip in (
+                ('Cog', True, "Take the dials from the cog's ALL TAILS, shared "
+                 'with every tail on Cog; a tail moves where its own values '
+                 'differ'),
+                ('Base', False, "Use each tail's own base control dials, "
+                 'starting from the ALL TAILS values and keys, so nothing moves')):
+            button = _button(text, tip)
+            button.clicked.connect(lambda _=False, c=cog: self.set_inherit(c))
+            row.addWidget(button)
+            self._inherit[cog] = button
+        self.inherit_box = inherit
+        layout.addWidget(inherit)
+
         pose = _group_box('Pose')
         self.pose_box = pose
         row = QtWidgets.QHBoxLayout(pose)
@@ -423,6 +457,7 @@ class TailPicker(QtWidgets.QDialog):
         self.controls_box.setVisible(rig is not None)
         self.pose_box.setVisible(rig is not None)
         self.modes_box.setVisible(bool(rig and rig.modes))
+        self.inherit_box.setVisible(bool(rig and rig.inherit_plug()))
         self.spaces_box.setVisible(bool(rig and rig.space_ctrls))
         notes = ('Pick a tail under Tails', 'No tail in the scene')
         if rig is None:
@@ -566,12 +601,13 @@ class TailPicker(QtWidgets.QDialog):
         self.sync_selection()
         if self.rig is None:
             return
-        tails = [r for r in self.tails() if r.modes]
+        tails = self.tails()
         # timeChanged runs this every frame of playback: restyle only on a change
-        state = tuple((r.node, r.mode()) for r in tails)
+        state = tuple((r.node, r.mode(), r.inherits()) for r in tails)
         if state != self._shown_mode:
             self._shown_mode = state
-            self._show_mode(self.rig.mode(), tails)
+            self._show_mode(self.rig.mode(), [r for r in tails if r.modes])
+            self._show_inherit()
         for ctrl, combo in self._combos.items():
             if cmds.objExists(ctrl):
                 combo.blockSignals(True)
@@ -610,6 +646,14 @@ class TailPicker(QtWidgets.QDialog):
                                  f"{mode}'s pose, staying in their modes")
             else:
                 match.setToolTip(f'The picked tails are in {mode}')
+
+    def _show_inherit(self):
+        '''Mark where the shown tail's dials come from.'''
+        if not self.rig.inherit_plug():
+            return
+        cog = self.rig.inherits()
+        for value, button in self._inherit.items():
+            button.setStyleSheet(MODE_ACTIVE_STYLE if value == cog else BUTTON_STYLE)
 
     @staticmethod
     def _can_match_from(rig, mode):
@@ -731,7 +775,8 @@ class TailPicker(QtWidgets.QDialog):
         tails = self._picked(mode)
         done = []
         # A tail switched along with an earlier one, by a switch they share
-        # (the cog's ALL), is not matched a second time
+        # (the cog's ALL IKFK, on a rig built before v1.1), is not matched a
+        # second time
         handled = set()
         with rt_matchpose.undo_chunk('rigTail picker switch'), self._busy():
             for rig in tails:
@@ -866,6 +911,26 @@ class TailPicker(QtWidgets.QDialog):
     def key(self):
         self._pose('Key', rt_pose.key)
 
+    def set_inherit(self, cog):
+        '''Take the picked tails' dials from the cog (cog=True) or their own base controls.'''
+        tails = [r for r in self._picked('Inherit') if r.inherit_plug()]
+        where = 'Cog' if cog else 'Base'
+        done, refused = [], []
+        with rt_matchpose.undo_chunk('rigTail picker inherit'):
+            for rig in tails:
+                try:
+                    if rig.set_inherit(cog):
+                        done.append(rig.rigname)
+                except ValueError as exc:
+                    refused.append(str(exc))
+        self.sync()
+        if refused:
+            self._report('; '.join(refused), warn=True)
+        elif done:
+            self._report(f"Inherit {where}: {', '.join(done)}")
+        elif tails:
+            self._report(f'The picked tails already inherit from {where}')
+
     def switch_space(self, ctrl, space):
         name = rt_space.spaces(ctrl)[space] if isinstance(space, int) else space
         self._run(f'{_short(ctrl)} in {name}', rt_space.switch_space, space, ctrl)
@@ -874,20 +939,31 @@ class TailPicker(QtWidgets.QDialog):
         '''
         Run an API call; report its refusal instead of raising. None on
         failure. The APIs return what they changed and warn themselves when
-        that is nothing, so an empty result reads as nothing changed.
+        that is nothing, so an empty result reads as nothing changed. Tails
+        the call switched to Base, to change a dial they inherited, are
+        named.
         '''
+        before = self._inheriting()
         try:
             out = fn(*args, **kwargs)
         except (ValueError, RuntimeError) as exc:
             self._report(f'{label}: {exc}', warn=True)
             self.sync()
             return None
-        if out is not None and not out:
+        freed = sorted(before - self._inheriting())
+        note = f" ({', '.join(freed)} now Inherit: Base)" if freed else ''
+        if out is not None and not out and not freed:
             self._report(f'{label}: nothing changed (see the Script Editor)')
         else:
-            self._report(label)
+            self._report(label + note)
         self.sync()
         return True if out is None else out
+
+    @staticmethod
+    def _inheriting():
+        '''The tails in the scene taking their dials from the cog.'''
+        return {f'{r.namespace}:{r.rigname}' if r.namespace else r.rigname
+                for r in rt_meta.find_rigs() if r.inherits()}
 
     def _report(self, text, warn=False):
         self.status.setText(text)

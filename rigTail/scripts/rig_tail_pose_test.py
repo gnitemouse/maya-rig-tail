@@ -29,6 +29,7 @@ Usage:
     rt_pose_test.test_mirror()                # joints mirrored, every mode
     rt_pose_test.test_flip()                  # both sides swapped
     rt_pose_test.test_mirror_mode()           # the mode goes across with a tail
+    rt_pose_test.test_inherited_dials()       # a write to an inherited dial goes to Base
     rt_pose_test.test_mirror_refused()        # center tail, both sides named
     rt_pose_test.test_mirror_undo()           # one undo, no keys left by measuring
     rt_pose_test.test_referenced()            # a referenced pair under a namespace
@@ -457,20 +458,91 @@ def test_mirror_mode(force=False):
                 == (left.mode_index('FK'), right.mode_index('Float')),
                 f'{left.mode()}, {right.mode()}')
 
-        # Under the Main Controller, R and C both follow ALL, and L its own
+        # Under the Main Controller every tail still switches alone,
+        # whatever it inherits
         rigs = rt_fixture.build_fixture(('C_tail', 'L_tail', 'R_tail'),
                                         main_controller=True, force=True)
         center, left, right = rigs['C_tail'], rigs['L_tail'], rigs['R_tail']
-        cmds.setAttr(f'{left.cog}.L_tail_override', 1)
+        center.set_mode('IK')
         left.set_mode('Float')
         right.set_mode('IK')
         rt_pose.mirror(left)
         rt_fixture.evaluate()
-        c.check('a switch shared with a third tail is left',
+        c.check('Main Controller: the partner follows, a third tail does not',
                 (right.mode(), center.mode())
-                == (right.mode_index('IK'), center.mode_index('IK')),
+                == (right.mode_index('Float'), center.mode_index('IK')),
                 f'{right.mode()}, {center.mode()}')
     return c.result()
+
+
+def test_inherited_dials(force=False):
+    '''
+    Under the Main Controller, a tail on Cog takes its dials from the cog's
+    ALL TAILS. A reset or mirror that changes one switches that tail alone
+    to Base first, nothing else moving; one that changes none leaves it on
+    Cog. Mirror reads an inheriting source's dials from ALL TAILS. Key
+    leaves the base control's unread copies alone.
+    '''
+    c = _Checks('INHERITED DIALS')
+    with rt_fixture.isolated_constants():
+        rigs = rt_fixture.build_fixture(('C_tail', 'L_tail', 'R_tail'),
+                                        main_controller=True, force=force)
+        center, left, right = rigs['C_tail'], rigs['L_tail'], rigs['R_tail']
+        cog = left.cog
+        for rig in (center, left, right):
+            rig.set_mode('Float')
+
+        # Reset with ALL TAILS at its defaults: nothing to change, no switch
+        rt_pose.reset(left, mode='base')
+        c.check('a reset that changes no inherited dial leaves Cog', left.inherits())
+
+        cmds.setAttr(f'{cog}.all_twist', 30)
+        cmds.setAttr(f'{left.basectrl}.twist', 5)
+        before = {r: frames(r) for r in (center, right)}
+        held = frames(left)
+        rt_pose.key(left, mode='base')
+        c.check('key leaves the unread copy',
+                not cmds.keyframe(f'{left.basectrl}.twist', q=True, keyframeCount=True))
+        c.check('and does not key the cog',
+                not cmds.keyframe(f'{cog}.all_twist', q=True, keyframeCount=True))
+
+        # Undo straight after: a time change in between is an undo step
+        rt_pose.reset(left, mode='base')
+        cmds.undo()
+        c.check('one undo puts the tail back on Cog', left.inherits())
+        c.check('with its old own value', cmds.getAttr(f'{left.basectrl}.twist') == 5)
+        cmds.redo()
+        c.check('a reset that changes an inherited dial switches the tail to Base',
+                not left.inherits())
+        c.check('which resets its own dial', cmds.getAttr(f'{left.basectrl}.twist') == 0)
+        c.check('the other tails stay on Cog', center.inherits() and right.inherits())
+        c.check('and do not move',
+                all(_same_frames(before[r], frames(r)) for r in before))
+        c.check('the shared value is untouched', cmds.getAttr(f'{cog}.all_twist') == 30)
+        c.check('the reset tail moved', not _same_frames(held, frames(left)))
+
+        # Mirror from a Cog tail: the values it shows are ALL TAILS'
+        cmds.setAttr(f'{cog}.L_tail_override', 1)
+        cmds.setAttr(f'{left.basectrl}.twist', -12)
+        rt_pose.mirror(right, mode='base')
+        c.check('mirror reads an inheriting source from ALL TAILS',
+                cmds.getAttr(f'{left.basectrl}.twist') == 30,
+                str(cmds.getAttr(f'{left.basectrl}.twist')))
+        c.check('the source stays on Cog', right.inherits())
+        rt_pose.mirror(left, mode='base', flip=True)
+        c.check('flip with the same values switches nothing',
+                right.inherits() and cmds.getAttr(f'{left.basectrl}.twist') == 30)
+        cmds.setAttr(f'{left.basectrl}.twist', 7)
+        rt_pose.mirror(left, mode='base')
+        c.check('mirror onto a Cog tail that would change switches it to Base',
+                not right.inherits() and cmds.getAttr(f'{right.basectrl}.twist') == 7,
+                str(cmds.getAttr(f'{right.basectrl}.twist')))
+        c.check('and leaves the third tail on Cog', center.inherits())
+    return c.result()
+
+
+def _same_frames(a, b):
+    return all(ma.isEquivalent(mb, POS_TOL) for ma, mb in zip(a, b))
 
 
 def test_mirror_refused(force=False):
@@ -634,6 +706,7 @@ def run_all(force=False):
         'mirror': test_mirror(True),
         'flip': test_flip(True),
         'mirror mode': test_mirror_mode(True),
+        'inherited dials': test_inherited_dials(True),
         'mirror refused': test_mirror_refused(True),
         'mirror undo': test_mirror_undo(True),
         'referenced': test_referenced(True),

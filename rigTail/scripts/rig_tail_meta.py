@@ -45,6 +45,8 @@ Functions:
         find_rig: one rig part by name
         rig_from_node: the rig part a control (or joint) belongs to
         RigPart: typed access to one manifest
+        copy_channel, clear_channel: move a channel's value or keys,
+            as RigPart.set_inherit does
 '''
 
 import json
@@ -359,6 +361,52 @@ def _same_node(a, b):
     return cmds.ls(a, uuid=True) == cmds.ls(b, uuid=True)
 
 
+def _source_plug(plug):
+    '''The plug connected into plug, or None.'''
+    src = cmds.listConnections(plug, s=True, d=False, p=True) or []
+    return src[0] if src else None
+
+
+def _driven_not_keyed(plug):
+    '''Whether something other than an animCurve drives plug.'''
+    src = cmds.listConnections(plug, s=True, d=False, scn=True) or []
+    return bool(src) and not cmds.nodeType(src[0]).startswith('animCurve')
+
+
+def clear_channel(plug):
+    '''Take whatever drives plug off it, deleting an animCurve left driving nothing.'''
+    src = _source_plug(plug)
+    if src is None:
+        return
+    cmds.disconnectAttr(src, plug)
+    node = src.split('.', 1)[0]
+    if (cmds.nodeType(node).startswith('animCurve')
+            and not cmds.listConnections(node, s=False, d=True)):
+        cmds.delete(node)
+
+
+def copy_channel(src, dst):
+    '''
+    Make dst hold what src holds at every frame: a copy of src's animCurve
+    when it is keyed, the same driver when something else drives it, its
+    value otherwise. Whatever drove dst before is taken off.
+    '''
+    clear_channel(dst)
+    driver = _source_plug(src)
+    if driver is None:
+        cmds.setAttr(dst, cmds.getAttr(src))
+        return
+    node = driver.split('.', 1)[0]
+    if cmds.nodeType(node).startswith('animCurve'):
+        # Named for its new plug, outside any namespace: a referenced rig's
+        # namespace is read-only
+        name = dst.split('|')[-1].split(':')[-1].replace('.', '_')
+        curve = cmds.duplicate(node, n=name)[0]
+        cmds.connectAttr(f'{curve}.output', dst)
+    else:
+        cmds.connectAttr(driver, dst)
+
+
 def _namespace(node):
     '''The namespace a node sits in, '' for the root namespace.'''
     leaf = node.split('|')[-1]
@@ -636,12 +684,11 @@ class RigPart(object):
     def mode_plug(self):
         '''
         The plug that decides this tail's mode right now, which is the one
-        to write to switch it.
+        to write to switch it: the tail's own switch on the cog.
 
-        With the Main Controller dashboard, a tail whose override flag reads
-        Cog follows the ALL switch, and writing ALL switches every tail that
-        follows it. Without the dashboard, or with the flag on Basectrl, it
-        is the tail's own switch on the cog.
+        A rig built before v1.1 under the Main Controller, and not rebuilt
+        since, routed the mode through its Inherit flag: on Cog it follows
+        the cog's ALL IKFK switch, which switches every tail following it.
 
         Return
             str or None: None for an FK-only rig, which has no switch
@@ -675,3 +722,81 @@ class RigPart(object):
         if plug is None:
             raise ValueError(f'{self.rigname}: FK-only rig has no mode switch')
         cmds.setAttr(plug, self.mode_index(mode))
+
+    # Inherit --------------------------------------------------------------
+
+    def inherit_plug(self):
+        '''
+        The tail's Inherit flag on the cog (Main Controller only), or None.
+        0 (Cog) takes the dials from the cog's ALL TAILS section, 1 (Base)
+        from the tail's own base control.
+        '''
+        return self._cog_plug('overrideAttr')
+
+    def inherits(self):
+        '''Whether the tail takes its dials from the cog's ALL TAILS now.'''
+        plug = self.inherit_plug()
+        return bool(plug) and int(round(cmds.getAttr(plug))) == 0
+
+    def inherited_dials(self):
+        '''
+        {own plug: shared plug} for every dial the Inherit flag routes: the
+        base control's dial, and the ALL TAILS dial it gives way to on Cog.
+        Read off the flag's condition nodes, so it holds for whatever set
+        of dials the rig was built with.
+        '''
+        flag = self.inherit_plug()
+        if not flag:
+            return {}
+        out = {}
+        for dst in cmds.listConnections(flag, s=False, d=True, p=True,
+                                        type='condition') or []:
+            node, attr = dst.rsplit('.', 1)
+            if attr != 'firstTerm':
+                continue
+            own = _source_plug(f'{node}.colorIfTrueR')
+            shared = _source_plug(f'{node}.colorIfFalseR')
+            # A pre-v1.1 rig also routes its mode here, from the cog
+            if own and shared and not (
+                    self.cog and _same_node(own.split('.', 1)[0], self.cog)):
+                out[own] = shared
+        return out
+
+    def set_inherit(self, cog):
+        '''
+        Set where the tail's dials come from: the cog's ALL TAILS (cog=True)
+        or its own base control.
+
+        To Base, nothing moves: the ALL TAILS values the tail shows are
+        copied onto its own dials first, keys and all (copy_channel), so it
+        holds the same values at every frame and only stops following the
+        cog. To Cog, the tail takes the ALL TAILS values as they are, and
+        moves where they differ from its own.
+
+        Return
+            bool: whether the flag changed
+
+        Raises
+            ValueError: no Inherit flag; the flag keyed, driven or locked;
+                or, to Base, a dial of the tail's own that cannot be written
+        '''
+        flag = self.inherit_plug()
+        if flag is None:
+            raise ValueError(f'{self.rigname}: no Inherit flag (the Main '
+                             f'Controller is off)')
+        if self.inherits() == bool(cog):
+            return False
+        if cmds.getAttr(flag, lock=True) or _source_plug(flag):
+            raise ValueError(f'{self.rigname}: its Inherit flag is keyed, '
+                             f'driven or locked; set it in the channel box')
+        if not cog:
+            dials = self.inherited_dials()
+            stuck = [own for own in dials
+                     if cmds.getAttr(own, lock=True) or _driven_not_keyed(own)]
+            if stuck:
+                raise ValueError(f'{self.rigname}: cannot take over {stuck[0]}, '
+                                 f'which is locked or driven')
+            for own, shared in dials.items():
+                copy_channel(shared, own)
+        cmds.setAttr(flag, 0 if cog else 1)
+        return True

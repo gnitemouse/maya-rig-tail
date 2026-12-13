@@ -17,8 +17,8 @@ BN joints last.
 Attributes have fixed homes. The per-tail IKFK switch lives on the cog
 control and the stretch, twist and animation dials on the base control,
 mirrored onto every control as proxies. With the Main Controller
-dashboard active (rig_tail_ctrlall) the cog also carries ALL values and
-per-tail override flags, so consumers must read
+dashboard active (rig_tail_ctrlall) the cog also carries ALL TAILS values
+and per-tail Inherit flags, so consumers must read
 rt_ctrlall.resolved_plug() and rt_ctrlall.ikfk_driver() rather than the
 basectrl or cog plug directly.
 
@@ -149,10 +149,6 @@ def connect_rig_tail(fk, ik):
     # this rig.
     with rt_maya.timed('connect.match_rest'):
         match_fk_to_ik_rest(fk, ik)
-
-    # The mode SDKs are wired now; tuck the internal resolved IKFK
-    # drivers out of the cog channel box (no-op when the dashboard is off)
-    rt_ctrlall.hide_resolved_attrs()
 
     # Rig joints are driven by the rig, never keyed directly: make every
     # joint channel non-keyable (shown but not settable) so animators cannot
@@ -403,12 +399,22 @@ def connect_cog(fk, ik):
     logger.debug(f'Connect cog \'{cog_ctrl}\'')
     rt_maya.parent_to(cog_ctrl, root_ctrl)
 
+    # With no control left to proxy them, the cog's sections come off now
+    # and are made again below in order (see rt_ctrlall.lift_cog_layout)
+    held = rt_ctrlall.lift_cog_layout(cog_ctrl, fk, ik)
+
     if ik:
         add_attributes_ikfk_switch(cog_ctrl, fk, ik)
 
-    # Main controller dashboard: ALL values + per-tail override flags
+    # Main controller dashboard: ALL TAILS values + per-tail Inherit flags
     if rt_ctrlall.active():
         rt_ctrlall.add_dashboard_to_cog(cog_ctrl, fk, ik)
+
+    # A rebuilt part's switch keeps the default mode just set, like any
+    # rebuild; its keys come back with the rest
+    rt_ctrlall.restore_attrs(cog_ctrl, held, fresh={
+        rt_naming.fstr(rigname, rt_constants.IKFK)
+        for rigname in rt_cache.active_parts()})
 
 def connect_basectrl(rigname, fk, ik):
     cog_ctrl = rt_naming.fstr('', rt_constants.COG_CTRL)
@@ -418,8 +424,8 @@ def connect_basectrl(rigname, fk, ik):
 
     rt_maya.parent_to(basectrl_grp, cog_ctrl)
 
-    # Channel box order: OVERRIDE ALL (dashboard only), IKFK, STRETCH,
-    # TWIST, ANIMATION, JNT SCALE
+    # Channel box order: ALL TAILS / Inherit (dashboard only), IKFK,
+    # STRETCH, TWIST, ANIMATION, JNT SCALE
     # (STRETCH attributes always come before TWIST attributes)
     if rt_ctrlall.active():
         rt_ctrlall.add_override_to_control(rigname, basectrl)
@@ -431,10 +437,10 @@ def connect_basectrl(rigname, fk, ik):
     rt_anim.add_anim_attributes_to_basectrl(rigname, basectrl)
     rt_stretch.add_jntscale_attributes_to_basectrl(rigname, basectrl)
 
-    # Route every dashboard attribute through its override condition
-    # (local basectrl value vs cog ALL value). Runs here, in the setup
+    # Route every dashboard dial through its override condition (local
+    # basectrl value vs cog ALL TAILS value). Runs here, in the setup
     # phase, so the connect phase (stretch remaps, spline handle, FX
-    # expressions, mode SDKs) can read the resolved plugs.
+    # expressions) can read the resolved plugs.
     if rt_ctrlall.active():
         rt_ctrlall.build_override_conditions(rigname, fk, ik)
 
@@ -697,13 +703,6 @@ def add_attributes_ikfk_switch(control, fk, ik):
 
     rt_maya.add_attribute_enum(control, rt_constants.TAIL_IKFK_DIVIDER[0], rt_constants.TAIL_IKFK_DIVIDER[1], rt_constants.TAIL_IKFK_DIVIDER[2])
 
-    # All IKFK heads the section it belongs to, above the per-tail
-    # switches it overrides. Created here rather than with the rest of the
-    # dashboard because the channel box orders dynamic attributes by
-    # creation, and the dashboard is built after this.
-    if rt_ctrlall.active():
-        rt_ctrlall.add_all_ikfk_to_cog(control)
-
     # Start every build in the build-derived default mode: FK when FK was
     # built, otherwise SplineIK (see rt_constants.ikfk_default_index, applied to
     # IKFK_SWITCH by update_ikfk_modes). Set explicitly as well as
@@ -724,17 +723,17 @@ def add_attributes_ikfk_switch(control, fk, ik):
 
 def add_switch_proxies_to_control(rigname, control):
     '''
-    The two proxies every control of a tail carries: which control set is
-    live (Override All) and which mode it is in (IKFK Switch).
+    The two proxies every control of a tail carries: whose dials are live
+    (Inherit) and which mode it is in (IKFK Switch).
 
     Split out from the dial proxies so the up-vector controls can take
     these without the STRETCH and TWIST sections - they shape the spline's
     up reference rather than the tail, so those dials would mean nothing
     on them, but the mode and the flag still govern them.
 
-    Channel box order: OVERRIDE ALL, then IKFK. The flag comes first
-    because it decides whether the dials under it are the live ones -
-    reading them without it says nothing - and it governs the switch too.
+    Channel box order: ALL TAILS / Inherit, then IKFK. The flag comes
+    first because it decides whether the dials under it are the live
+    ones - reading them without it says nothing.
 
     Arguments
         rigname (str): Name of rig component
@@ -870,9 +869,7 @@ def weight_mid_to_its_place(constraint, bot, top, mid_grp):
 # IKFK MODE SWITCH =====================================================
 
 def setup_switch_fk(rigname, fkroot_grp, fkjnt_grp):
-    # ikfk_driver: the hidden resolved attr (ALL vs local, picked by the
-    # override flag) when the dashboard is active, the per-tail cog
-    # switch otherwise
+    # ikfk_driver: the tail's own switch on the cog
     ikfk_attr = rt_ctrlall.ikfk_driver(rigname)
     fk_mode = rt_constants.ikfk_fk_mode_index()
     if fk_mode is None:

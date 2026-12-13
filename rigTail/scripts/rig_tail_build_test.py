@@ -26,7 +26,8 @@ Usage:
     rt_build_test.test_stretch('C_fintail')                  # Stretch lengthens, equally in FK and IK (MUTATES)
     rt_build_test.test_global_scale('C_fintail')             # root_ctrl scale scales every mode (MUTATES)
     rt_build_test.test_indiv_fk_gain('L_sidetail')           # Indiv FK controls turn their joints fully (MUTATES)
-    rt_build_test.test_override_routing('C_fintail')         # Override All gates the IKFK mode (MUTATES)
+    rt_build_test.test_inherit_routing('C_fintail')          # own switch drives the mode, Inherit or not (MUTATES)
+    rt_build_test.test_cog_layout()                          # Force Rebuild lays the cog down in order (MUTATES)
     rt_build_test.test_solver_curve_shape('L_sidetail')      # bending does not S-curve the solver curve (MUTATES)
     rt_build_test.report_bend('C_fintail')                   # current bend, read-only (manual before/after)
     rt_build_test.measure_rebuild_degradation('C_fintail')   # curvature loss across rebuilds (MUTATES)
@@ -505,6 +506,95 @@ def test_build_exclusion(rigname, root=None):
     if ok:
         print(f'  PASS: all {len(before_nodes)} node(s) and '
               f'{len(before_curves)} SDK curve(s) survived the rebuild')
+    return ok
+
+
+def test_cog_layout(force=False):
+    '''
+    The cog lists TAIL IKFK, ALL TAILS and INHERIT in order once nothing
+    proxies them. MUTATING: opens a new scene and builds a fixture.
+
+    A light rebuild that adds a tail keeps the other tails' controls, whose
+    proxies pin the cog's attributes, so the new tail's switch and flag
+    land at the bottom. A Force Rebuild with nothing excluded tears every
+    control down first, and the cog is laid down again in order, keeping
+    each attribute's value, keys and connections.
+
+    Arguments
+        force (bool): Discard unsaved changes in the open scene
+
+    Return
+        bool: True when every check passed
+    '''
+    import rig_tail_test_fixture as rt_fixture
+    print('\n=== COG LAYOUT ===\n')
+    results = []
+
+    def check(label, ok, detail=''):
+        results.append(ok)
+        print(f'  {"PASS" if ok else "FAIL"}  {label}' + (f'  ({detail})' if detail else ''))
+
+    with rt_fixture.isolated_constants():
+        rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
+                                        force=force)
+        cog = rigs['L_tail'].cog
+        cmds.parent(rt_fixture._make_chain('C_tail', 12), rt_fixture.FIXTURE_ROOT)
+        parts = ('L_tail', 'R_tail', 'C_tail')
+        rt_fixture.build_fixture(parts, main_controller=True, new_scene=False)
+        wanted = rt_ctrlall.cog_layout(True, True)
+
+        def layout():
+            return [a for a in cmds.listAttr(cog, ud=1) or [] if a in wanted]
+
+        check('a light rebuild adding a tail leaves it at the bottom',
+              layout() != wanted and layout()[-2:] == ['C_tail_ikfk',
+                                                       'C_tail_override'],
+              ', '.join(layout()[-3:]))
+        check('and keeps the INHERIT divider over the flags',
+              layout().index('override_divider') < layout().index('L_tail_override'))
+
+        # State the re-lay has to carry across
+        cmds.setAttr(f'{cog}.L_tail_override', 1)
+        for t, v in ((1, 0.0), (10, 5.0)):
+            cmds.setKeyframe(cog, attribute='all_stretch', t=t, v=v)
+        for t, v in ((1, 0), (10, 3)):
+            cmds.setKeyframe(cog, attribute='R_tail_ikfk', t=t, v=v, ott='step')
+        rigs = rt_fixture.build_fixture(parts, main_controller=True,
+                                        new_scene=False, force_rebuild=True)
+        check('Force Rebuild lays the cog down in order', layout() == wanted,
+              ', '.join(layout()))
+        check('an Inherit choice survives',
+              cmds.getAttr(f'{cog}.L_tail_override') == 1)
+        check('ALL TAILS keys survive',
+              abs(cmds.getAttr(f'{cog}.all_stretch', time=10) - 5.0) < 1e-6,
+              str(cmds.getAttr(f'{cog}.all_stretch', time=10)))
+        check('switch keys survive',
+              cmds.getAttr(f'{cog}.R_tail_ikfk', time=10) == 3,
+              str(cmds.getAttr(f'{cog}.R_tail_ikfk', time=10)))
+        cond = rt_ctrlall.condition_node('L_tail', 'stretch')
+        check('the conditions read the flags again',
+              cmds.isConnected(f'{cog}.L_tail_override', f'{cond}.firstTerm'))
+        base = rigs['L_tail'].basectrl
+        check('the controls proxy the new flags',
+              cmds.listConnections(f'{base}.L_tail_override', s=1, d=0, p=1)
+              == [f'{cog}.L_tail_override'])
+        labels = {
+            'ALL TAILS divider': (cog, 'all_divider', ['ALL TAILS']),
+            'INHERIT divider': (cog, 'override_divider', ['INHERIT']),
+            'flag labels': (cog, 'L_tail_override', ['Cog:Base']),
+            'proxy labels': (base, 'L_tail_override', ['Cog:Base']),
+            'control divider': (base, 'override_all_divider', ['ALL TAILS']),
+        }
+        for label, (node, attr, want) in labels.items():
+            got = cmds.attributeQuery(attr, n=node, le=True)
+            check(label, got == want, str(got))
+        for node, attr, want in ((cog, 'L_tail_override', 'L Tail Inherit'),
+                                 (base, 'L_tail_override', 'Inherit')):
+            got = cmds.attributeQuery(attr, n=node, nn=True)
+            check(f'{node} nice name', got == want, got)
+        check('no ALL IKFK', not cmds.attributeQuery('all_ikfk', n=cog, ex=True))
+    ok = all(results)
+    print('RESULT:', 'PASS' if ok else 'FAIL')
     return ok
 
 
@@ -1577,28 +1667,22 @@ def test_ikfk_drive(rigname='tail', joint_index=3):
     print()
 
 
-def test_override_routing(rigname='tail', tolerance=1e-3):
+def test_inherit_routing(rigname='tail', tolerance=1e-3):
     '''
-    Verify the Override All flag actually gates the tail's IKFK mode, and
-    that every control shows the same two dials (MUTATES, restores).
+    Verify the tail's own IKFK switch drives it whatever its Inherit flag
+    reads, and that every control shows the same two switches (MUTATES,
+    restores).
 
-    The joints are what 'the tail is in FK' means, and they reach their
-    mode by a different route from everything else: the visibility and
-    constraint SDKs are keyed on the resolved driver, while the BN blend
-    weight comes off a remap condition wired in rig_tail_matrix. Point
-    that condition at the tail's own switch and the rig LOOKS routed -
-    the controls hide and show on the ALL value - while the joints follow
-    the per-tail switch behind them. Nothing errors; the only thing that
-    sees it is moving the switch and watching what does not move.
+    The flag routes dials only. A build before v1.1 also routed the mode
+    through it, so a tail on Cog ignored its own switch and followed ALL
+    IKFK, and switching one tail switched every tail on Cog. A consumer
+    left reading that old route - the BN blend weight's remap condition
+    in rig_tail_matrix is the one furthest from the dashboard - would put
+    the joints in another mode than the controls, so the sweep watches the
+    joints:
 
-    So the sweep is run twice, and it is the FIRST half that catches it:
-
-      Cog       the per-tail switch is swept and the chain must NOT move.
-                Movement here means something downstream reads the raw
-                switch instead of the resolved plug.
-      Basectrl  the same sweep must move the chain, or the override flag
-                is dead in the other direction and the tail can never be
-                driven on its own.
+      Cog   the per-tail switch is swept and the chain MUST move.
+      Base  the same.
 
     FK is posed first, since with both chains at rest the two modes put
     the joints in the same place and neither half would measure anything.
@@ -1612,9 +1696,9 @@ def test_override_routing(rigname='tail', tolerance=1e-3):
         tolerance (float): Movement below this counts as none
 
     Return
-        bool: True if the flag gates the mode in both directions
+        bool: True if the switch drives the tail under both flag values
     '''
-    print(f'\n=== OVERRIDE ROUTING CHECK: {rigname} ===\n')
+    print(f'\n=== INHERIT ROUTING CHECK: {rigname} ===\n')
 
     cog_ctrl = rt_naming.fstr('', rt_constants.COG_CTRL)
     if not rt_ctrlall.active() or not cmds.objExists(cog_ctrl):
@@ -1623,11 +1707,13 @@ def test_override_routing(rigname='tail', tolerance=1e-3):
 
     ikfk_attr = rt_naming.fstr(rigname, rt_constants.IKFK)
     override_attr = rt_naming.fstr(rigname, rt_constants.OVERRIDE)
-    for attr in (ikfk_attr, override_attr, rt_ctrlall.all_attr('ikfk')):
+    for attr in (ikfk_attr, override_attr):
         if not cmds.attributeQuery(attr, n=cog_ctrl, ex=1):
             print(f'  x {cog_ctrl}.{attr} not found - build with IK and the '
                   f'Main Controller on')
             return False
+    retired = not cmds.attributeQuery(rt_ctrlall.all_attr('ikfk'), n=cog_ctrl, ex=1)
+    print(f'  {"ALL IKFK":8s} {"retired" if retired else "x still on the cog"}')
 
     bn = bn_joints(rigname)
     if len(bn) < 3:
@@ -1677,8 +1763,7 @@ def test_override_routing(rigname='tail', tolerance=1e-3):
 
     override_plug = f'{cog_ctrl}.{override_attr}'
     ikfk_plug = f'{cog_ctrl}.{ikfk_attr}'
-    all_plug = f'{cog_ctrl}.{rt_ctrlall.all_attr("ikfk")}'
-    saved = {p: cmds.getAttr(p) for p in (override_plug, ikfk_plug, all_plug)}
+    saved = {p: cmds.getAttr(p) for p in (override_plug, ikfk_plug)}
 
     # Something has to differ between the two modes or neither half of the
     # sweep measures anything. The variable-FK controls the animator holds
@@ -1691,10 +1776,9 @@ def test_override_routing(rigname='tail', tolerance=1e-3):
     if posed:
         cmds.setAttr(f'{fk_ctrl0}.rotate', 0, 0, 30)
 
-    print('\nSWEEP (per-tail switch 0 -> FK, ALL held at 0):')
-    cmds.setAttr(all_plug, 0)
+    print('\nSWEEP (per-tail switch 0 -> FK):')
     travel = dict()
-    for label, flag in (('Cog', 0), ('Basectrl', 1)):
+    for label, flag in (('Cog', 0), ('Base', 1)):
         cmds.setAttr(override_plug, flag)
         cmds.setAttr(ikfk_plug, 0)
         _eval()
@@ -1709,23 +1793,15 @@ def test_override_routing(rigname='tail', tolerance=1e-3):
         cmds.setAttr(plug, value)
     _eval()
 
-    held = travel['Cog'] <= tolerance
-    driven = travel['Basectrl'] > tolerance
-    print(f'  {"Cog":10s} chain moved {travel["Cog"]:9.4f}  '
-          f'{"OK - the flag holds it" if held else "x SWITCH LEAKS PAST THE FLAG"}')
-    print(f'  {"Basectrl":10s} chain moved {travel["Basectrl"]:9.4f}  '
-          f'{"OK - the switch drives it" if driven else "x SWITCH DOES NOTHING"}')
-    if not held:
-        print(f'\n  something downstream reads {ikfk_plug} directly rather '
-              f'than rt_ctrlall.ikfk_driver({rigname!r}). The BN blend '
-              f"weight ('{rigname}_NN_ikfk_remap_condition.firstTerm') is "
-              f'the one to check first: it decides where the joints go, '
-              f'and it is the consumer furthest from the dashboard')
-    if not driven and not posed:
+    driven = {label: moved > tolerance for label, moved in travel.items()}
+    for label, moved in travel.items():
+        print(f'  {label:10s} chain moved {moved:9.4f}  '
+              f'{"OK - the switch drives it" if driven[label] else "x SWITCH DOES NOTHING"}')
+    if not all(driven.values()) and not posed:
         print(f'\n  no FK control {fk_ctrl0} to pose, so the two modes may '
-              f'simply agree - this half proves nothing on its own')
+              f'simply agree - the sweep proves nothing on its own')
 
-    ok = held and driven
+    ok = retired and all(driven.values())
     print('RESULT:', 'PASS' if ok else 'FAIL')
     return ok
 
