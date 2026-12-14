@@ -105,6 +105,7 @@ Tail Setup:
 | `rig_tail_setup` | `rt_setup` | Orient, mirror and roll the BN skeleton |
 | `rig_tail_setup_ui` | `rt_setup_ui` | Tail Setup window |
 | `rig_tail_setup_test` | `rt_setup_test` | Tests for the Setup phase |
+| `rig_tail_ui_sync_test` | (none) | Tests that the Builder and Setup windows stay in step |
 
 Joint Chain Build, a removable sub-tool:
 
@@ -772,13 +773,14 @@ currently in effect.
 
 ## Testing
 
-Eight test modules. None is needed to run the rig, since they are for
+Nine test modules. None is needed to run the rig, since they are for
 changing it. Each prints a PASS/FAIL summary and returns a bool.
 
 | Module | Covers | Needs a scene |
 |--------|--------|---------------|
 | `rig_tail_chain_test` | Joint Chain Build | math half no, scene half yes |
 | `rig_tail_setup_test` | Tail Setup | yes |
+| `rig_tail_ui_sync_test` | Builder and Setup windows in step | no |
 | `rig_tail_build_test` | A built rig | yes |
 | `rig_tail_meta_test` | The rig manifest | builds its own |
 | `rig_tail_matchpose_test` | Match and switch | builds its own |
@@ -846,7 +848,8 @@ top control in World, and a referenced rig.
 standalone starts a Qt application that cannot hold widgets, so `main()`
 makes an offscreen one first and only then starts Maya; `main(png)` also
 renders the window to a PNG. In a GUI session `run_all()` works as the
-others do.
+others do. `rig_tail_ui_sync_test` opens windows too, so it has the same
+`main()`.
 
 ```powershell
 & "C:\Program Files\Autodesk\Maya2025\bin\mayapy.exe" -c "import sys; sys.path.insert(0, 'rigTail/scripts'); import rig_tail_picker_test as t; t.main()"
@@ -1705,12 +1708,33 @@ Each opens a single window and holds no state the build reads.
 All four take their Qt binding from `rig_tail_qt` and parent to the Maya
 main window through `get_maya_window()`.
 
+The Builder and Setup windows each hold part of the shared settings in their
+own fields: the Builder its build options and Root Name, Setup its orient and
+mirror options. Each writes its fields back on build, run and close. With
+both open, either would otherwise write stale fields over a config the other
+had loaded, so `rig_tail_build_ui` keeps them in step:
+
+| Function | Called after | Does |
+|----------|--------------|------|
+| `reload_windows(source)` | Load Config | The other window re-reads its fields |
+| `commit_windows(source)` | Save Config, before writing | Every open window writes its fields, so the file holds both windows' unsaved changes |
+| `refresh_windows(source)` | Edit Rig Parts, naming edits, a Root Name change, Save Config | The other window redraws its summary (and the Builder its Main Controller box, which needs two parts) |
+
+The windows find each other through `settings_windows()`, by object name
+(`BUILDER_NAME`, `SETUP_NAME`). Each `show_ui()` uses it to close its
+previous window before opening a new one, for the reason the Picker does:
+the shelf buttons purge the module, and its global, before every launch.
+The Joint Chain Builder needs none of this, since it reads its settings when
+it acts and writes none back, and neither does the Picker, which reads only
+the scene.
+
 ### Test modules
 
 | Module | Entry points |
 |--------|--------------|
 | `rig_tail_chain_test` | `run_math()`, `run_scene(chain='C_tail')`, `run_all()` |
 | `rig_tail_setup_test` | `run_math()`, `run_scene(base='fintail', chain='C_tail')`, `check_mirror(base='fintail')`, `check_skin(rigname='C_tail')`, `run_all()` |
+| `rig_tail_ui_sync_test` | `main()` (headless), `run_all()`, `test_load_reaches_other()`, `test_save_collects_both()`, `test_rigparts_refresh()`, `test_ik_only_load()`, `test_relaunch()` |
 | `rig_tail_build_test` | `run_all(rigname='tail')`, `report_bend(rigparts)`, `probe(stage, rigname)`, `measure_rebuild_degradation(rigparts, rebuilds=2)`, `test_build_exclusion(rigname)`, `test_remove_rig(tolerance=0.001)`, `profile_build(...)`, `profile_cmds()` |
 | `rig_tail_meta_test` | `run_all(force=False)`, `test_manifest_contents()`, `test_rebuild_refresh()`, `test_remove_rig()`, `test_dashboard_routing()`, `test_referenced_namespaces()`, `test_reference_isolation()`, `test_reader_containment()` |
 | `rig_tail_matchpose_test` | `run_all(force=False, global_scales=(1.0, 2.0))`, `test_rest_agreement(rig)`, `test_pose_sensitivity(rig)`, `test_exact_directions(rig)`, `check_direction(rig, src, dst, seed, matcher)`, `test_fit_directions(rig)`, `pose_fk(rig, seed, smooth=True)`, `test_undo(rig)`, `test_keys(rig)`, `test_refused(rig)`, `test_fk_length(rig)`, `test_shared_switch()`, `test_shared_length()`, `test_variable_fk(seeds)`, `test_long_tail(joints)` |

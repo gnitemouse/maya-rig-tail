@@ -357,7 +357,9 @@ Settings are edited through the UI editors (Edit Rig Parts, Edit Naming, Edit
 Constants) or in `rig_tail_constants.py`: naming templates, component and
 root names, IK/FK mode names, control counts, effect settings, and control
 colors and shapes. All of them round-trip through a JSON config with the
-UI's Load and Save Config buttons.
+UI's Load and Save Config buttons. With Tail Setup and Tail Builder both
+open, a config loaded in one shows in the other at once, and Save Config in
+either writes what is on screen in both.
 
 ## Documentation
 

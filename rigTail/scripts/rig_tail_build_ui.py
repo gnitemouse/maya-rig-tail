@@ -40,6 +40,59 @@ from rig_tail_qt import QtWidgets, QtCore, wrapInstance
 import rig_tail_constants as rt_constants
 import rig_tail_naming as rt_naming
 
+# The Builder and Setup windows each hold some of the shared settings in
+# their own fields and write them back on close, so with both open, each has
+# to hear when the other loads, saves or edits the settings. They find each
+# other, and show_ui finds its own previous window, by object name: the shelf
+# buttons purge these modules before every launch, and a module global goes
+# with them while the window stays open.
+BUILDER_NAME = 'rigTailBuilder'
+SETUP_NAME = 'rigTailSetup'
+
+
+def settings_windows(names=(BUILDER_NAME, SETUP_NAME), visible=True):
+    '''The open Builder and Setup windows, from any import of their modules.
+
+    With visible=False, also the closed ones not yet deleted.
+
+    '''
+    app = QtWidgets.QApplication.instance()
+    if not isinstance(app, QtWidgets.QApplication):
+        return []
+    return [widget for widget in app.topLevelWidgets()
+            if widget.objectName() in names
+            and (widget.isVisible() or not visible)]
+
+
+def commit_windows(source):
+    '''Write the fields of source and every other open window into
+    rig_tail_constants, so a config saved from one window holds what is on
+    screen in both.'''
+    source.commit_fields()
+    for window in settings_windows():
+        if window is not source:
+            window.commit_fields()
+
+
+def reload_windows(source):
+    '''Re-read the fields of every open window but source from
+    rig_tail_constants, after source loaded a config. Otherwise the other
+    window keeps the old values and writes them back over the loaded ones on
+    its next build, run or close.'''
+    for window in settings_windows():
+        if window is not source:
+            window.load_current_values()
+
+
+def refresh_windows(source):
+    '''Redraw the summary of every open window but source, after source
+    edited settings that no window holds in a field (RIGPARTS, ROOT, naming,
+    sizes).'''
+    for window in settings_windows():
+        if window is not source:
+            window.update_display()
+
+
 class RigTailUI(QtWidgets.QDialog):
     '''Main Tail Builder window.'''
 
@@ -50,6 +103,7 @@ class RigTailUI(QtWidgets.QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setObjectName(BUILDER_NAME)
         self.setWindowTitle('Tail Builder')
         self.setMinimumWidth(500)
         self.setup_ui()
@@ -533,15 +587,25 @@ class RigTailUI(QtWidgets.QDialog):
     def load_current_values(self):
         '''Refresh UI fields and checkboxes from rig_tail_constants.'''
         self.txt_root.setText(rt_constants.ROOT)
-        self.chk_indiv_fk.setChecked(rt_constants.INDIV_FK)
-        self.chk_indiv_fk.setEnabled(self.chk_fk.isChecked())
+        # FK and IK are set together with their signals held: set one at a
+        # time, an IK-only config loaded over an FK-only window passes
+        # through 'neither', and on_build_mode_changed would re-tick the box
+        # just cleared. Reconciled once both hold the loaded values, which
+        # also re-derives IKFK_MODES for them.
+        fk, ik = bool(rt_constants.BUILD_FK), bool(rt_constants.BUILD_IK)
+        for checkbox, value in ((self.chk_fk, fk or not ik),
+                                (self.chk_ik, ik)):
+            checkbox.blockSignals(True)
+            checkbox.setChecked(value)
+            checkbox.blockSignals(False)
+        self.on_build_mode_changed()
+        self.chk_indiv_fk.setChecked(rt_constants.INDIV_FK
+                                     and self.chk_fk.isChecked())
         self.chk_stretchy.setChecked(rt_constants.EFFECTS.get('stretchy', False))
         self.chk_wave.setChecked(rt_constants.EFFECTS.get('wave', False))
         self.chk_curl.setChecked(rt_constants.EFFECTS.get('curl', False))
         self.chk_noise.setChecked(rt_constants.EFFECTS.get('noise', False))
         self.chk_loop.setChecked(rt_constants.EFFECTS.get('loop', False))
-        self.chk_fk.setChecked(rt_constants.BUILD_FK)
-        self.chk_ik.setChecked(rt_constants.BUILD_IK)
         self.chk_bind.setChecked(rt_constants.BIND_GEOMETRY)
         self.chk_keep.setChecked(rt_constants.KEEP_WEIGHTS)
         self.on_bind_geometry_changed(self.chk_bind.isChecked())
@@ -582,6 +646,12 @@ class RigTailUI(QtWidgets.QDialog):
             'noise': self.chk_noise.isChecked(),
             'loop': self.chk_loop.isChecked(),
             }
+
+    def commit_fields(self):
+        '''Write every field, the Root Name included, into
+        rig_tail_constants.'''
+        self.apply_root_name()
+        self.save_current_values()
 
     def closeEvent(self, event):
         '''Persist the checkboxes before the window goes away.'''
@@ -651,6 +721,7 @@ class RigTailUI(QtWidgets.QDialog):
                     return
                 rt_constants.ROOT = stripped
                 self.update_display()
+                refresh_windows(self)
 
     def on_build_mode_changed(self):
         '''
@@ -696,10 +767,10 @@ class RigTailUI(QtWidgets.QDialog):
     def load_config_path(self, filepath):
         '''Load the given config file and refresh the UI.'''
         if rt_constants.load_config(filepath):
-            # Reconcile the loaded mode list with the build checkboxes
-            rt_constants.update_ikfk_modes(self.chk_fk.isChecked(),
-                                     self.chk_ik.isChecked())
+            # load_current_values reconciles the loaded mode list with the
+            # loaded FK/IK options
             self.load_current_values()
+            reload_windows(self)
             QtWidgets.QMessageBox.information(
                 self, 'Success', f'Configuration loaded from:\n{filepath}')
         else:
@@ -727,14 +798,16 @@ class RigTailUI(QtWidgets.QDialog):
 
     def save_config(self):
         '''Export configuration to a user-chosen JSON config file.'''
-        self.apply_root_name()
+        commit_windows(self)
         filepath, _ = QtWidgets.QFileDialog.getSaveFileName(
             self, 'Save Config', self.config_start_path(),
             'JSON Files (*.json);;All Files (*)')
         if not filepath:
             return
         if rt_constants.save_config(filepath):
+            # LOADED_CONFIG now names the saved file, in both windows
             self.update_display()
+            refresh_windows(self)
             QtWidgets.QMessageBox.information(
                 self, 'Success', f'Configuration saved to:\n{filepath}')
         else:
@@ -746,6 +819,7 @@ class RigTailUI(QtWidgets.QDialog):
         dialog = RigPartsEditor(self, phase='Build')
         if dialog.exec() == QtWidgets.QDialog.Accepted:
             self.update_display()
+            refresh_windows(self)
 
     def open_naming_editor(self, section):
         '''Open the naming template pop-up editor for the given section.'''
@@ -757,6 +831,8 @@ class RigTailUI(QtWidgets.QDialog):
                 rt_constants.update_ikfk_modes(self.chk_fk.isChecked(),
                                          self.chk_ik.isChecked())
             self.update_display()
+            # The naming templates decide Setup's L/R pairs
+            refresh_windows(self)
 
     def open_constants_editor(self, section):
         '''Open the numeric constants pop-up editor for the given section.'''
@@ -1796,11 +1872,12 @@ def show_ui():
     file or the module defaults.
     '''
     global rig_tail_window
-    try:
-        rig_tail_window.close()
-        rig_tail_window.deleteLater()
-    except:
-        pass
+    # Found by object name, not the module global, which the shelf button's
+    # purge has already dropped while the window it named stays open. Closing
+    # it writes its fields back, and the new window reads them.
+    for old in settings_windows((BUILDER_NAME,), visible=False):
+        old.close()
+        old.deleteLater()
 
     parent = get_maya_window()
     rig_tail_window = RigTailUI(parent=parent)

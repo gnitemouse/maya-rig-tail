@@ -102,6 +102,9 @@ class RigTailSetupUI(QtWidgets.QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        # Found by this name from the Builder and from show_ui (see
+        # rig_tail_build_ui.settings_windows)
+        self.setObjectName(rt_build_ui.SETUP_NAME)
         self.setWindowTitle('Tail Setup')
         self.setMinimumWidth(500)
         self.setup_ui()
@@ -608,6 +611,11 @@ class RigTailSetupUI(QtWidgets.QDialog):
         rt_constants.ORIENT_AIM_AXIS = self.cmb_aim.currentText()
         rt_constants.ORIENT_UP_AXIS = self.cmb_up.currentText()
 
+    def commit_fields(self):
+        '''Write every field into rig_tail_constants (the Builder's
+        counterpart also commits its Root Name).'''
+        self.save_current_values()
+
     def _sync_behavior_enabled(self, checked):
         '''Grey the Mirror Behavior combo out unless Mirror Orient is on.'''
         self.cmb_behavior.setEnabled(bool(checked))
@@ -714,6 +722,7 @@ class RigTailSetupUI(QtWidgets.QDialog):
         dialog = rt_build_ui.RigPartsEditor(self, phase='Setup')
         if dialog.exec() == QtWidgets.QDialog.Accepted:
             self.update_display()
+            rt_build_ui.refresh_windows(self)
 
     def config_start_path(self):
         '''Config path to preselect in file dialogs: the textbox path if
@@ -724,6 +733,7 @@ class RigTailSetupUI(QtWidgets.QDialog):
         '''Load the given config file and refresh the UI.'''
         if rt_constants.load_config(filepath):
             self.load_current_values()
+            rt_build_ui.reload_windows(self)
             QtWidgets.QMessageBox.information(
                 self, 'Success', f'Configuration loaded from:\n{filepath}')
         else:
@@ -751,7 +761,7 @@ class RigTailSetupUI(QtWidgets.QDialog):
 
     def save_config(self):
         '''Export configuration to a user-chosen JSON config file.'''
-        self.save_current_values()
+        rt_build_ui.commit_windows(self)
         filepath, _ = QtWidgets.QFileDialog.getSaveFileName(
             self, 'Save Config', self.config_start_path(),
             'JSON Files (*.json);;All Files (*)')
@@ -759,6 +769,7 @@ class RigTailSetupUI(QtWidgets.QDialog):
             return
         if rt_constants.save_config(filepath):
             self.update_display()
+            rt_build_ui.refresh_windows(self)
             QtWidgets.QMessageBox.information(
                 self, 'Success', f'Configuration saved to:\n{filepath}')
         else:
@@ -942,11 +953,11 @@ def get_maya_window():
 def show_ui():
     '''Show the Tail Setup window, closing any previous instance.'''
     global rig_tail_setup_window
-    try:
-        rig_tail_setup_window.close()
-        rig_tail_setup_window.deleteLater()
-    except Exception:
-        pass
+    # By object name, for the reason given in rig_tail_build_ui.show_ui
+    for old in rt_build_ui.settings_windows((rt_build_ui.SETUP_NAME,),
+                                            visible=False):
+        old.close()
+        old.deleteLater()
     parent = get_maya_window()
     rig_tail_setup_window = RigTailSetupUI(parent=parent)
     rig_tail_setup_window.show()

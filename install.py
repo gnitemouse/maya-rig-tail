@@ -116,6 +116,8 @@ COMPONENT_SCRIPTS = {
         'rig_tail_setup.py',
         'rig_tail_setup_ui.py',
         'rig_tail_setup_test.py',
+        # Opens the Setup window beside the Builder's, so Setup-only too
+        'rig_tail_ui_sync_test.py',
     ),
     PICKER: (
         'rig_tail_picker.py',
