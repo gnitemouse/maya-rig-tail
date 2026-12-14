@@ -223,6 +223,20 @@ MODE_ACTIVE_STYLE = f'''
     QPushButton:hover {{ background-color: #A6461A; }}
 '''
 
+# An Inherit choice is a setting that is on, not a mode, so it takes the
+# toggles' olive rather than the mode's orange
+INHERIT_ACTIVE_STYLE = f'''
+    QPushButton {{
+        background-color: {ON_COLOR};
+        color: white;
+        border: 1px solid {ON_COLOR};
+        border-radius: 4px;
+        padding: 4px 8px;
+        font-weight: bold;
+    }}
+    QPushButton:hover {{ background-color: #7C8C52; }}
+'''
+
 LIST_STYLE = f'''
     QListWidget {{
         background-color: #2b2b2b;
@@ -653,7 +667,7 @@ class TailPicker(QtWidgets.QDialog):
             return
         cog = self.rig.inherits()
         for value, button in self._inherit.items():
-            button.setStyleSheet(MODE_ACTIVE_STYLE if value == cog else BUTTON_STYLE)
+            button.setStyleSheet(INHERIT_ACTIVE_STYLE if value == cog else BUTTON_STYLE)
 
     @staticmethod
     def _can_match_from(rig, mode):

@@ -466,12 +466,12 @@ def test_inherit(force=False):
         _show(picker, left, right)
         cog, base = picker._inherit[True], picker._inherit[False]
         c.check('shown under the Main Controller', not picker.inherit_box.isHidden())
-        c.check('Cog marked', cog.styleSheet() == rt_picker.MODE_ACTIVE_STYLE)
+        c.check('Cog marked', cog.styleSheet() == rt_picker.INHERIT_ACTIVE_STYLE)
         base.click()
         c.check('Base sets every picked tail', not left.inherits() and not right.inherits())
         c.check('and only them', center.inherits())
-        c.check('Base marked', base.styleSheet() == rt_picker.MODE_ACTIVE_STYLE
-                and cog.styleSheet() != rt_picker.MODE_ACTIVE_STYLE)
+        c.check('Base marked', base.styleSheet() == rt_picker.INHERIT_ACTIVE_STYLE
+                and cog.styleSheet() != rt_picker.INHERIT_ACTIVE_STYLE)
         c.check('the status names them', 'Inherit Base: L_tail, R_tail'
                 in picker.status.text(), picker.status.text())
         cog.click()
