@@ -330,6 +330,7 @@ def rig_tail_single(root=None, fk=True, ik=True, start_jnt=None, end_jnt=None):
         with timer.phase('connect'):
             rt_connect.connect_rig_tail(fk, ik)
         with timer.phase('layout'):
+            rt_layout.sweep(skip=[rt_naming.fstr('', rt_constants.COG_CTRL)])
             rt_layout.relay()
 
 def rig_tail_multiple(root=None, fk=True, ik=True):
@@ -363,6 +364,7 @@ def rig_tail_multiple(root=None, fk=True, ik=True):
         with timer.phase('connect'):
             rt_connect.connect_rig_tail(fk, ik)
         with timer.phase('layout'):
+            rt_layout.sweep(skip=[rt_naming.fstr('', rt_constants.COG_CTRL)])
             rt_layout.relay()
 
 def rig_tail_selected(root=None, fk=True, ik=True):
@@ -410,6 +412,7 @@ def rig_tail_selected(root=None, fk=True, ik=True):
         with timer.phase('connect'):
             rt_connect.connect_rig_tail(fk, ik)
         with timer.phase('layout'):
+            rt_layout.sweep(skip=[rt_naming.fstr('', rt_constants.COG_CTRL)])
             rt_layout.relay()
 
 def guard_unique_rigparts(rignames=None):

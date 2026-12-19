@@ -23,11 +23,14 @@ the build did not touch - an excluded part's - cannot be, and the master's
 node then waits, as it is, for a build that touches every proxy of it.
 
 Attributes the build did not declare keep their places, above any it lays
-down.
+down, except the build's own dials (build_dial): one the build did not
+declare belongs to an option turned off since, and sweep deletes it, keys
+and all, as a build from scratch would not have made it.
 
 Functions:
     recording: context for one build; declares go nowhere outside it
     declare: note that the build wants an attribute on a node, in this order
+    sweep: delete the dials of options turned off since the last build
     relay: lay down again each declared node that lists out of order
 '''
 
@@ -82,6 +85,70 @@ def declared():
         if names:
             out[names[0]] = list(attrs)
     return out
+
+
+# SWEEP ================================================================
+
+def build_dial(attr):
+    '''
+    True for an attribute the build makes on a control when some option is
+    on: the STRETCH, TWIST, ANIMATION and JNT SCALE dials, their proxies and
+    dividers, and the IKFK section. The cog's own sections are
+    rig_tail_ctrlall's to sweep.
+    '''
+    import re
+    import rig_tail_constants as rt_constants
+    dividers = {rt_constants.IKFK_DIVIDER[0], rt_constants.STRETCH_DIVIDER[0],
+                rt_constants.TWIST_DIVIDER[0], rt_constants.ANIM_DIVIDER[0],
+                rt_constants.SCALE_DIVIDER[0]}
+    dials = {rt_constants.IKFK_SWITCH[0], 'stretch', 'squash', 'preserveVolume',
+             'twist', 'roll', 'offset', 'waveX', 'waveY', 'waveZ',
+             'wave_frequency', 'wave_speed', 'wave_falloff', 'curlX', 'curlY',
+             'curlZ', 'curl_falloff', 'noise', 'noise_frequency', 'noise_speed',
+             'loop', 'loop_frame'}
+    return attr in dividers or attr in dials or bool(re.fullmatch(r'jntScaleYZ\d+', attr))
+
+
+def sweep(skip=()):
+    '''
+    Delete, from every control the build touched, the build's dials it did
+    not declare this time: those of an option turned off since, or the
+    joint-scale dials of joints a chain no longer has. A build from scratch
+    would not make them, and they drive nothing. Their keys go with them.
+    Call at the end of a build, before relay.
+
+    Arguments
+        skip (iterable): nodes to leave alone (the cog)
+
+    Return
+        list: 'node.attr' of every attribute deleted
+    '''
+    skip = {(cmds.ls(n, long=True) or [n])[0] for n in skip}
+    stale = []
+    for node, attrs in declared().items():
+        if node in skip:
+            continue
+        kept = set(attrs)
+        stale += [f'{node}.{a}' for a in cmds.listAttr(node, ud=True) or []
+                  if a not in kept and build_dial(a)]
+    # A proxy before its master, so none is left pointing at nothing
+    stale.sort(key=lambda plug: not is_proxy(plug))
+    for plug in stale:
+        if not cmds.objExists(plug):
+            continue
+        node, attr = plug.split('.', 1)
+        curves = [c for c in cmds.listConnections(plug, s=1, d=0) or []
+                  if cmds.nodeType(c).startswith('animCurve')]
+        _remove(node, attr)
+        for curve in curves:
+            if cmds.objExists(curve) and not cmds.listConnections(curve, s=0, d=1):
+                cmds.delete(curve)
+    if stale:
+        names = sorted({p.split('.', 1)[1] for p in stale})
+        logger.info(f"Removed {len(stale)} dial(s) of options turned off from "
+                    f"{len({p.split('.', 1)[0] for p in stale})} control(s): "
+                    f"{', '.join(names[:8])}{' ...' if len(names) > 8 else ''}")
+    return [p.rsplit('|', 1)[-1] for p in stale]
 
 
 # RELAY ================================================================

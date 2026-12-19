@@ -444,8 +444,13 @@ excluded, its controls proxy the cog and nothing rebuilds them, so the cog
 waits as it is until the part is included again. Attributes Rig Tail did
 not make stay above the attributes laid down again.
 
-A light rebuild never deletes a dial: turning an option off leaves its dials
-on the controls, keys and all, under the attributes still in use.
+Turning an option off (Stretchy, an effect) deletes its dials from the
+controls of every part the build touches, keys and all, as a build from
+scratch would not make them: the STRETCH, TWIST, ANIMATION and JNT SCALE
+dials, their proxies and dividers, and the joint-scale dials of joints a
+chain no longer has (`rig_tail_layout.sweep`). An excluded part keeps its
+dials until it is built again. The cog's ALL TAILS copies go the same way
+through `cleanup_ctrlall`.
 
 ### 8. Animation FX
 
@@ -1304,6 +1309,7 @@ it is.
 |----------|---------|
 | `recording()` | Context for one build (the three `rig_tail_*` entry points) |
 | `declare(node, attr)` | Note an attribute the build wants; `rt_maya.add_attribute_enum` and `rt_maya.ensure_attr` call it |
+| `sweep(skip=())` / `build_dial(attr)` | Delete the build's dials it did not declare this time (an option turned off), keys and all |
 | `relay()` | Lay down again each declared node that lists out of order |
 | `is_proxy(plug)` | Whether a dynamic attribute is a proxy |
 ### rig_tail_restpose.py (rt_rest)

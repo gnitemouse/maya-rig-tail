@@ -72,21 +72,6 @@ def order_diff(want, got):
     return out
 
 
-def leftovers(want, got):
-    """
-    got with each node's attributes cut to the ones want lists, and what was
-    cut: attributes of an option since turned off, which a light rebuild
-    leaves in place (it never deletes a dial, keys and all).
-    """
-    kept, extra = {}, {}
-    for node, attrs in got.items():
-        known = set(want.get(node, ()))
-        kept[node] = [a for a in attrs if a in known]
-        extra.update({node: [a for a in attrs if a not in known]}
-                     if len(kept[node]) < len(attrs) else {})
-    return kept, extra
-
-
 class RelayLog:
     """Record what each rig_tail_layout.relay call laid down."""
     def __enter__(self):
@@ -124,8 +109,9 @@ PARTS = ('L_tail', 'R_tail')
 def test_option_toggles(force=False):
     '''
     A light rebuild that turns Stretchy, Wave and the Main Controller on,
-    then off again, lists every attribute as a build from scratch would,
-    and keeps keys and what they drive.
+    then off again, lists every attribute as a build from scratch would:
+    dials of an option turned off are deleted, keys and all, and the rest
+    keep their keys and what they drive.
     '''
     c = Checks('ATTRIBUTE ORDER: OPTION TOGGLES')
     with rt_fixture.isolated_constants():
@@ -176,15 +162,16 @@ def test_option_toggles(force=False):
         c('a rebuild that changes nothing lays nothing down',
           log.calls == [[]], str(log.calls))
 
+        # A dial of an option about to be turned off, keyed
+        for t, v in ((1, 0.0), (10, 4.0)):
+            cmds.setKeyframe(base, attribute='waveY', t=t, v=v)
+        wave_curve = cmds.listConnections(f'{base}.waveY', s=1, d=0)[0]
+
         rigs = rt_fixture.build_fixture(PARTS, new_scene=False, **PLAIN)
-        kept, extra = leftovers(fresh_plain, orders())
-        diff = order_diff(fresh_plain, kept)
-        c('turning them off again lists every attribute a fresh build has '
-          'in its order', not diff, '; '.join(diff[:4]))
-        if extra:
-            sample = sorted({a for attrs in extra.values() for a in attrs})
-            print(f'  NOTE  dials of options turned off stay on {len(extra)} '
-                  f'node(s): {", ".join(sample[:8])}{" ..." if len(sample) > 8 else ""}')
+        diff = order_diff(fresh_plain, orders())
+        c('turning them off again lists every attribute as a fresh build, '
+          'their dials gone', not diff, '; '.join(diff[:4]))
+        c("a removed dial's keys go with it", not cmds.objExists(wave_curve))
         same, d = _same_pose(posed, pose_at(rigs['L_tail'], 10))
         c('the keyed twist still poses the tail as before', same, str(d))
     return c.ok()
@@ -235,10 +222,18 @@ def test_roster_order(force=False):
         # Excluded: its controls proxy the cog, and nothing rebuilds them
         rt_constants.RIGPARTS = list(three)
         rt_constants.RIGPARTS_EXCLUDE = ['R_tail']
+        # Stretchy off with R excluded: nothing touches R, its dials included
+        rt_constants.EFFECTS['stretchy'] = False
         rt.rig_tail_multiple(root=rt_fixture.FIXTURE_ROOT, fk=True, ik=True)
+        r_base = rt_naming.fstr('R_tail', rt_constants.BASECTRL)
+        l_base = rt_naming.fstr('L_tail', rt_constants.BASECTRL)
+        c('an option turned off takes its dials off the parts it builds',
+          not cmds.attributeQuery('stretch', n=l_base, ex=True))
+        c("and leaves an excluded part's dials alone",
+          cmds.attributeQuery('stretch', n=r_base, ex=True))
+        rt_constants.EFFECTS['stretchy'] = True
         c('with a tail excluded, the cog waits as it is',
           _switches() == list(moved), str(_switches()))
-        r_base = rt_naming.fstr('R_tail', rt_constants.BASECTRL)
         c('and the excluded tail still proxies its switch',
           cmds.listConnections(f'{r_base}.ikfk_switch', s=1, d=0, p=1)
           == [f'{COG}.R_tail_ikfk'])
@@ -266,7 +261,7 @@ def test_roster_order(force=False):
               'R_tail' not in _switches(), str(_switches()))
         rt_fixture.build_fixture(tuple(rt_constants.RIGPARTS),
                                  main_controller=True, new_scene=False)
-        c('another rig''s switch on the cog stays',
+        c("another rig's switch on the cog stays",
           cmds.attributeQuery('L_limb_ikfk', n=COG, ex=True))
         c('rebuilt, the cog follows the roster',
           _switches() == rt_constants.RIGPARTS,
