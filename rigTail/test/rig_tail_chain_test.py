@@ -176,7 +176,9 @@ def _random_chain(n, seed=0):
 
 def test_containment():
     """No core module imports rig_tail_chain."""
-    scripts_dir = os.path.dirname(__file__)
+    # The tests sit in <module>/test, beside the modules in <module>/scripts
+    scripts_dir = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts")
     # Only an import couples the core to the sub-tool. Comments and
     # docstrings cross-reference it freely, so match the statement rather
     # than the bare name.
@@ -184,7 +186,7 @@ def test_containment():
     ok = True
     checked = 0
     for fname in sorted(os.listdir(scripts_dir)):
-        if not fname.endswith(".py") or fname == os.path.basename(__file__):
+        if not fname.endswith(".py"):
             continue
         if fname.startswith("rig_tail_chain"):
             continue

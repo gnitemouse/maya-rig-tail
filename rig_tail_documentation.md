@@ -76,6 +76,9 @@ which is what makes the sub-tool removable.
 
 ### Module map
 
+The tools live in `rigTail/scripts/`. The modules named `*_test` and
+`rig_tail_test_fixture` live in `rigTail/test/` (see Testing).
+
 Tail Build:
 
 | Module | Alias | Role |
@@ -162,6 +165,14 @@ is how much it drops.
 - **`TailReload`** drops every `rig_tail*` module and `logger_config`, then
   re-imports the lot under the `rt_*` aliases and leaves a commented workflow
   in the Script Editor.
+
+The tests live in `rigTail/test/`, beside `scripts/`, and come only with an
+install in place (**Current (this folder)**). Then every button pins
+`TEST_DIR` right behind `TOOL_DIR`, binds its tool's test module, and
+`rigTail.mod` adds `test` to `PYTHONPATH`. An install to a folder copies no
+tests, clears out any an older install left in `scripts/`, and its buttons
+import none. `install_worktree.py` always runs in place, so its buttons pin
+the worktree's `test/` too.
 
 An edit anywhere in the package is therefore picked up by launching the tool
 itself. `rig_tail_constants` is the exception, and `TailReload` is the button
@@ -773,8 +784,11 @@ currently in effect.
 
 ## Testing
 
-Nine test modules. None is needed to run the rig, since they are for
-changing it. Each prints a PASS/FAIL summary and returns a bool.
+Nine test modules, in `rigTail/test/` with the fixture, the scene harness and
+the suite runner. None is needed to run the rig, since they are for changing
+it, so an install to a folder leaves them behind (see Module loading). Each
+module prints a PASS/FAIL summary and returns a bool. Run them from a
+checkout: headless, put `rigTail/scripts` and `rigTail/test` on the path.
 
 | Module | Covers | Needs a scene |
 |--------|--------|---------------|
@@ -794,7 +808,33 @@ the same in a GUI session and headless:
 
 ```powershell
 $env:MAYA_SKIP_USERSETUP_PY = '1'
-& "C:\Program Files\Autodesk\Maya2025\bin\mayapy.exe" -c "import sys; sys.path.insert(0, 'rigTail/scripts'); import maya.standalone; maya.standalone.initialize(); import rig_tail_meta_test as t; t.run_all()"
+& "C:\Program Files\Autodesk\Maya2025\bin\mayapy.exe" -c "import sys; sys.path[:0] = ['rigTail/scripts', 'rigTail/test']; import maya.standalone; maya.standalone.initialize(); import rig_tail_meta_test as t; t.run_all()"
+```
+
+`run_suite.ps1` runs the headless suite with one Maya version, a log per
+test and a summary. Its `compile` step compiles every module with that
+version's Python, which catches syntax a newer Python accepts (Maya 2024 is
+Python 3.10, 2025 is 3.11):
+
+```powershell
+rigTail\test\run_suite.ps1 -Version 2024 -Out $env:TEMP\rig_tail_suite\2024
+rigTail\test\run_suite.ps1 -Version 2027 -Tests compile,picker -Out $env:TEMP\rig_tail_suite\2027
+```
+
+`rig_tail_test_harness` is for a test written against a real scene rather
+than a fixture. `open_scene` renames the scene to a scratch path as it opens
+it, so a stray save cannot overwrite the original:
+
+```python
+import sys
+sys.path.insert(0, r'<repo>/rigTail/test')
+import rig_tail_test_harness as mh
+mh.start()                        # mh.start(qt=True) for the picker or the windows
+mh.open_scene(r'C:/.../squid_rig.0017.ma')
+import rig_tail_meta as rt_meta
+c = mh.Checks('SCENE')
+c.check('twelve tails', len(rt_meta.find_rigs()) == 12)
+mh.finish(c)                      # prints the summary, exits 0 or 1
 ```
 
 In a GUI session both refuse to replace a scene with unsaved changes unless
@@ -852,7 +892,7 @@ others do. `rig_tail_ui_sync_test` opens windows too, so it has the same
 `main()`.
 
 ```powershell
-& "C:\Program Files\Autodesk\Maya2025\bin\mayapy.exe" -c "import sys; sys.path.insert(0, 'rigTail/scripts'); import rig_tail_picker_test as t; t.main()"
+& "C:\Program Files\Autodesk\Maya2025\bin\mayapy.exe" -c "import sys; sys.path[:0] = ['rigTail/scripts', 'rigTail/test']; import rig_tail_picker_test as t; t.main()"
 ```
 
 ```python
@@ -871,10 +911,10 @@ rt_build_test.run_all()
 layer imports nothing from it:
 
 ```bash
-python -c "import rig_tail_chain_test as t; t.run_math()"
+python -c "import sys; sys.path[:0] = ['rigTail/scripts', 'rigTail/test']; import rig_tail_chain_test as t; t.run_math()"
 ```
 
-run from `rigTail/scripts/`. It pins the properties the tool's promises rest
+run from the repo root. It pins the properties the tool's promises rest
 on: endpoints land on 0 and 1 for every mode, invert is its own inverse,
 Power and Ratio taper base to tip, both interpolants reproduce their knots,
 re-applying a profile to its own result does not drift, and a clean count
@@ -887,7 +927,7 @@ scene run. `test_guards` is the exception, since it works on its own scratch
 chain and never touches the loaded skeleton.
 
 **`test_containment` is an architecture test.** It reads every core module
-and fails if any imports `rig_tail_chain*`, which is what keeps Joint Chain
+in `rigTail/scripts/` and fails if any imports `rig_tail_chain*`, which is what keeps Joint Chain
 Build removable. Comments and docstrings may name the sub-tool, and only an
 import couples the core to it.
 
@@ -1602,9 +1642,10 @@ imports nothing from the build (`rig_tail_picker_test.test_containment`).
 with `open_pickers()` by the window's object name. A module global cannot
 do this, since the `TailPicker` shelf button purges the module before every
 launch, and an old window left open would keep its script jobs running.
-The installer treats the picker as optional: it owns `rig_tail_picker` and
-its test, while the runtime modules it drives are core, since the build
-writes through them.
+The installer treats the picker as optional: it owns `rig_tail_picker`,
+while the runtime modules it drives are core, since the build writes
+through them. Its test, like every test, comes only with an install in
+place.
 
 ### rig_tail_test_fixture.py (rt_fixture)
 
@@ -1730,6 +1771,8 @@ the scene.
 
 ### Test modules
 
+All in `rigTail/test/`.
+
 | Module | Entry points |
 |--------|--------------|
 | `rig_tail_chain_test` | `run_math()`, `run_scene(chain='C_tail')`, `run_all()` |
@@ -1741,6 +1784,7 @@ the scene.
 | `rig_tail_pose_test` | `run_all(force=False)`, `test_controls()`, `test_select()`, `test_reset()`, `test_reset_keys()`, `test_key()`, `test_mirror()`, `test_flip()`, `test_mirror_mode()`, `test_mirror_refused()`, `test_mirror_undo()`, `test_referenced()`, `test_reader_containment()` |
 | `rig_tail_space_test` | `run_all(force=False)`, `test_spaces_built()`, `test_rest()`, `test_follow()`, `test_switch_holds()`, `test_undo_and_keys()`, `test_targets()`, `test_extra_space()`, `test_rebuild_keeps()`, `test_matchpose_in_space()`, `test_referenced()`, `test_reader_containment()` |
 | `rig_tail_picker_test` | `main(png=None)` (headless), `run_all(force=False)`, `snapshot(path)`, `test_tails()`, `test_pick()`, `test_modes()`, `test_pose()`, `test_spaces()`, `test_jobs()`, `test_relaunch()`, `test_containment()` |
+| `rig_tail_test_harness` | `start(qt=False)`, `open_scene(path)`, `Checks(title)`, `positions(nodes)`, `moved(nodes, before)`, `evaluate()`, `finish(*checks)`; headless only |
 
 `rig_tail_build_test` also carries per-system checks (`test_matrix`,
 `test_ikfk_drive`, `test_inherit_routing`, `test_cog_layout`, `test_stretch`,

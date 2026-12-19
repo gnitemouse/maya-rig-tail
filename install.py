@@ -11,6 +11,10 @@ Installing to a folder copies only the files the ticked buttons need -- running 
 copies nothing at all. The module registration and install manifest are
 written under ~/Documents/maya/modules/. Reinstalling updates files in place.
 
+The tests in rigTail/test are development files. An install to a folder
+leaves them behind, and the launchers import them only when running in
+place from a checkout.
+
 Requires Maya 2020+ (Python 3).
 '''
 
@@ -33,7 +37,11 @@ MANIFEST_FILE = MODULE_NAME + '.install.json'
 MOD_TEMPLATE = '''+ {name} {version} {path}
 scripts: scripts
 icons: icons
-'''
+{tests}'''
+
+# Tests sit beside scripts in the module, and only a run in place has them
+TEST_DIR = 'test'
+MOD_TESTS = 'PYTHONPATH +:= {0}\n'.format(TEST_DIR)
 
 SHELF_ICON_CHAIN = 'octopus_white.png'
 SHELF_ICON_SETUP = 'octopus_light_grey.png'
@@ -109,20 +117,23 @@ COMPONENT_SCRIPTS = {
         'rig_tail_chain_build.py',
         'rig_tail_chain_build_ui.py',
         'rig_tail_chain_spacing.py',
-        'rig_tail_chain_test.py',
         'rig_tail_setup.py',
     ),
     SETUP: (
         'rig_tail_setup.py',
         'rig_tail_setup_ui.py',
-        'rig_tail_setup_test.py',
-        # Opens the Setup window beside the Builder's, so Setup-only too
-        'rig_tail_ui_sync_test.py',
     ),
     PICKER: (
         'rig_tail_picker.py',
-        'rig_tail_picker_test.py',
     ),
+}
+
+# The test module each launcher binds beside its tool, when running in place
+COMPONENT_TESTS = {
+    BUILD: 'import rig_tail_build_test as rt_build_test\n',
+    CHAIN: 'import rig_tail_chain_test as rt_chain_test\n',
+    SETUP: 'import rig_tail_setup_test as rt_setup_test\n',
+    PICKER: 'import rig_tail_picker_test as rt_picker_test\n',
 }
 
 # Every script owned by at least one optional button. A script outside this
@@ -151,8 +162,16 @@ sys.path = [p for p in sys.path if _rt_key(p) != _rt_key(TOOL_DIR)]
 sys.path.insert(0, TOOL_DIR)
 '''
 
+# Added to the preamble when running in place: the checkout's tests, pinned
+# right behind its scripts the same way
+TEST_DIR_PREAMBLE = '''TEST_DIR = r'{0}'
+sys.path = [p for p in sys.path if _rt_key(p) != _rt_key(TEST_DIR)]
+sys.path.insert(1, TEST_DIR)
+'''
+
 PREAMBLE_TOKEN = '#@TOOL_DIR@'
 PURGE_TOKEN = '#@PURGE@'
+TESTS_TOKEN = '#@TESTS@\n'
 
 # Every launcher purges the whole rig_tail package, not just its own tool's
 # modules. Each tool sits on the shared core -- rig_tail_maya, _joint,
@@ -178,7 +197,7 @@ LAUNCH_BUILD_COMMAND = '''# Launch Tail Builder
 
 #@PURGE@
 import rig_tail_build_ui as rt_build_ui
-import rig_tail_build_test as rt_build_test
+#@TESTS@
 rt_build_ui.show_ui()
 '''
 
@@ -189,7 +208,7 @@ LAUNCH_CHAIN_COMMAND = '''# Launch Joint Chain Builder
 import rig_tail_chain_build_ui as rt_chain_ui
 import rig_tail_chain_build as rt_chain
 import rig_tail_chain_spacing as rt_chain_spacing
-import rig_tail_chain_test as rt_chain_test
+#@TESTS@
 rt_chain_ui.show_ui()
 '''
 
@@ -199,7 +218,7 @@ LAUNCH_SETUP_COMMAND = '''# Launch Tail Setup
 #@PURGE@
 import rig_tail_setup as rt_setup
 import rig_tail_setup_ui as rt_setup_ui
-import rig_tail_setup_test as rt_setup_test
+#@TESTS@
 rt_setup_ui.show_ui()
 '''
 
@@ -208,7 +227,7 @@ LAUNCH_PICKER_COMMAND = '''# Launch Tail Picker
 
 #@PURGE@
 import rig_tail_picker as rt_picker
-import rig_tail_picker_test as rt_picker_test
+#@TESTS@
 rt_picker.show_ui()
 '''
 
@@ -254,7 +273,10 @@ import rig_tail_qt as rt_qt
 import rig_tail_restpose as rt_rest
 import rig_tail_space as rt_space
 import rig_tail_stretch as rt_stretch
-import rig_tail_build_test as rt_build_test
+'''
+
+# Running in place only: an install to a folder copies no tests
+RELOAD_IMPORT_TESTS = '''import rig_tail_build_test as rt_build_test
 import rig_tail_meta_test as rt_meta_test
 import rig_tail_matchpose_test as rt_matchpose_test
 import rig_tail_pose_test as rt_pose_test
@@ -265,14 +287,10 @@ import rig_tail_test_fixture as rt_fixture
 # rig_tail_setup ships with Chain as well as Setup, so bind it whenever the
 # file is on disk. Its UI and tests are Setup-only.
 RELOAD_IMPORT_SETUP = 'import rig_tail_setup as rt_setup\n'
-RELOAD_IMPORT_SETUP_TEST = 'import rig_tail_setup_test as rt_setup_test\n'
 RELOAD_IMPORT_CHAIN = '''import rig_tail_chain_build as rt_chain
 import rig_tail_chain_spacing as rt_chain_spacing
-import rig_tail_chain_test as rt_chain_test
 '''
-RELOAD_IMPORT_PICKER = '''import rig_tail_picker as rt_picker
-import rig_tail_picker_test as rt_picker_test
-'''
+RELOAD_IMPORT_PICKER = 'import rig_tail_picker as rt_picker\n'
 
 RELOAD_PHASE_CHAIN = '''
 # --- CHAIN phase (optional; run BEFORE Setup, on raw BN skeleton) ---
@@ -299,23 +317,27 @@ RELOAD_PHASE_BUILD = '''
 RELOAD_TEST_CHAIN = ('#rt_chain_test.run_math()'
                      '                                # chain spacing maths (safe)\n')
 
+RELOAD_INSPECT = '''#rt_meta.find_rigs()                                     # every built tail in the scene
+#rt_matchpose.match_selected('FK')                       # match and switch the selected tails
+#rt_pose.mirror()                                        # mirror the selected controls across
+#rt_space.switch_space('World')                          # the selected space controls, held in place
+'''
+
+RELOAD_INSPECT_PICKER = ('#rt_picker.show_ui()'
+                         '                                     # the Tail Picker window\n')
+
 RELOAD_TEST_BUILD = '''#rt_build_test.run_all('squid')                          # full test sweep
 #rt_build_test.report_bend(rt_constants.RIGPARTS)        # per-chain bend angles
 #rt_build_test.probe('after build', 'C_fintail')         # quick joint probe
 #rt_build_test.measure_rebuild_degradation(rt_constants.RIGPARTS, rebuilds=2)
-#rt_meta.find_rigs()                                     # every built tail in the scene
-#rt_matchpose.match_selected('FK')                       # match and switch the selected tails
-#rt_pose.mirror()                                        # mirror the selected controls across
-#rt_space.switch_space('World')                          # the selected space controls, held in place
 #rt_meta_test.run_all()                                  # manifest tests (new scene)
 #rt_matchpose_test.run_all()                             # pose-match spec (new scene)
 #rt_pose_test.run_all()                                  # select/reset/mirror/key tests (new scene)
 #rt_space_test.run_all()                                 # space switch spec (new scene)
 '''
 
-RELOAD_TEST_PICKER = '''#rt_picker.show_ui()                                     # the Tail Picker window
-#rt_picker_test.run_all()                                # Tail Picker wiring (new scene)
-'''
+RELOAD_TEST_PICKER = ('#rt_picker_test.run_all()'
+                      '                                # Tail Picker wiring (new scene)\n')
 
 
 def _source_dir():
@@ -326,18 +348,25 @@ def _source_dir():
         return os.path.abspath(os.getcwd())
 
 
-def _shelf_command(template, tool_dir):
-    '''Embed tool_dir and the module purge in a shelf command.'''
+def _shelf_command(template, tool_dir, test_dir=None, tests=''):
+    '''
+    Embed tool_dir and the module purge in a shelf command, and with a
+    test_dir (running in place) pin it too and bind the tests' imports.
+    '''
     preamble = TOOL_DIR_PREAMBLE.format(tool_dir.replace('\\', '/'))
+    if test_dir:
+        preamble += TEST_DIR_PREAMBLE.format(test_dir.replace('\\', '/'))
     return (template.replace(PREAMBLE_TOKEN, preamble)
-                    .replace(PURGE_TOKEN, PURGE_MODULES))
+                    .replace(PURGE_TOKEN, PURGE_MODULES)
+                    .replace(TESTS_TOKEN, tests if test_dir else ''))
 
 
-def _reload_command(selection):
+def _reload_command(selection, tests=False):
     '''Build the Reload button command for the installed components.
 
     Only the modules that were installed are imported, and only the
-    workflow lines that can actually run are offered.
+    workflow lines that can actually run are offered. tests: running in
+    place, so the test modules are there to bind and offer too.
 
     '''
     chain = selection.get(CHAIN)
@@ -347,23 +376,29 @@ def _reload_command(selection):
     parts = [RELOAD_HEAD]
     if chain or setup:
         parts.append(RELOAD_IMPORT_SETUP)
-    if setup:
-        parts.append(RELOAD_IMPORT_SETUP_TEST)
     if chain:
         parts.append(RELOAD_IMPORT_CHAIN)
     if picker:
         parts.append(RELOAD_IMPORT_PICKER)
+    if tests:
+        parts.append(RELOAD_IMPORT_TESTS)
+        parts += [COMPONENT_TESTS[key] for key in (SETUP, CHAIN, PICKER)
+                  if selection.get(key)]
 
     if chain:
         parts.append(RELOAD_PHASE_CHAIN)
     if setup:
         parts.append(RELOAD_PHASE_SETUP)
     parts.append(RELOAD_PHASE_BUILD)
-    if chain:
-        parts.append(RELOAD_TEST_CHAIN)
-    parts.append(RELOAD_TEST_BUILD)
+    parts.append(RELOAD_INSPECT)
     if picker:
-        parts.append(RELOAD_TEST_PICKER)
+        parts.append(RELOAD_INSPECT_PICKER)
+    if tests:
+        if chain:
+            parts.append(RELOAD_TEST_CHAIN)
+        parts.append(RELOAD_TEST_BUILD)
+        if picker:
+            parts.append(RELOAD_TEST_PICKER)
     return ''.join(parts)
 
 
@@ -385,6 +420,9 @@ def _install_filter(selection):
 
     def keep(rel_path):
         folder, _, name = rel_path.replace('\\', '/').rpartition('/')
+        # Development files: only a run in place has them
+        if folder.split('/')[0] == TEST_DIR:
+            return False
         if folder == 'icons':
             return name in icons
         if name in OPTIONAL_SCRIPTS:
@@ -516,6 +554,10 @@ def _choose_destination(src_dir, modules_dir):
                   'Installing in place copies nothing at all.',
             align='left')
         cmds.text(
+            label='The tests stay in the checkout: only Current (this '
+                  'folder) puts them on the path.',
+            align='left')
+        cmds.text(
             label="- 'Chain Builder' creates and re-spaces joint chains.",
             align='left')
         cmds.text(
@@ -624,8 +666,8 @@ def _install_module(src_dir, dest_parent, selection):
     return dst_module, True
 
 
-def _write_mod(modules_dir, module_dir):
-    '''Write the module registration file.'''
+def _write_mod(modules_dir, module_dir, tests=False):
+    '''Write the module registration file; tests puts test/ on PYTHONPATH.'''
     if not os.path.isdir(modules_dir):
         os.makedirs(modules_dir)
 
@@ -637,11 +679,19 @@ def _write_mod(modules_dir, module_dir):
     mod_path = os.path.join(modules_dir, MOD_FILE)
     with open(mod_path, 'w') as handle:
         handle.write(MOD_TEMPLATE.format(
-            name=MODULE_NAME, version=MODULE_VERSION, path=path))
+            name=MODULE_NAME, version=MODULE_VERSION, path=path,
+            tests=MOD_TESTS if tests else ''))
     return mod_path
 
 
-def _write_manifest(modules_dir, module_dir, tool_dir, copied, selection):
+def _test_dir(module_dir, copied):
+    '''The module's test folder when running in place, else None.'''
+    path = os.path.join(module_dir, TEST_DIR)
+    return path if not copied and os.path.isdir(path) else None
+
+
+def _write_manifest(modules_dir, module_dir, tool_dir, copied, selection,
+                    test_dir=None):
     '''Write the install record used by uninstall.py.
 
     'buttons' records what was ticked. The uninstaller does not need it --
@@ -655,18 +705,21 @@ def _write_manifest(modules_dir, module_dir, tool_dir, copied, selection):
             'module_dir': os.path.abspath(module_dir),
             'tool_dir': os.path.abspath(tool_dir),
             'copied': bool(copied),
+            'test_dir': os.path.abspath(test_dir) if test_dir else None,
             'buttons': [key for key in COMPONENTS if selection.get(key)],
         }, handle, indent=4)
     return manifest_path
 
 
-def _activate_for_session(module_dir):
-    '''Activate scripts and icons for the current Maya session.'''
+def _activate_for_session(module_dir, test_dir=None):
+    '''Activate scripts, icons and (running in place) tests for this session.'''
     scripts_dir = os.path.join(module_dir, 'scripts')
     icons_dir = os.path.join(module_dir, 'icons')
 
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
+    if test_dir and test_dir not in sys.path:
+        sys.path.insert(1, test_dir)
 
     xbm = os.environ.get('XBMLANGPATH', '')
     parts = xbm.split(os.pathsep) if xbm else []
@@ -697,7 +750,7 @@ def _icon_path(icons_dir, name):
     return path if os.path.isfile(path) else name
 
 
-def _add_shelf_buttons(icons_dir, tool_dir, selection):
+def _add_shelf_buttons(icons_dir, tool_dir, selection, test_dir=None):
     '''Refresh the selected launchers and return (shelf, labels).
 
     Every Rig Tail button is removed first, so a component left unticked
@@ -705,7 +758,9 @@ def _add_shelf_buttons(icons_dir, tool_dir, selection):
 
     Reload's command is assembled per install rather than held as a
     constant, since a selective install can leave the Chain or Setup
-    modules off disk and importing them would raise on click.
+    modules off disk and importing them would raise on click. The same
+    goes for the tests: with no test_dir (an install to a folder) no
+    launcher imports one.
 
     '''
     shelf = _current_shelf()
@@ -714,7 +769,7 @@ def _add_shelf_buttons(icons_dir, tool_dir, selection):
         SETUP: LAUNCH_SETUP_COMMAND,
         BUILD: LAUNCH_BUILD_COMMAND,
         PICKER: LAUNCH_PICKER_COMMAND,
-        RELOAD: _reload_command(selection),
+        RELOAD: _reload_command(selection, tests=bool(test_dir)),
     }
     annotations = {
         CHAIN: 'Chain Builder UI (create and re-space joint chains)',
@@ -741,7 +796,8 @@ def _add_shelf_buttons(icons_dir, tool_dir, selection):
             overlayLabelColor=OVERLAY_TEXT_COLOR,
             overlayLabelBackColor=OVERLAY_BACK_COLOR,
             sourceType='python',
-            command=_shelf_command(commands[key], tool_dir),
+            command=_shelf_command(commands[key], tool_dir, test_dir,
+                                   COMPONENT_TESTS.get(key, '')),
         )
         labels.append(label)
     return shelf, labels
@@ -765,11 +821,13 @@ def onMayaDroppedPythonFile(*args):
     try:
         module_dir, copied = _install_module(src_dir, dest_parent, selection)
         tool_dir = os.path.join(module_dir, 'scripts')
-        mod_path = _write_mod(modules_dir, module_dir)
-        _write_manifest(modules_dir, module_dir, tool_dir, copied, selection)
-        _activate_for_session(module_dir)
+        test_dir = _test_dir(module_dir, copied)
+        mod_path = _write_mod(modules_dir, module_dir, tests=bool(test_dir))
+        _write_manifest(modules_dir, module_dir, tool_dir, copied, selection,
+                        test_dir)
+        _activate_for_session(module_dir, test_dir)
         shelf, labels = _add_shelf_buttons(
-            os.path.join(module_dir, 'icons'), tool_dir, selection)
+            os.path.join(module_dir, 'icons'), tool_dir, selection, test_dir)
     except Exception as exc:
         cmds.confirmDialog(
             title='Rig Tail install failed',
@@ -788,6 +846,8 @@ def onMayaDroppedPythonFile(*args):
         'installed module to' if copied else 'running in place from',
         module_dir))
     print('# Rig Tail: TOOL_DIR -> {0}'.format(tool_dir))
+    print('# Rig Tail: tests -> {0}'.format(
+        test_dir or 'not installed (running in place only)'))
     print('# Rig Tail: module registered by {0}'.format(mod_path))
     print('# Rig Tail: shelf buttons -> {0} on "{1}"'.format(
         ', '.join(labels), shelf))

@@ -181,6 +181,8 @@ def _deactivate_session(module_dirs, tool_dirs):
         if not module_dir:
             continue
         scripts_dirs.append(os.path.join(module_dir, 'scripts'))
+        # On the path too when the install ran in place
+        scripts_dirs.append(os.path.join(module_dir, 'test'))
         icons_dirs.append(os.path.join(module_dir, 'icons'))
 
     for scripts_dir in scripts_dirs:

@@ -6,10 +6,11 @@ Diagnostics for the matrix-based FX rig (per-FX composeMatrix + OPM
 architecture). Read-only test_*/check_* functions validate a built rig;
 fix_* helpers mutate and are opt-in.
 
-Ships with the rigTail module, alongside the rig_tail_* scripts it
-diagnoses. Keeping it here means there is one copy on sys.path: a second
-copy in ~/Documents/maya/scripts shadows this one, because Maya adds the
-user script directories ahead of module script directories.
+Lives in rigTail/test with the other tests, beside the rig_tail_* scripts
+it diagnoses, and is on the path only when Rig Tail runs in place from a
+checkout: an install to a folder copies no tests. Keep it out of
+~/Documents/maya/scripts: Maya puts the user script folders ahead of a
+module's, so a copy there would shadow this one.
 
 Usage:
     import rig_tail_build_test as rt_build_test
