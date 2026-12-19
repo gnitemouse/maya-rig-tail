@@ -154,7 +154,8 @@ def routed_attr_specs(fk, ik):
 
 def inherit_nice_name(rigname):
     '''Nice name of a tail's Inherit flag on the cog ('C Tail Inherit').'''
-    return f"{re.sub(r'[-_\s]+', ' ', rigname).title()} {rt_constants.INHERIT_NICE}"
+    words = re.sub(r'[-_\s]+', ' ', rigname).title()
+    return f'{words} {rt_constants.INHERIT_NICE}'
 
 
 def add_dashboard_to_cog(cog_ctrl, fk, ik):

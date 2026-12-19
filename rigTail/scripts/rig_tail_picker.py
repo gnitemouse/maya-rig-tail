@@ -371,8 +371,10 @@ class TailPicker(QtWidgets.QDialog):
             button = _button(text, f'Keep {tip} selected; click again to '
                              'deselect them', TOGGLE_STYLE)
             button.setCheckable(True)
+            # PySide before 6.8 drops clicked's checked argument when the
+            # slot has more than one defaulted parameter, so read the button
             button.clicked.connect(
-                lambda on=False, m=mode: self.toggle_select(m, on))
+                lambda _=False, m=mode, b=button: self.toggle_select(m, b.isChecked()))
             row.addWidget(button)
             self._toggles[mode] = button
         box.addLayout(row)
