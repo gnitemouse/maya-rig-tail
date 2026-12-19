@@ -1777,7 +1777,7 @@ All in `rigTail/test/`.
 |--------|--------------|
 | `rig_tail_chain_test` | `run_math()`, `run_scene(chain='C_tail')`, `run_all()` |
 | `rig_tail_setup_test` | `run_math()`, `run_scene(base='fintail', chain='C_tail')`, `check_mirror(base='fintail')`, `check_skin(rigname='C_tail')`, `run_all()` |
-| `rig_tail_ui_sync_test` | `main()` (headless), `run_all()`, `test_load_reaches_other()`, `test_save_collects_both()`, `test_rigparts_refresh()`, `test_ik_only_load()`, `test_relaunch()` |
+| `rig_tail_ui_sync_test` | `main()` (headless), `run_all()`, `test_load_reaches_other()`, `test_save_collects_both()`, `test_rigparts_refresh()`, `test_ik_only_load()`, `test_relaunch()`, `test_hidden_relaunch()` |
 | `rig_tail_build_test` | `run_all(rigname='tail')`, `report_bend(rigparts)`, `probe(stage, rigname)`, `measure_rebuild_degradation(rigparts, rebuilds=2)`, `test_build_exclusion(rigname)`, `test_remove_rig(tolerance=0.001)`, `profile_build(...)`, `profile_cmds()` |
 | `rig_tail_meta_test` | `run_all(force=False)`, `test_manifest_contents()`, `test_rebuild_refresh()`, `test_remove_rig()`, `test_dashboard_routing()`, `test_referenced_namespaces()`, `test_reference_isolation()`, `test_reader_containment()` |
 | `rig_tail_matchpose_test` | `run_all(force=False, global_scales=(1.0, 2.0))`, `test_rest_agreement(rig)`, `test_pose_sensitivity(rig)`, `test_exact_directions(rig)`, `check_direction(rig, src, dst, seed, matcher)`, `test_fit_directions(rig)`, `pose_fk(rig, seed, smooth=True)`, `test_undo(rig)`, `test_keys(rig)`, `test_refused(rig)`, `test_fk_length(rig)`, `test_shared_switch()`, `test_shared_length()`, `test_variable_fk(seeds)`, `test_long_tail(joints)` |

@@ -655,11 +655,15 @@ class RigTailUI(QtWidgets.QDialog):
 
     def closeEvent(self, event):
         '''Persist the checkboxes before the window goes away.'''
-        try:
-            self.save_current_values()
-        except Exception:
-            # Never let a persistence error prevent the window closing
-            pass
+        # A hidden window wrote its fields when it was closed. show_ui closes
+        # it again, and Qt 5 (Maya 2024) sends that a close event too, which
+        # would put back fields a config loaded since has replaced
+        if self.isVisible():
+            try:
+                self.save_current_values()
+            except Exception:
+                # Never let a persistence error prevent the window closing
+                pass
         super().closeEvent(event)
 
     def _summary_line(self, label, value):

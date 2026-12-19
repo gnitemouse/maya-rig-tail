@@ -15,6 +15,8 @@ them back on build, run and close, so the cases are:
   - an IK-only config loads over an FK-only Builder intact
   - launching a window again after the shelf button's module purge leaves
     one window open, and the closed one's fields carry over
+  - a window the user closed earlier does not write its old fields back
+    when the next launch closes it again (Qt 5 sends that a close event)
 
 Run headless:
 
@@ -90,10 +92,14 @@ class _Session(object):
 
     def __exit__(self, *exc):
         import rig_tail_build_ui as rt_build_ui
+        from rig_tail_qt import QtCore
         for window in rt_build_ui.settings_windows(visible=False):
             window.close()
             window.deleteLater()
         self.qt.QApplication.processEvents()
+        # processEvents leaves deferred deletes alone, and headless no event
+        # loop runs them, so windows would pile up across the tests
+        self.qt.QApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
         for owner, name, value in self.patched:
             setattr(owner, name, value)
         for name, value in self.saved.items():
@@ -314,11 +320,54 @@ def test_relaunch(verbose=True):
     return t.result()
 
 
+def test_hidden_relaunch(verbose=True):
+    '''
+    A window the user closed stays hidden, not deleted, until the next
+    launch closes it again. Qt 5 (Maya 2024) sends that second close a
+    close event too; the hidden window must not write its old fields back
+    over a config loaded since.
+    '''
+    t = _Checks('RELAUNCH OVER A HIDDEN WINDOW')
+
+    def purge():
+        for mod in ('rig_tail_build_ui', 'rig_tail_setup_ui'):
+            sys.modules.pop(mod, None)
+
+    def launch(name):
+        module = __import__(name)
+        module.get_maya_window = lambda: None
+        return module.show_ui()
+
+    with _Session() as s:
+        keep, aim = s.c.KEEP_WEIGHTS, s.c.ORIENT_AIM_AXIS
+        loaded_aim = 'z' if aim != 'z' else 'y'
+        path = s.write_config(KEEP_WEIGHTS=not keep, ORIENT_AIM_AXIS=loaded_aim)
+        builder = launch('rig_tail_build_ui')
+        setup = launch('rig_tail_setup_ui')
+        builder.close()
+        setup.close()
+        # The settings change while both windows are hidden, as a load from
+        # another session or tool would
+        s.c.load_config(path)
+        purge()
+        new = launch('rig_tail_build_ui')
+        t.check('the Builder keeps the loaded Keep Weights',
+                s.c.KEEP_WEIGHTS == (not keep) and new.chk_keep.isChecked() == (not keep))
+        new_setup = launch('rig_tail_setup_ui')
+        t.check('Setup keeps the loaded aim axis',
+                s.c.ORIENT_AIM_AXIS == loaded_aim, s.c.ORIENT_AIM_AXIS)
+        t.check('the relaunched Setup shows it',
+                new_setup.cmb_aim.currentText() == loaded_aim)
+        purge()
+    return t.result()
+
+
 def run_all(verbose=True):
     '''Run every test; True when all pass.'''
     results = [test(verbose) for test in (
         test_load_reaches_other, test_save_collects_both,
-        test_rigparts_refresh, test_ik_only_load, test_relaunch)]
+        test_rigparts_refresh, test_ik_only_load, test_relaunch,
+        test_hidden_relaunch)]
     print('\nUI SYNC:', 'ALL PASS' if all(results) else 'FAILURES')
     return all(results)
 

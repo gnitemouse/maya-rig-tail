@@ -940,8 +940,10 @@ class RigTailSetupUI(QtWidgets.QDialog):
             self.close()
 
     def closeEvent(self, event):
-        # Persist option state on close, like the Builder does
-        self.save_current_values()
+        # Persist option state on close, like the Builder does, and only
+        # from a visible window (see RigTailUI.closeEvent)
+        if self.isVisible():
+            self.save_current_values()
         super().closeEvent(event)
 
 
