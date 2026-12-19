@@ -399,22 +399,14 @@ def connect_cog(fk, ik):
     logger.debug(f'Connect cog \'{cog_ctrl}\'')
     rt_maya.parent_to(cog_ctrl, root_ctrl)
 
-    # With no control left to proxy them, the cog's sections come off now
-    # and are made again below in order (see rt_ctrlall.lift_cog_layout)
-    held = rt_ctrlall.lift_cog_layout(cog_ctrl, fk, ik)
-
+    # Sections out of order on a cog built up over several builds are laid
+    # down again at the end of the build (rig_tail_layout)
     if ik:
         add_attributes_ikfk_switch(cog_ctrl, fk, ik)
 
     # Main controller dashboard: ALL TAILS values + per-tail Inherit flags
     if rt_ctrlall.active():
         rt_ctrlall.add_dashboard_to_cog(cog_ctrl, fk, ik)
-
-    # A rebuilt part's switch keeps the default mode just set, like any
-    # rebuild; its keys come back with the rest
-    rt_ctrlall.restore_attrs(cog_ctrl, held, fresh={
-        rt_naming.fstr(rigname, rt_constants.IKFK)
-        for rigname in rt_cache.active_parts()})
 
 def connect_basectrl(rigname, fk, ik):
     cog_ctrl = rt_naming.fstr('', rt_constants.COG_CTRL)
@@ -691,8 +683,7 @@ def add_twist_attributes_to_basectrl(rigname, basectrl, fk, ik):
     rt_maya.add_attribute_enum(basectrl, rt_constants.TWIST_DIVIDER[0], rt_constants.TWIST_DIVIDER[1], rt_constants.TWIST_DIVIDER[2])
 
     for attr in ['twist', 'roll', 'offset']:
-        if not cmds.attributeQuery(attr, n=basectrl, ex=1):
-            cmds.addAttr(basectrl, ln=attr, at='float', k=1, dv=0)
+        rt_maya.ensure_attr(basectrl, attr, at='float', k=1, dv=0)
 
 def add_attributes_ikfk_switch(control, fk, ik):
     # The autorigger leaves its own empty switch divider on the cog
@@ -700,6 +691,24 @@ def add_attributes_ikfk_switch(control, fk, ik):
     # so drop the stale one rather than showing two dividers
     if cmds.attributeQuery('ikfkDivider', n=control, ex=1):
         rt_maya.remove_attribute(control, 'ikfkDivider')
+
+    # A part taken off the roster keeps its switch while its rig stands
+    # (its controls and mode network read it); with the rig gone too, the
+    # switch drives nothing. A switch another rig put on the cog (an
+    # autorigger's limb) is never Rig Tail's to remove: only one with Rig
+    # Tail's mode labels that drives nothing goes
+    for rigname in rt_cache.scene_order():
+        if rigname in rt_constants.RIGPARTS or rt_cache.is_built(rigname):
+            continue
+        ln_ikfk = rt_naming.fstr(rigname, rt_constants.IKFK)
+        plug = f'{control}.{ln_ikfk}'
+        labels = cmds.attributeQuery(ln_ikfk, n=control, listEnum=True) or ['']
+        if labels[0] != rt_constants.IKFK_SWITCH[2] or \
+                cmds.listConnections(plug, s=0, d=1):
+            continue
+        logger.info(f"'{control}': removing the IKFK switch of '{rigname}', "
+                    f"which is neither listed nor built")
+        rt_maya.remove_attribute(control, ln_ikfk)
 
     rt_maya.add_attribute_enum(control, rt_constants.TAIL_IKFK_DIVIDER[0], rt_constants.TAIL_IKFK_DIVIDER[1], rt_constants.TAIL_IKFK_DIVIDER[2])
 

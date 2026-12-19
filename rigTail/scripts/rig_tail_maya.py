@@ -78,6 +78,7 @@ import maya.api.OpenMaya as om
 from contextlib import contextmanager
 from logger_config import logger_setup, abort_build
 import rig_tail_constants as rt_constants
+import rig_tail_layout as rt_layout
 import rig_tail_naming as rt_naming
 import re
 import time
@@ -1896,6 +1897,7 @@ def add_attribute_enum(plug, ln, nn, en=None, dv=0, pxy=None):
             # through with pxy when it is already a proxy of the wanted
             # master; its definition mirrors the master, nothing to edit
             logger.trace(f'kept proxy attribute {plug}')
+            rt_layout.declare(node, ln)
             return
         if re_divider:
             if en:
@@ -1922,6 +1924,28 @@ def add_attribute_enum(plug, ln, nn, en=None, dv=0, pxy=None):
         else:
             cmds.addAttr(node, ln=ln, nn=nn, at='enum', en='Hide:Show', dv=dv, k=1)
         logger.trace(f"added attribute {node}.{ln}")
+    # Its place in the channel box: see rig_tail_layout
+    rt_layout.declare(node, ln)
+
+
+def ensure_attr(node, ln, **kwargs):
+    """
+    Add a dynamic attribute unless the node has it already, and declare it
+    to the build's channel-box layout (see rig_tail_layout) either way.
+
+    Arguments:
+        node (str): Node name
+        ln (str): Attribute long name
+        **kwargs: addAttr flags for a new attribute
+
+    Return:
+        bool: True if the attribute was added
+    """
+    added = not cmds.attributeQuery(ln, n=node, ex=1)
+    if added:
+        cmds.addAttr(node, ln=ln, **kwargs)
+    rt_layout.declare(node, ln)
+    return added
 
 
 # GEOMETRY BINDING =====================================================

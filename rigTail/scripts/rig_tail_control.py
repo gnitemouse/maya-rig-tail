@@ -45,6 +45,7 @@ import maya.cmds as cmds
 from logger_config import logger_setup
 import rig_tail_constants as rt_constants
 import rig_tail_naming as rt_naming
+import rig_tail_layout as rt_layout
 import rig_tail_maya as rt_maya
 import rig_tail_math as rt_math
 import rig_tail_mirror as rt_mirror
@@ -980,6 +981,8 @@ def add_fk_attributes_to_controls(controls, joints):
             cmds.addAttr(ctrl, ln='num_joints', nn='Num Joints',
                          at='float', min=0, max=len(joints)-1)
         cmds.setAttr(f'{ctrl}.num_joints', cb=True, l=False)
+        for attr in ('orig_position', 'position', 'falloff', 'num_joints'):
+            rt_layout.declare(ctrl, attr)
 
         logger.trace(f"Added attributes to FK control '{ctrl}'")
 

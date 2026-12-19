@@ -869,8 +869,9 @@ def create_missing_chains(dry_run, detected=None, skip=None):
         # Only now, with joints actually in the scene to answer to it: a
         # name added ahead of a failed build would leave the roster naming
         # a chain that is not there.
-        if target not in rt_constants.RIGPARTS:
-            rt_constants.RIGPARTS.append(target)
+        # Beside its source, not at the end: RIGPARTS order is the cog's
+        # channel-box order
+        if rt_cache.add_part(target, anchor=source):
             logger.info(f'Mirror: added {target} to RIGPARTS (implied by '
                         f'{source} with Mirror Joints on)')
         logger.info(f'Mirror: created {target} ({len(chain)} joints) '
@@ -903,7 +904,7 @@ def _adopt_existing_target(target, source, dry_run):
     # the name there are no L/R pairs and the dry run reports nothing about
     # the mirror at all, which is the part most worth previewing. setup_tails
     # puts the roster back afterwards.
-    rt_constants.RIGPARTS.append(target)
+    rt_cache.add_part(target, anchor=source)
     mode = ' [dry-run]' if dry_run else ''
     would = 'would be added to' if dry_run else 'added to'
     logger.debug(f'Mirror{mode}: {target} {would} RIGPARTS (implied by '

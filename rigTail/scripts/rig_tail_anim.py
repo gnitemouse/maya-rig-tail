@@ -408,36 +408,25 @@ def add_anim_attributes_to_basectrl(rigname, basectrl):
 
     if rt_constants.EFFECTS['wave']:
         for axis, attr in wave_axes:
-            if not cmds.attributeQuery(attr, n=basectrl, ex=1):
-                cmds.addAttr(basectrl, ln=attr, nn=f'Wave {axis}', at='float', k=1, dv=0, min=-10, max=10)
-        if not cmds.attributeQuery('wave_frequency', n=basectrl, ex=1):
-            cmds.addAttr(basectrl, ln='wave_frequency', nn='Wave Frequency', at='float', k=1, dv=2, min=0.1, max=5)
-        if not cmds.attributeQuery('wave_speed', n=basectrl, ex=1):
-            cmds.addAttr(basectrl, ln='wave_speed', nn='Wave Speed', at='float', k=1, dv=3, min=0, max=10)
-        if not cmds.attributeQuery('wave_falloff', n=basectrl, ex=1):
-            cmds.addAttr(basectrl, ln='wave_falloff', nn='Wave Falloff', at='float', k=1, dv=1, min=0.1, max=10)
+            rt_maya.ensure_attr(basectrl, attr, nn=f'Wave {axis}', at='float', k=1, dv=0, min=-10, max=10)
+        rt_maya.ensure_attr(basectrl, 'wave_frequency', nn='Wave Frequency', at='float', k=1, dv=2, min=0.1, max=5)
+        rt_maya.ensure_attr(basectrl, 'wave_speed', nn='Wave Speed', at='float', k=1, dv=3, min=0, max=10)
+        rt_maya.ensure_attr(basectrl, 'wave_falloff', nn='Wave Falloff', at='float', k=1, dv=1, min=0.1, max=10)
 
     if rt_constants.EFFECTS['curl']:
         for axis, attr in curl_axes:
-            if not cmds.attributeQuery(attr, n=basectrl, ex=1):
-                cmds.addAttr(basectrl, ln=attr, nn=f'Curl {axis}', at='float', k=1, dv=0, min=-10, max=10)
-        if not cmds.attributeQuery('curl_falloff', n=basectrl, ex=1):
-            cmds.addAttr(basectrl, ln='curl_falloff', nn='Curl Falloff', at='float', k=1, dv=3.0, min=0.1, max=10)
+            rt_maya.ensure_attr(basectrl, attr, nn=f'Curl {axis}', at='float', k=1, dv=0, min=-10, max=10)
+        rt_maya.ensure_attr(basectrl, 'curl_falloff', nn='Curl Falloff', at='float', k=1, dv=3.0, min=0.1, max=10)
 
     if rt_constants.EFFECTS['noise']:
-        if not cmds.attributeQuery('noise', n=basectrl, ex=1):
-            cmds.addAttr(basectrl, ln='noise', nn='Noise', at='float', k=1, dv=0, min=-10, max=10)
-        if not cmds.attributeQuery('noise_frequency', n=basectrl, ex=1):
-            cmds.addAttr(basectrl, ln='noise_frequency', nn='Noise Frequency', at='float', k=1, dv=1, min=0.1, max=5)
-        if not cmds.attributeQuery('noise_speed', n=basectrl, ex=1):
-            cmds.addAttr(basectrl, ln='noise_speed', nn='Noise Speed', at='float', k=1, dv=3, min=0, max=10)
+        rt_maya.ensure_attr(basectrl, 'noise', nn='Noise', at='float', k=1, dv=0, min=-10, max=10)
+        rt_maya.ensure_attr(basectrl, 'noise_frequency', nn='Noise Frequency', at='float', k=1, dv=1, min=0.1, max=5)
+        rt_maya.ensure_attr(basectrl, 'noise_speed', nn='Noise Speed', at='float', k=1, dv=3, min=0, max=10)
 
     if rt_constants.EFFECTS['loop']:
-        if not cmds.attributeQuery('loop', n=basectrl, ex=1):
-            cmds.addAttr(basectrl, ln='loop', nn='Loop', at='bool', k=1, dv=0)
-        if not cmds.attributeQuery('loop_frame', n=basectrl, ex=1):
-            cmds.addAttr(basectrl, ln='loop_frame', nn='Loop Frame', at='long', k=1,
-                         dv=LOOP_FRAME_DEFAULT, min=1)
+        rt_maya.ensure_attr(basectrl, 'loop', nn='Loop', at='bool', k=1, dv=0)
+        rt_maya.ensure_attr(basectrl, 'loop_frame', nn='Loop Frame', at='long', k=1,
+                            dv=LOOP_FRAME_DEFAULT, min=1)
 
 
 

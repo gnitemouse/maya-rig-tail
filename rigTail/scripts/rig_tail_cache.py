@@ -19,6 +19,8 @@ of:
 
 Also owns the rig-part roster question every phase asks: which parts is
 this run acting on (active_parts), and which are held back (excluded_parts).
+And where a part joins the roster: RIGPARTS order is the cog's channel-box
+order, so a part is inserted without moving the others (add_part).
 Both live here because this is the leaf module Setup, cleanup, build and
 connect all already import.
 
@@ -26,6 +28,9 @@ Functions:
     active_parts: Parts the run acts on (RIGPARTS minus RIGPARTS_EXCLUDE)
     excluded_parts: Parts held back from this run
     include_parts: Lift the exclusion on explicitly named parts
+    scene_order: Rig parts in the order the cog's switches list them
+    place_index / add_part / order_parts: add parts to the roster without
+        moving the parts already in it
     validate_cache: Clear cache if RIGPARTS or ROOT changed
     validate_cache_structure: Check if control counts changed
     validate_cache_joints: Check if cached joints still exist
@@ -97,6 +102,107 @@ def include_parts(rignames):
         logger.debug(f"Building named parts: lifting exclusion on "
                      f"{', '.join(lifted)}")
         rt_constants.RIGPARTS_EXCLUDE = keep
+
+
+def scene_order():
+    """
+    The rig parts the scene's cog has an IKFK switch for, in the order the
+    channel box lists them. A part taken off RIGPARTS keeps its switch while
+    its rig stands, so this remembers where it was.
+
+    Return:
+        list: rig part names; [] without a cog
+    """
+    import rig_tail_naming as rt_naming
+    cog = rt_naming.fstr('', rt_constants.COG_CTRL)
+    if not cmds.objExists(cog):
+        return []
+    retired = rt_constants.ALL_PREFIX.rstrip('_')
+    out = []
+    for attr in cmds.listAttr(cog, ud=True) or []:
+        rigname = rt_naming.get_rigname(attr, rt_constants.IKFK)
+        if rigname and rigname != retired and rigname not in out:
+            out.append(rigname)
+    return out
+
+
+def is_built(name):
+    """
+    True when the scene holds a built rig for this part: its manifest or
+    its base control.
+    """
+    import rig_tail_meta as rt_meta
+    import rig_tail_naming as rt_naming
+    try:
+        if rt_meta.find_rig(name, namespace=''):
+            return True
+    except Exception:
+        pass
+    return cmds.objExists(rt_naming.fstr(name, rt_constants.BASECTRL))
+
+
+def place_index(roster, name, anchor=None, scene=None):
+    """
+    Where a rig part joins a roster without moving any part already in it.
+
+    Beside its neighbours on the cog when the scene still lists it (a part
+    removed and added again goes back to its slot); otherwise right after
+    anchor (a mirror target after its source); otherwise at the end.
+
+    Arguments:
+        roster (list): Rig part names in order; name not among them
+        name (str): The part joining
+        anchor (str): Part to follow when the scene does not place it
+        scene (list): scene_order(), when the caller has it already
+
+    Return:
+        int: index to insert at
+    """
+    scene = scene_order() if scene is None else scene
+    if name in scene:
+        i = scene.index(name)
+        for before in reversed(scene[:i]):
+            if before in roster:
+                return roster.index(before) + 1
+        for after in scene[i + 1:]:
+            if after in roster:
+                return roster.index(after)
+    if anchor in roster:
+        return roster.index(anchor) + 1
+    return len(roster)
+
+
+def add_part(name, anchor=None):
+    """
+    Add a rig part to RIGPARTS in place (see place_index), leaving every
+    other part where it is.
+
+    Return:
+        bool: True when RIGPARTS gained the name
+    """
+    if not name or name in rt_constants.RIGPARTS:
+        return False
+    rt_constants.RIGPARTS.insert(
+        place_index(rt_constants.RIGPARTS, name, anchor), name)
+    return True
+
+
+def order_parts(names):
+    """
+    A roster of these names: the ones RIGPARTS lists in its order, then
+    each of the rest placed as add_part would, new names alphabetically.
+
+    Arguments:
+        names (list): Rig part names
+
+    Return:
+        list: the names in roster order
+    """
+    scene = scene_order()
+    out = [p for p in rt_constants.RIGPARTS if p in names]
+    for name in sorted(n for n in set(names) if n not in out):
+        out.insert(place_index(out, name, scene=scene), name)
+    return out
 
 
 def validate_cache():

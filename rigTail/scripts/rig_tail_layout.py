@@ -1,0 +1,308 @@
+'''
+rig_tail_layout.py
+author: Daisy Jane @gnitemouse
+
+Channel-box order for the attributes a build makes.
+
+Maya lists dynamic attributes in the order they were made and has no
+command to move one. A build reuses the attributes already on a control, so
+an attribute a later build adds - Stretch on a rig first built with
+Stretchy off, a tail added to the roster, a part dragged up the list - lands
+under everything already there, and stays there.
+
+The build makes every attribute it wants on every run (an existing one is
+reused), so the order of those calls is the order a fresh build would
+give. Each call declares its attribute here while a build records
+(recording), and relay, at the end of the build, lays down again the tail
+of any node whose attributes list in another order: from the first one out
+of place to the end, values, keys and connections kept.
+
+A proxy breaks for good when its master is deleted, so the controls that
+proxy a master laid down are laid down too, from that proxy on. A control
+the build did not touch - an excluded part's - cannot be, and the master's
+node then waits, as it is, for a build that touches every proxy of it.
+
+Attributes the build did not declare keep their places, above any it lays
+down.
+
+Functions:
+    recording: context for one build; declares go nowhere outside it
+    declare: note that the build wants an attribute on a node, in this order
+    relay: lay down again each declared node that lists out of order
+'''
+
+from contextlib import contextmanager
+
+import maya.cmds as cmds
+from logger_config import logger_setup
+
+logger = logger_setup(__name__)
+
+# {node uuid: [attr, ...]} while a build records; None otherwise
+_declared = None
+
+
+@contextmanager
+def recording():
+    '''
+    Record the attributes one build declares. Nested builds share the
+    outermost recording.
+    '''
+    global _declared
+    if _declared is not None:
+        yield
+        return
+    _declared = {}
+    try:
+        yield
+    finally:
+        _declared = None
+
+
+def declare(node, attr):
+    '''
+    Note that the build wants attr on node. The first declaration fixes its
+    place; outside a recording this does nothing.
+    '''
+    if _declared is None:
+        return
+    uuid = (cmds.ls(node, uuid=True) or [None])[0]
+    if uuid is None:
+        return
+    attrs = _declared.setdefault(uuid, [])
+    if attr not in attrs:
+        attrs.append(attr)
+
+
+def declared():
+    '''{node name: [attr, ...]} of the recording in progress.'''
+    out = {}
+    for uuid, attrs in (_declared or {}).items():
+        names = cmds.ls(uuid, long=True)
+        if names:
+            out[names[0]] = list(attrs)
+    return out
+
+
+# RELAY ================================================================
+
+def relay():
+    '''
+    Lay down again, in declared order, every declared node whose attributes
+    list in another order. Call once, at the end of a build.
+
+    Return
+        list: names of the nodes laid down
+    '''
+    wanted = {}
+    for node, attrs in declared().items():
+        present = cmds.listAttr(node, ud=True) or []
+        attrs = [a for a in attrs if a in present]
+        if attrs:
+            wanted[node] = attrs
+
+    starts = {}
+    for node, attrs in wanted.items():
+        listed = [a for a in cmds.listAttr(node, ud=True) or [] if a in attrs]
+        if listed == attrs:
+            continue
+        first = next(i for i, (a, b) in enumerate(zip(listed, attrs)) if a != b)
+        reach, blocked = _closure(wanted, {node: first})
+        if blocked:
+            logger.info(f"'{_short(node)}' stays as it is until a build "
+                        f"touches '{blocked}' too, which proxies it")
+            continue
+        for other, start in reach.items():
+            starts[other] = min(start, starts.get(other, start))
+    if not starts:
+        return []
+
+    order = _master_first(wanted, starts)
+    if order is None:
+        logger.warning('Attribute order: proxies form a cycle; leaving the '
+                       'channel box as it is')
+        return []
+
+    held = {node: [_snapshot(node, a) for a in wanted[node][starts[node]:]]
+            for node in order}
+    for node in order:
+        logger.info(f"'{_short(node)}': laying {len(held[node])} attribute(s) "
+                    f"down in order")
+
+    # Holders before masters, so no proxy is left without its master
+    for node in reversed(order):
+        for spec in held[node]:
+            _remove(node, spec['ln'])
+    for node in order:
+        for spec in held[node]:
+            _make(node, spec)
+    for node in order:
+        for spec in held[node]:
+            _restore(node, spec)
+    return [_short(n) for n in order]
+
+
+def _closure(wanted, seed):
+    '''
+    The nodes to lay down with seed, each from the index it must start at:
+    a master laid down takes every proxy of it, and the attributes after
+    that proxy, with it.
+
+    Return
+        tuple: ({node: start index}, None), or (partial, holder plug) when a
+            proxy of a master laid down is one the build did not declare
+    '''
+    starts = dict(seed)
+    todo = list(seed)
+    while todo:
+        node = todo.pop()
+        for attr in wanted[node][starts[node]:]:
+            for holder in _proxies_of(f'{node}.{attr}'):
+                hnode, hattr = holder.split('.', 1)
+                hnode = (cmds.ls(hnode, long=True) or [hnode])[0]
+                if hattr not in wanted.get(hnode, ()):
+                    return starts, holder
+                start = wanted[hnode].index(hattr)
+                if start < starts.get(hnode, len(wanted[hnode])):
+                    starts[hnode] = start
+                    todo.append(hnode)
+    return starts, None
+
+
+def _master_first(wanted, starts):
+    '''The nodes in starts ordered so each master's node precedes its holders.'''
+    after = {node: set() for node in starts}
+    for node in starts:
+        for attr in wanted[node][starts[node]:]:
+            for holder in _proxies_of(f'{node}.{attr}'):
+                hnode = (cmds.ls(holder.split('.', 1)[0], long=True) or [None])[0]
+                if hnode in after and hnode != node:
+                    after[node].add(hnode)
+    needs = {node: 0 for node in starts}
+    for node, holders in after.items():
+        for h in holders:
+            needs[h] += 1
+    ready = [n for n in starts if not needs[n]]
+    order = []
+    while ready:
+        node = ready.pop(0)
+        order.append(node)
+        for h in sorted(after[node]):
+            needs[h] -= 1
+            if not needs[h]:
+                ready.append(h)
+    return order if len(order) == len(starts) else None
+
+
+# ONE ATTRIBUTE ========================================================
+
+def is_proxy(plug):
+    '''True when a dynamic attribute is a proxy of another.'''
+    node, _, attr = plug.partition('.')
+    # A static plug prints an error when queried, even when caught
+    if attr not in (cmds.listAttr(node, ud=True) or []):
+        return False
+    try:
+        return bool(cmds.addAttr(plug, q=True, usedAsProxy=True))
+    except RuntimeError:
+        return False
+
+
+def _proxies_of(plug):
+    return [d for d in cmds.listConnections(plug, s=0, d=1, p=1) or []
+            if is_proxy(d)]
+
+
+def _query(node, attr, **flag):
+    try:
+        return cmds.attributeQuery(attr, n=node, **flag)
+    except RuntimeError:
+        return None
+
+
+def _snapshot(node, attr):
+    '''What _make and _restore need to give an attribute back as it was.'''
+    plug = f'{node}.{attr}'
+    proxy = is_proxy(plug)
+    sources = cmds.listConnections(plug, s=1, d=0, p=1, scn=True) or []
+    spec = dict(
+        ln=attr,
+        nn=_query(node, attr, niceName=True) or attr,
+        at=cmds.addAttr(plug, q=True, attributeType=True),
+        keyable=cmds.getAttr(plug, keyable=True),
+        cb=cmds.getAttr(plug, channelBox=True),
+        lock=cmds.getAttr(plug, lock=True),
+        master=sources[0] if proxy and sources else None,
+        sources=[] if proxy else sources[:1],
+        # A proxy of this one is laid down with it, and made a proxy again
+        dests=[d for d in cmds.listConnections(plug, s=0, d=1, p=1, scn=True) or []
+               if not is_proxy(d)],
+        value=None if proxy else cmds.getAttr(plug),
+    )
+    if spec['at'] == 'enum':
+        spec['en'] = (_query(node, attr, listEnum=True) or [''])[0]
+    if not proxy:
+        spec['dv'] = cmds.addAttr(plug, q=True, defaultValue=True)
+        for exists, value, key in (('minExists', 'minimum', 'min'),
+                                   ('maxExists', 'maximum', 'max'),
+                                   ('softMinExists', 'softMin', 'smn'),
+                                   ('softMaxExists', 'softMax', 'smx')):
+            if _query(node, attr, **{exists: True}):
+                spec[key] = _query(node, attr, **{value: True})[0]
+    return spec
+
+
+def _remove(node, attr):
+    plug = f'{node}.{attr}'
+    try:
+        cmds.setAttr(plug, lock=False)
+    except RuntimeError:
+        pass
+    for src in cmds.listConnections(plug, s=1, d=0, p=1) or []:
+        cmds.disconnectAttr(src, plug)
+    cmds.deleteAttr(plug)
+
+
+def _make(node, spec):
+    plug = f"{node}.{spec['ln']}"
+    kwargs = dict(ln=spec['ln'], nn=spec['nn'], at=spec['at'])
+    if spec['master']:
+        if not cmds.objExists(spec['master']):
+            logger.warning(f"'{plug}' is not made again: its master "
+                           f"'{spec['master']}' is gone")
+            return
+        cmds.addAttr(node, pxy=spec['master'], **kwargs)
+        if 'en' in spec:
+            cmds.addAttr(plug, e=True, en=spec['en'])
+    else:
+        for key in ('en', 'dv', 'min', 'max', 'smn', 'smx'):
+            if key in spec:
+                kwargs[key] = spec[key]
+        cmds.addAttr(node, **kwargs)
+    cmds.setAttr(plug, keyable=spec['keyable'])
+    if not spec['keyable']:
+        cmds.setAttr(plug, channelBox=spec['cb'])
+
+
+def _restore(node, spec):
+    plug = f"{node}.{spec['ln']}"
+    if not cmds.objExists(plug):
+        return
+    if spec['value'] is not None and not spec['sources']:
+        try:
+            cmds.setAttr(plug, spec['value'])
+        except RuntimeError as err:
+            logger.warning(f"could not give '{plug}' back {spec['value']}: {err}")
+    for src in spec['sources']:
+        if cmds.objExists(src) and not cmds.isConnected(src, plug):
+            cmds.connectAttr(src, plug, f=True)
+    for dst in spec['dests']:
+        if cmds.objExists(dst) and not cmds.isConnected(plug, dst,
+                                                        ignoreUnitConversion=True):
+            cmds.connectAttr(plug, dst, f=True)
+    if spec['lock']:
+        cmds.setAttr(plug, lock=True)
+
+
+def _short(node):
+    return node.rsplit('|', 1)[-1]

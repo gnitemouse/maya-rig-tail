@@ -36,7 +36,8 @@ import os
 
 import maya.OpenMayaUI as omui
 import maya.cmds as cmds
-from rig_tail_qt import QtWidgets, QtCore, wrapInstance
+from rig_tail_qt import QtWidgets, QtCore, QtGui, wrapInstance
+import rig_tail_cache as rt_cache
 import rig_tail_constants as rt_constants
 import rig_tail_naming as rt_naming
 
@@ -1071,15 +1072,21 @@ class RigTailUI(QtWidgets.QDialog):
 
 class RigPartsEditor(QtWidgets.QDialog):
     '''
-    Pop-up editor for RIGPARTS, with an Include / Exclude split.
+    Pop-up editor for RIGPARTS and RIGPARTS_EXCLUDE.
+
+    One list in RIGPARTS order, which is the order the cog lists the
+    tails' switches and Inherit flags in. Drag a part to move it; untick it
+    to exclude it. Nothing else moves a part: excluding one leaves it in its
+    place, a part added goes beside its neighbours on the cog when the scene
+    still has its switch (rt_cache.place_index), and Get from Selected
+    Joints keeps the order of the parts already listed.
 
     Rig parts can be added/removed manually or filled from the current
-    joint selection via 'Get RIGPARTS from Selected Joints'. Rename
-    renames the part in the scene immediately (not deferred to build), so
-    the list and the scene node names never drift apart.
+    joint selection. Rename renames the part in the scene immediately (not
+    deferred to build), so the list and the scene node names never drift
+    apart. Removing a part that is built in the scene asks first: its rig
+    stays, but no build manages it again.
 
-    Two lists side by side, moved between with the arrow buttons or by
-    double-clicking an entry, in the manner of Maya's channel editor.
     Excluded parts stay in RIGPARTS - they keep their name, stay
     renameable, and still resolve for L/R pairing - they are simply left
     alone: Setup does not orient or mirror them and leaves their geometry
@@ -1114,10 +1121,9 @@ class RigPartsEditor(QtWidgets.QDialog):
         }
     '''
 
-    # The move column is just two arrows: keep it as narrow as the glyphs.
-    ARROW_W = 20
-    ARROW_H = 22
     BUTTON_H = 26
+    # An excluded part reads greyed out, in its place
+    EXCLUDED_COLOR = '#777777'
 
     def setup_ui(self):
         '''Build the dialog layout.'''
@@ -1125,72 +1131,31 @@ class RigPartsEditor(QtWidgets.QDialog):
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(6)
 
-        excluded = set(rt_constants.RIGPARTS_EXCLUDE or [])
-        self.list_widget = self._make_list(
-            [p for p in rt_constants.RIGPARTS if p not in excluded],
-            f'Rig parts {self.phase} will process.')
-        self.list_exclude = self._make_list(
-            [p for p in rt_constants.RIGPARTS if p in excluded],
-            'Rig parts held back from both Setup and Build. They keep their '
-            'place in RIGPARTS and their geometry stays bound; Setup leaves '
-            'their joints alone, and the build neither tears their rig down '
-            'nor rebuilds it.\n'
-            'Use this to freeze a finished tail while the rest of the '
+        self.parts_list = QtWidgets.QListWidget()
+        self.parts_list.setSelectionMode(
+            QtWidgets.QAbstractItemView.ExtendedSelection)
+        self.parts_list.setDragDropMode(QtWidgets.QAbstractItemView.InternalMove)
+        self.parts_list.setDefaultDropAction(QtCore.Qt.MoveAction)
+        self.parts_list.setStyleSheet(self.LIST_STYLE)
+        self.parts_list.setToolTip(
+            'Rig parts in the order the cog lists their switches and Inherit '
+            'flags. Drag to reorder.\n'
+            'Untick a part to exclude it from both Setup and Build: it keeps '
+            'its place and its geometry stays bound; Setup leaves its joints '
+            'alone, and the build neither tears its rig down nor rebuilds '
+            'it. Use this to freeze a finished tail while the rest of the '
             'roster is iterated on.')
-        # Double-click sends an entry to the other side, like the channel
-        # editor. Move buttons handle multi-selection.
-        self.list_widget.itemDoubleClicked.connect(
-            lambda _: self.move_selected(to_exclude=True))
-        self.list_exclude.itemDoubleClicked.connect(
-            lambda _: self.move_selected(to_exclude=False))
+        excluded = set(rt_constants.RIGPARTS_EXCLUDE or [])
+        for part in rt_constants.RIGPARTS:
+            self._insert_part(part, included=part not in excluded)
+        self.parts_list.itemChanged.connect(self._style_item)
+        self.parts_list.model().rowsMoved.connect(self._refresh_counts)
 
-        self.btn_to_exclude = QtWidgets.QToolButton()
-        self.btn_to_exclude.setArrowType(QtCore.Qt.RightArrow)
-        self.btn_to_exclude.setToolTip('Exclude the selected rig part(s) '
-                                       'from Setup and Build.')
-        self.btn_to_include = QtWidgets.QToolButton()
-        self.btn_to_include.setArrowType(QtCore.Qt.LeftArrow)
-        self.btn_to_include.setToolTip('Include the selected rig part(s) '
-                                       'in Setup and Build again.')
-        for btn in (self.btn_to_exclude, self.btn_to_include):
-            btn.setStyleSheet('''
-                QToolButton {
-                    background-color: #3a3a3a; color: #cccccc;
-                    border: 1px solid #555555; border-radius: 3px;
-                }
-                QToolButton:hover { background-color: #4a4a4a; border-color: #666666; }
-                QToolButton:pressed { background-color: #2a2a2a; }
-            ''')
-            btn.setFixedSize(self.ARROW_W, self.ARROW_H)
-        self.btn_to_exclude.clicked.connect(
-            lambda: self.move_selected(to_exclude=True))
-        self.btn_to_include.clicked.connect(
-            lambda: self.move_selected(to_exclude=False))
-
-        move_col = QtWidgets.QVBoxLayout()
-        move_col.setSpacing(4)
-        move_col.setContentsMargins(2, 0, 2, 0)
-        move_col.addStretch()
-        move_col.addWidget(self.btn_to_exclude)
-        move_col.addWidget(self.btn_to_include)
-        move_col.addStretch()
-
-        self.lbl_include = QtWidgets.QLabel()
-        self.lbl_exclude = QtWidgets.QLabel()
-        include_col = QtWidgets.QVBoxLayout()
-        include_col.setSpacing(3)
-        include_col.addWidget(self.lbl_include)
-        include_col.addWidget(self.list_widget)
-        exclude_col = QtWidgets.QVBoxLayout()
-        exclude_col.setSpacing(3)
-        exclude_col.addWidget(self.lbl_exclude)
-        exclude_col.addWidget(self.list_exclude)
-
-        lists_layout = QtWidgets.QHBoxLayout()
-        lists_layout.setSpacing(0)
-        lists_layout.addLayout(include_col, 1)
-        lists_layout.addLayout(move_col)
-        lists_layout.addLayout(exclude_col, 1)
+        self.lbl_parts = QtWidgets.QLabel()
+        lists_layout = QtWidgets.QVBoxLayout()
+        lists_layout.setSpacing(3)
+        lists_layout.addWidget(self.lbl_parts)
+        lists_layout.addWidget(self.parts_list)
 
         btn_layout = QtWidgets.QHBoxLayout()
         btn_layout.setSpacing(4)
@@ -1198,13 +1163,17 @@ class RigPartsEditor(QtWidgets.QDialog):
         self.btn_rename = QtWidgets.QPushButton('Rename')
         self.btn_remove = QtWidgets.QPushButton('Remove')
         self.btn_add.setToolTip(
-            'Add a new rig part name to the list. Warns if no matching '
-            'joints exist in the scene yet.')
+            'Add a rig part name to the list, beside its neighbours on the '
+            'cog when the scene still has its switch, otherwise after the '
+            'selected part. Warns if no matching joints exist in the scene '
+            'yet.')
         self.btn_rename.setToolTip(
             'Rename the selected rig part immediately in the scene: every '
             'node belonging to the part is renamed and RIGPARTS is updated '
             'to match. Reverts to the old name if the rename fails.')
-        self.btn_remove.setToolTip('Delete the selected rig part from the list.')
+        self.btn_remove.setToolTip(
+            'Delete the selected rig part(s) from the list. A part built in '
+            'the scene asks first, and offers Exclude instead.')
         self.btn_add.clicked.connect(self.add_item)
         self.btn_rename.clicked.connect(self.rename_item)
         self.btn_remove.clicked.connect(self.remove_item)
@@ -1218,9 +1187,10 @@ class RigPartsEditor(QtWidgets.QDialog):
 
         self.btn_get_rigparts = QtWidgets.QPushButton('Get from Selected Joints')
         self.btn_get_rigparts.setToolTip(
-            'Replace both lists with {rigname}s extracted from the joints '
+            'Replace the list with {rigname}s extracted from the joints '
             'selected in the scene (joints must follow the JOINT template). '
-            'Everything lands in Include; any existing exclusion is cleared.')
+            'Parts already listed keep their order; every part is included, '
+            'so any existing exclusion is cleared.')
         self.btn_get_rigparts.clicked.connect(self.get_rigparts_from_selection)
         self.parent().style_button(self.btn_get_rigparts, 2)
         # The yellow style pads 8px above and below the text, more than a
@@ -1243,7 +1213,7 @@ class RigPartsEditor(QtWidgets.QDialog):
         # relying on it, so it states the caller's own behaviour rather
         # than describing both at once.
         hint = QtWidgets.QLabel(
-            f'{self.phase} runs on Included parts only.')
+            f'{self.phase} runs on ticked parts only. Drag to reorder.')
         hint.setStyleSheet('color: #999999; font-size: 10px;')
         hint.setWordWrap(True)
 
@@ -1254,51 +1224,51 @@ class RigPartsEditor(QtWidgets.QDialog):
         layout.addWidget(button_box)
         self._refresh_counts()
 
-    def _make_list(self, items, tooltip):
-        '''One styled, multi-select list column.'''
-        widget = QtWidgets.QListWidget()
-        widget.addItems(items)
-        widget.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
-        widget.setStyleSheet(self.LIST_STYLE)
-        widget.setToolTip(tooltip)
-        return widget
+    def _insert_part(self, name, included=True, row=None):
+        '''One checkable, draggable row; appended unless row is given.'''
+        item = QtWidgets.QListWidgetItem(name)
+        item.setFlags(QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsSelectable
+                      | QtCore.Qt.ItemIsUserCheckable | QtCore.Qt.ItemIsDragEnabled)
+        item.setCheckState(QtCore.Qt.Checked if included else QtCore.Qt.Unchecked)
+        if row is None:
+            self.parts_list.addItem(item)
+        else:
+            self.parts_list.insertItem(row, item)
+        self._style_item(item)
+        return item
 
-    def _refresh_counts(self):
-        '''Keep the column headings showing the current counts.'''
-        self.lbl_include.setText(
-            f'Include ({self.list_widget.count()}):')
-        self.lbl_exclude.setText(
-            f'Exclude ({self.list_exclude.count()}):')
+    def _style_item(self, item):
+        '''Grey an excluded part out, in its place.'''
+        excluded = item.checkState() != QtCore.Qt.Checked
+        item.setForeground(QtGui.QColor(self.EXCLUDED_COLOR) if excluded
+                           else QtGui.QBrush())
+        item.setToolTip(f'{item.text()}: excluded' if excluded else '')
+        if hasattr(self, 'lbl_parts'):
+            self._refresh_counts()
 
-    def _current_list(self):
-        '''
-        The list Add/Rename/Remove should act on: whichever holds the
-        current selection, preferring the focused one when both do.
-        '''
-        if self.list_exclude.hasFocus() and self.list_exclude.selectedItems():
-            return self.list_exclude
-        if self.list_widget.selectedItems():
-            return self.list_widget
-        if self.list_exclude.selectedItems():
-            return self.list_exclude
-        return self.list_widget
+    def _names(self):
+        return [self.parts_list.item(i).text()
+                for i in range(self.parts_list.count())]
 
-    def move_selected(self, to_exclude):
-        '''Move the selected entries to the other column.'''
-        source = self.list_widget if to_exclude else self.list_exclude
-        target = self.list_exclude if to_exclude else self.list_widget
-        # Take from the bottom up so the rows above keep their indices,
-        # then add in the original top-down order so a multi-selection does
-        # not arrive reversed.
-        rows = sorted(source.row(item) for item in source.selectedItems())
-        taken = [source.takeItem(row) for row in reversed(rows)]
-        for item in reversed(taken):
-            target.addItem(item)
-        self._refresh_counts()
+    def _refresh_counts(self, *_):
+        '''Keep the heading showing the current counts.'''
+        total = self.parts_list.count()
+        excluded = sum(self.parts_list.item(i).checkState() != QtCore.Qt.Checked
+                       for i in range(total))
+        self.lbl_parts.setText(
+            f'Rig parts ({total - excluded} included, {excluded} excluded):'
+            if excluded else f'Rig parts ({total}):')
 
+    def set_included(self, names, included=True):
+        '''Tick or untick the named parts (scripted use and tests).'''
+        for i in range(self.parts_list.count()):
+            item = self.parts_list.item(i)
+            if item.text() in names:
+                item.setCheckState(QtCore.Qt.Checked if included
+                                   else QtCore.Qt.Unchecked)
     def get_rigparts_from_selection(self):
         '''
-        Replace both lists with rig names extracted from selected joints.
+        Replace the list with rig names extracted from selected joints.
 
         A joint whose name the template cannot read is REPORTED, not added.
         Adding its own name was the same length of string but not the same
@@ -1330,13 +1300,13 @@ class RigPartsEditor(QtWidgets.QDialog):
                 'Joint Chain Builder, or add the rig part by name with Add.')
             return
 
-        # A full reset of the roster, so any previous exclusion goes too -
-        # keeping it would silently hold back a part the user just picked.
-        self.list_widget.clear()
-        self.list_exclude.clear()
-        self.list_widget.addItems(sorted(rignames))
+        # Every part listed is included - keeping an exclusion would
+        # silently hold back a part the user just picked. Parts already
+        # listed keep their order; the rest go to their slot on the cog.
+        self.parts_list.clear()
+        for name in rt_cache.order_parts(rignames):
+            self._insert_part(name)
         self._refresh_counts()
-
         if unreadable:
             QtWidgets.QMessageBox.warning(self, 'Joints Skipped',
                 f'{len(unreadable)} selected joint(s) do not follow the JOINT '
@@ -1346,14 +1316,26 @@ class RigPartsEditor(QtWidgets.QDialog):
                 'Joint Chain Builder, or add their rig parts with Add.')
 
     def add_item(self):
-        '''Prompt for a new rig part name and append it to Include.'''
+        '''
+        Prompt for a new rig part name and put it in its place: its slot on
+        the cog when the scene still has its switch, otherwise after the
+        selected part, otherwise at the end.
+        '''
         text, ok = QtWidgets.QInputDialog.getText(self, 'Add Rig Part', 'Enter rig part name:')
         if not (ok and text):
             return
         text = text.strip()
         if not text:
             return
-        self.list_widget.addItem(text)
+        names = self._names()
+        if text in names:
+            QtWidgets.QMessageBox.warning(self, 'Already Listed',
+                f"'{text}' is already in the list.")
+            return
+        current = self.parts_list.currentItem()
+        anchor = current.text() if current is not None and current.isSelected() \
+            else None
+        self._insert_part(text, row=rt_cache.place_index(names, text, anchor))
         self._refresh_counts()
         # Validate/warn: an added name with no joints builds nothing
         import rig_tail_cleanup as rt_cleanup
@@ -1370,8 +1352,7 @@ class RigPartsEditor(QtWidgets.QDialog):
         the list and the scene never drift. A failed rename is reverted and
         the old name is kept.
         '''
-        widget = self._current_list()
-        item = widget.currentItem()
+        item = self.parts_list.currentItem()
         if item is None or not item.isSelected():
             QtWidgets.QMessageBox.warning(self, 'Warning', 'No rig part selected.')
             return
@@ -1402,28 +1383,57 @@ class RigPartsEditor(QtWidgets.QDialog):
             QtWidgets.QMessageBox.warning(self, 'Rename Failed', message)
 
     def remove_item(self):
-        '''Delete the selected rig part(s) from whichever column holds them.'''
-        widget = self._current_list()
-        for item in sorted(widget.selectedItems(), key=widget.row, reverse=True):
-            widget.takeItem(widget.row(item))
+        '''
+        Delete the selected rig part(s) from the list.
+
+        A part built in the scene asks first. Removing it leaves its rig
+        standing with no build to manage it: its Inherit flag and dashboard
+        dials come off the cog at the next build, and adding it back later
+        rebuilds it from scratch. Excluding it keeps it as it is.
+        '''
+        items = sorted(self.parts_list.selectedItems(),
+                       key=self.parts_list.row, reverse=True)
+        built = [i.text() for i in reversed(items) if rt_cache.is_built(i.text())]
+        if built:
+            box = QtWidgets.QMessageBox(self)
+            box.setIcon(QtWidgets.QMessageBox.Warning)
+            box.setWindowTitle('Remove Built Rig Part')
+            box.setText(
+                f'{", ".join(built)} {"is" if len(built) == 1 else "are"} '
+                'built in the scene.\n\nRemoving leaves the rig standing with '
+                'no build to manage it; its Main Controller entries come off '
+                'the cog at the next build. Exclude keeps it as it is, in '
+                'its place.')
+            btn_exclude = box.addButton('Exclude', QtWidgets.QMessageBox.AcceptRole)
+            btn_remove = box.addButton('Remove', QtWidgets.QMessageBox.DestructiveRole)
+            box.addButton(QtWidgets.QMessageBox.Cancel)
+            box.setDefaultButton(btn_exclude)
+            # PySide2 (Maya 2024) names it exec_
+            (box.exec if hasattr(box, 'exec') else box.exec_)()
+            clicked = box.clickedButton()
+            if clicked is btn_exclude:
+                self.set_included(built, False)
+                return
+            if clicked is not btn_remove:
+                return
+        for item in items:
+            self.parts_list.takeItem(self.parts_list.row(item))
         self._refresh_counts()
 
     def accept(self):
         '''
-        Commit both columns to rt_constants.RIGPARTS / RIGPARTS_EXCLUDE.
+        Commit the list to rt_constants.RIGPARTS / RIGPARTS_EXCLUDE.
 
-        RIGPARTS keeps every name, included first then excluded, so the
-        roster survives an exclusion intact; RIGPARTS_EXCLUDE records which
-        of them the Setup phase should skip.
+        RIGPARTS keeps every name in list order, so the roster survives an
+        exclusion intact and the cog's order follows the list;
+        RIGPARTS_EXCLUDE records which of them Setup and Build skip.
         '''
-        included = [self.list_widget.item(i).text()
-                    for i in range(self.list_widget.count())]
-        excluded = [self.list_exclude.item(i).text()
-                    for i in range(self.list_exclude.count())]
-        rt_constants.RIGPARTS = included + excluded
-        rt_constants.RIGPARTS_EXCLUDE = excluded
+        names = self._names()
+        rt_constants.RIGPARTS = names
+        rt_constants.RIGPARTS_EXCLUDE = [
+            self.parts_list.item(i).text() for i in range(len(names))
+            if self.parts_list.item(i).checkState() != QtCore.Qt.Checked]
         super().accept()
-
 
 class NamingTemplateEditor(QtWidgets.QDialog):
     '''

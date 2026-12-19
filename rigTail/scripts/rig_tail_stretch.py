@@ -191,12 +191,9 @@ def add_stretch_attributes_to_basectrl(rigname, basectrl):
         return
     rt_maya.add_attribute_enum(basectrl, rt_constants.STRETCH_DIVIDER[0], rt_constants.STRETCH_DIVIDER[1], rt_constants.STRETCH_DIVIDER[2])
 
-    if not cmds.attributeQuery('stretch', n=basectrl, ex=1):
-        cmds.addAttr(basectrl, ln='stretch', at='float', k=1, dv=0, min=-10, max=10)
-    if not cmds.attributeQuery('squash', n=basectrl, ex=1):
-        cmds.addAttr(basectrl, ln='squash', at='float', k=1, dv=0, min=-10, max=10)
-    if not cmds.attributeQuery('preserveVolume', n=basectrl, ex=1):
-        cmds.addAttr(basectrl, ln='preserveVolume', at='float', k=1, dv=1, min=0, max=1)
+    rt_maya.ensure_attr(basectrl, 'stretch', at='float', k=1, dv=0, min=-10, max=10)
+    rt_maya.ensure_attr(basectrl, 'squash', at='float', k=1, dv=0, min=-10, max=10)
+    rt_maya.ensure_attr(basectrl, 'preserveVolume', at='float', k=1, dv=1, min=0, max=1)
 
 def add_jntscale_attributes_to_basectrl(rigname, basectrl):
     '''
@@ -209,8 +206,7 @@ def add_jntscale_attributes_to_basectrl(rigname, basectrl):
     rt_maya.add_attribute_enum(basectrl, rt_constants.SCALE_DIVIDER[0], rt_constants.SCALE_DIVIDER[1], rt_constants.SCALE_DIVIDER[2])
 
     for i, bn_jnt in enumerate(rt_constants.JOINTS_BN[rigname]):
-        if not cmds.attributeQuery(f'jntScaleYZ{i:02}', n=basectrl, ex=1):
-            cmds.addAttr(basectrl, ln=f'jntScaleYZ{i:02}', at='float', k=1, dv=1, min=0.5, max=10)
+        rt_maya.ensure_attr(basectrl, f'jntScaleYZ{i:02}', at='float', k=1, dv=1, min=0.5, max=10)
 
 
 # CREATE NODES =========================================================

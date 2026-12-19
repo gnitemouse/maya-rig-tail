@@ -9,7 +9,7 @@
 param(
     [Parameter(Mandatory)][ValidateSet('2024', '2025', '2027')][string]$Version,
     [Parameter(Mandatory)][string]$Out,
-    [string[]]$Tests = @('compile', 'meta', 'matchpose', 'pose', 'space', 'picker', 'ui_sync')
+    [string[]]$Tests = @('compile', 'meta', 'matchpose', 'pose', 'space', 'layout', 'picker', 'ui_sync')
 )
 $ErrorActionPreference = 'Continue'
 $env:MAYA_SKIP_USERSETUP_PY = '1'
@@ -30,6 +30,7 @@ $cases = [ordered]@{
     matchpose = $std + "import rig_tail_matchpose_test as t; sys.exit(0 if t.run_all() else 1)"
     pose      = $std + "import rig_tail_pose_test as t; sys.exit(0 if t.run_all() else 1)"
     space     = $std + "import rig_tail_space_test as t; sys.exit(0 if t.run_all() else 1)"
+    layout    = $std + "import rig_tail_layout_test as t; sys.exit(0 if t.run_all() else 1)"
     # main() makes the offscreen QApplication before Maya starts; True when all pass
     picker    = $pre + "import rig_tail_picker_test as t; sys.exit(0 if t.main('$png') is True else 1)"
     ui_sync   = $pre + "import rig_tail_ui_sync_test as t; sys.exit(0 if t.main() is True else 1)"

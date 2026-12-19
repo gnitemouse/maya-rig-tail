@@ -12,6 +12,8 @@ them back on build, run and close, so the cases are:
   - Save Config in either window writes both windows' unsaved fields
   - a RIGPARTS edit in either window redraws the other's summary, and the
     Builder's Main Controller box follows the part count
+  - the Rig Parts editor keeps the roster order, excludes in place, adds
+    a part beside its neighbours and asks before removing a built one
   - an IK-only config loads over an FK-only Builder intact
   - launching a window again after the shelf button's module purge leaves
     one window open, and the closed one's fields carry over
@@ -266,6 +268,99 @@ def test_rigparts_refresh(verbose=True):
     return t.result()
 
 
+def test_rigparts_editor(verbose=True):
+    '''
+    The Rig Parts editor: one list in roster order, unticked parts excluded
+    in place, Add beside its neighbours, Remove of a built part asks.
+    '''
+    t = _Checks('RIG PARTS EDITOR')
+    import maya.cmds as cmds
+    from rig_tail_qt import QtWidgets, QtCore
+    import rig_tail_build_ui as rt_build_ui
+    box, dialog = QtWidgets.QMessageBox, QtWidgets.QInputDialog
+    run = 'exec' if hasattr(box, 'exec') else 'exec_'  # PySide2: exec_
+    patched = [(box, run, getattr(box, run)), (dialog, 'getText', dialog.getText)]
+
+    def names(ed):
+        return [ed.parts_list.item(i).text() for i in range(ed.parts_list.count())]
+
+    def ticked(ed):
+        return [ed.parts_list.item(i).text() for i in range(ed.parts_list.count())
+                if ed.parts_list.item(i).checkState() == QtCore.Qt.Checked]
+
+    def answer(label):
+        '''The next question box clicks the button with this text.'''
+        def exec_(self):
+            next(b for b in self.buttons() if b.text() == label).click()
+            return 0
+        setattr(box, run, exec_)
+
+    def add(ed, name, after=None):
+        dialog.getText = staticmethod(lambda *a, **k: (name, True))
+        ed.parts_list.clearSelection()
+        if after:
+            item = ed.parts_list.findItems(after, QtCore.Qt.MatchExactly)[0]
+            ed.parts_list.setCurrentItem(item)
+            item.setSelected(True)
+        ed.add_item()
+
+    with _Session() as s:
+        cmds.file(new=True, force=True)
+        builder, _setup = _windows()
+        try:
+            s.c.RIGPARTS = ['A_t', 'B_t', 'C_t']
+            s.c.RIGPARTS_EXCLUDE = ['B_t']
+            ed = rt_build_ui.RigPartsEditor(builder, phase='Build')
+            t.check('lists the roster in order', names(ed) == ['A_t', 'B_t', 'C_t'])
+            t.check('an excluded part is unticked in place',
+                    ticked(ed) == ['A_t', 'C_t'], str(ticked(ed)))
+
+            ed.set_included(['B_t'])
+            ed.set_included(['A_t'], False)
+            # A drag, as InternalMove does it
+            ed.parts_list.insertItem(0, ed.parts_list.takeItem(2))
+            ed.accept()
+            t.check('OK keeps the list order',
+                    s.c.RIGPARTS == ['C_t', 'A_t', 'B_t'], str(s.c.RIGPARTS))
+            t.check('OK excludes the unticked parts',
+                    s.c.RIGPARTS_EXCLUDE == ['A_t'], str(s.c.RIGPARTS_EXCLUDE))
+
+            s.c.RIGPARTS, s.c.RIGPARTS_EXCLUDE = ['A_t', 'B_t'], []
+            ed = rt_build_ui.RigPartsEditor(builder, phase='Build')
+            add(ed, 'N_t', after='A_t')
+            t.check('Add puts a new part after the selected one',
+                    names(ed) == ['A_t', 'N_t', 'B_t'], str(names(ed)))
+            cog = cmds.createNode('transform', n='cog_ctrl')
+            for part in ('A_t', 'X_t', 'B_t'):
+                cmds.addAttr(cog, ln=f'{part}_ikfk', at='enum', en='a:b', k=True)
+            add(ed, 'X_t')
+            # Right after A_t, its neighbour above on the cog
+            t.check("Add puts a part back in its slot on the cog",
+                    names(ed) == ['A_t', 'X_t', 'N_t', 'B_t'], str(names(ed)))
+
+            cmds.createNode('transform', n='B_t_base_ctrl')
+            answer('Exclude')
+            ed.parts_list.clearSelection()
+            ed.parts_list.findItems('B_t', QtCore.Qt.MatchExactly)[0].setSelected(True)
+            ed.remove_item()
+            t.check('Remove of a built part offers Exclude, which keeps it',
+                    'B_t' in names(ed) and 'B_t' not in ticked(ed), str(ticked(ed)))
+            answer('Remove')
+            ed.remove_item()
+            t.check('and Remove takes it off the list', 'B_t' not in names(ed))
+            ed.parts_list.clearSelection()
+            ed.parts_list.findItems('N_t', QtCore.Qt.MatchExactly)[0].setSelected(True)
+            setattr(box, run, lambda self: (_ for _ in ()).throw(AssertionError('asked')))
+            ed.remove_item()
+            t.check('Remove of an unbuilt part asks nothing',
+                    'N_t' not in names(ed), str(names(ed)))
+        finally:
+            for owner, name, value in patched:
+                setattr(owner, name, value)
+            cmds.file(new=True, force=True)
+    return t.result()
+
+
 def test_ik_only_load(verbose=True):
     '''An IK-only config loads over an FK-only Builder intact.'''
     t = _Checks('IK-ONLY CONFIG OVER AN FK-ONLY BUILDER')
@@ -366,7 +461,8 @@ def run_all(verbose=True):
     '''Run every test; True when all pass.'''
     results = [test(verbose) for test in (
         test_load_reaches_other, test_save_collects_both,
-        test_rigparts_refresh, test_ik_only_load, test_relaunch,
+        test_rigparts_refresh, test_rigparts_editor, test_ik_only_load,
+        test_relaunch,
         test_hidden_relaunch)]
     print('\nUI SYNC:', 'ALL PASS' if all(results) else 'FAILURES')
     return all(results)

@@ -187,6 +187,10 @@ def _build_switch(ctrl, spaces):
                      k=True)
     if not cmds.listConnections(plug, s=True, d=False):
         cmds.setAttr(plug, names.index(chosen) if chosen in names else 0)
+    # Its place in the channel box (see rig_tail_layout); deferred, as the
+    # animator's side of this module never builds
+    import rig_tail_layout as rt_layout
+    rt_layout.declare(ctrl, SPACE_ATTR)
 
     choice = f'{ctrl}_space_choice'
     rest = f'{ctrl}_space_rest_multMatrix'

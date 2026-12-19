@@ -36,18 +36,16 @@ did not exist. cleanup_ctrlall (from cleanup_rig) removes stale pieces
 every build and strips all dashboard attributes when the option is off,
 while keeping ALL TAILS values and Inherit choices across rebuilds.
 
-Maya lists dynamic attributes in the order they were made and cannot move
-one, so a cog built up over several builds lists its sections out of
-order. lift_cog_layout lays the cog's Rig Tail sections down again, values
-and connections kept, whenever no control is left proxying them: after
-Remove Rig, or a Force Rebuild with no part excluded.
+The sections list in cog_layout order, tails in RIGPARTS order. Maya lists
+dynamic attributes in the order they were made and cannot move one, so a
+cog built up over several builds is laid down again at the end of the
+build (rig_tail_layout), with every control proxying it.
 
 Functions:
     active: is the dashboard enabled for the current settings
     routed_attr_specs: the attributes routed through the dashboard
     add_dashboard_to_cog: add the ALL TAILS and INHERIT sections to the cog
-    order_all_section: keep the ALL TAILS values in their intended order
-    lift_cog_layout, restore_attrs: lay the cog's sections down in order
+    cog_layout: the cog's Rig Tail attributes, in channel-box order
     add_override_to_control: proxy a tail's Inherit flag onto a control
     build_override_conditions: create/rewire a tail's override conditions
     resolved_plug: source plug a consumer reads for a routed attribute
@@ -177,7 +175,8 @@ def add_dashboard_to_cog(cog_ctrl, fk, ik):
     # are left to Maya ('all_wave_frequency' -> 'All Wave Frequency').
     rt_maya.add_attribute_enum(cog_ctrl, rt_constants.ALL_DIVIDER[0],
                               rt_constants.ALL_DIVIDER[1], rt_constants.ALL_DIVIDER[2])
-    order_all_section(cog_ctrl, routed_attr_specs(fk, ik))
+    for attr, kwargs in routed_attr_specs(fk, ik):
+        rt_maya.ensure_attr(cog_ctrl, all_attr(attr), k=1, **kwargs)
 
     # INHERIT section: per-tail flags. Cog (default) takes the ALL TAILS
     # values; Base the tail's own base control values.
@@ -188,44 +187,6 @@ def add_dashboard_to_cog(cog_ctrl, fk, ik):
         ln = rt_naming.fstr(rigname, rt_constants.OVERRIDE)
         rt_maya.add_attribute_enum(cog_ctrl, ln, inherit_nice_name(rigname),
                                   rt_constants.OVERRIDE_ENUM, 0)
-
-def order_all_section(cog_ctrl, specs):
-    '''
-    Put the ALL TAILS values in routed_attr_specs order, whatever order an
-    earlier build left them in.
-
-    The channel box orders dynamic attributes by CREATION, and there is no
-    command to move one. So an attribute a later build adds - Stretch on a
-    rig first built with Stretchy off, say - lands under everything already
-    there, and stays under it for good. Adding the missing ones is not
-    enough; the section has to be laid down again in one pass.
-
-    Safe to delete and re-add because nothing proxies the ALL TAILS values:
-    their values, keys and connections are carried across (lift_attrs).
-    The per-tail switches and Inherit flags are proxied by every control,
-    and are laid down again only when no control is left (lift_cog_layout).
-
-    Arguments
-        cog_ctrl (str): Cog control
-        specs (list): [(attr, addAttr kwargs), ...] in the wanted order
-    '''
-    wanted = [(all_attr(attr), kwargs) for attr, kwargs in specs]
-    names = [ln for ln, _ in wanted]
-    present = [a for a in cmds.listAttr(cog_ctrl, ud=1) or [] if a in names]
-
-    # Every one of them there, in order, is the only case that needs no
-    # work. A missing one cannot simply be added: it would land at the
-    # bottom whatever its place in the section, which is the disorder
-    # this exists to undo.
-    if present == names:
-        return
-
-    logger.debug(f"'{cog_ctrl}': laying the ALL TAILS section down in order")
-    held = lift_attrs(cog_ctrl, present)
-    for ln, kwargs in wanted:
-        cmds.addAttr(cog_ctrl, ln=ln, k=1, **kwargs)
-    restore_attrs(cog_ctrl, held)
-
 
 def cog_layout(fk, ik):
     '''The cog's Rig Tail attributes, in the order the channel box should list them.'''
@@ -239,103 +200,6 @@ def cog_layout(fk, ik):
         out.append(rt_constants.OVERRIDE_DIVIDER[0])
         out += [rt_naming.fstr(r, rt_constants.OVERRIDE) for r in rt_constants.RIGPARTS]
     return out
-
-
-def lift_cog_layout(cog_ctrl, fk, ik):
-    '''
-    Take the cog's Rig Tail sections (TAIL IKFK, ALL TAILS, INHERIT) off
-    it when they list out of order and nothing stands in the way, so the
-    build that follows makes them again in order. Call before the cog's
-    attributes are added, and hand the result to restore_attrs after.
-
-    In the way is a proxy of any of them on a control: deleting a proxy's
-    master breaks the proxy for good, and a light rebuild keeps its
-    controls. After Remove Rig, or a Force Rebuild with no part excluded,
-    every control has been deleted by the time this runs. Attributes Rig
-    Tail did not make keep their places, above the sections laid down.
-
-    Arguments
-        cog_ctrl (str): Cog control
-        fk (bool): FK is being built
-        ik (bool): IK is being built
-
-    Return
-        list: state for restore_attrs; [] when nothing was lifted
-    '''
-    if not cmds.objExists(cog_ctrl):
-        return []
-    wanted = cog_layout(fk, ik)
-    present = [a for a in cmds.listAttr(cog_ctrl, ud=1) or [] if a in wanted]
-    if present == wanted or not present:
-        return []
-    for attr in present:
-        for dst in cmds.listConnections(f'{cog_ctrl}.{attr}', s=0, d=1, p=1) or []:
-            if _is_proxy(dst):
-                logger.debug(f"'{cog_ctrl}' sections stay where they are: "
-                             f"'{dst}' proxies '{attr}'")
-                return []
-    logger.info(f"'{cog_ctrl}': laying its TAIL IKFK, ALL TAILS and INHERIT "
-                f"sections down in order")
-    return lift_attrs(cog_ctrl, present)
-
-
-def _is_proxy(plug):
-    # A proxy is always dynamic; querying a static plug (a condition's
-    # firstTerm) prints an error even when caught
-    node, _, attr = plug.partition('.')
-    if attr not in (cmds.listAttr(node, ud=True) or []):
-        return False
-    try:
-        return bool(cmds.addAttr(plug, q=True, usedAsProxy=True))
-    except RuntimeError:
-        return False
-
-
-def lift_attrs(node, attrs):
-    '''
-    Delete dynamic attributes, keeping what restore_attrs needs to give
-    them back their state once they are made again: the value and every
-    connection in and out. Keys survive because an animCurve outlives the
-    plug it drove; it is connected again.
-
-    Return
-        list: [(attr, value, sources, destinations)]
-    '''
-    held = []
-    for attr in attrs:
-        plug = f'{node}.{attr}'
-        if not cmds.attributeQuery(attr, n=node, ex=1):
-            continue
-        sources = cmds.listConnections(plug, s=1, d=0, p=1) or []
-        dests = cmds.listConnections(plug, s=0, d=1, p=1) or []
-        value = cmds.getAttr(plug)
-        for dst in dests:
-            cmds.disconnectAttr(plug, dst)
-        rt_maya.remove_attribute(node, attr)
-        held.append((attr, value, sources[:1], dests))
-    return held
-
-
-def restore_attrs(node, held, fresh=()):
-    '''
-    Give attributes made again the state lift_attrs kept. The attributes
-    in fresh keep the value the build has just given them; their
-    connections come back all the same.
-    '''
-    for attr, value, sources, dests in held:
-        plug = f'{node}.{attr}'
-        if not cmds.attributeQuery(attr, n=node, ex=1):
-            logger.warning(f"'{plug}' was not made again; its connections "
-                           f"are dropped")
-            continue
-        if attr not in fresh and not cmds.getAttr(plug, lock=True):
-            rt_maya.set_attr_value(plug, value)
-        for src in sources:
-            if cmds.objExists(src):
-                rt_maya.ensure_connect(src, plug)
-        for dst in dests:
-            if cmds.objExists(dst):
-                rt_maya.ensure_connect(plug, dst)
 
 
 def add_override_to_control(rigname, control):

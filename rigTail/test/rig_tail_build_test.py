@@ -28,7 +28,7 @@ Usage:
     rt_build_test.test_global_scale('C_fintail')             # root_ctrl scale scales every mode (MUTATES)
     rt_build_test.test_indiv_fk_gain('L_sidetail')           # Indiv FK controls turn their joints fully (MUTATES)
     rt_build_test.test_inherit_routing('C_fintail')          # own switch drives the mode, Inherit or not (MUTATES)
-    rt_build_test.test_cog_layout()                          # Force Rebuild lays the cog down in order (MUTATES)
+    rt_build_test.test_cog_layout()                          # a tail added keeps the cog in order (MUTATES)
     rt_build_test.test_solver_curve_shape('L_sidetail')      # bending does not S-curve the solver curve (MUTATES)
     rt_build_test.report_bend('C_fintail')                   # current bend, read-only (manual before/after)
     rt_build_test.measure_rebuild_degradation('C_fintail')   # curvature loss across rebuilds (MUTATES)
@@ -512,14 +512,15 @@ def test_build_exclusion(rigname, root=None):
 
 def test_cog_layout(force=False):
     '''
-    The cog lists TAIL IKFK, ALL TAILS and INHERIT in order once nothing
-    proxies them. MUTATING: opens a new scene and builds a fixture.
+    The cog lists TAIL IKFK, ALL TAILS and INHERIT in order, a tail added
+    on a light rebuild included. MUTATING: opens a new scene and builds a
+    fixture.
 
-    A light rebuild that adds a tail keeps the other tails' controls, whose
-    proxies pin the cog's attributes, so the new tail's switch and flag
-    land at the bottom. A Force Rebuild with nothing excluded tears every
-    control down first, and the cog is laid down again in order, keeping
-    each attribute's value, keys and connections.
+    A light rebuild that adds a tail keeps the other tails' controls, and
+    the new tail's switch and flag are made at the bottom of the cog. The
+    end of the build lays the cog down again in order, with every control
+    proxying it (rig_tail_layout), keeping each attribute's value, keys and
+    connections. A Force Rebuild then changes nothing.
 
     Arguments
         force (bool): Discard unsaved changes in the open scene
@@ -539,20 +540,6 @@ def test_cog_layout(force=False):
         rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
                                         force=force)
         cog = rigs['L_tail'].cog
-        cmds.parent(rt_fixture._make_chain('C_tail', 12), rt_fixture.FIXTURE_ROOT)
-        parts = ('L_tail', 'R_tail', 'C_tail')
-        rt_fixture.build_fixture(parts, main_controller=True, new_scene=False)
-        wanted = rt_ctrlall.cog_layout(True, True)
-
-        def layout():
-            return [a for a in cmds.listAttr(cog, ud=1) or [] if a in wanted]
-
-        check('a light rebuild adding a tail leaves it at the bottom',
-              layout() != wanted and layout()[-2:] == ['C_tail_ikfk',
-                                                       'C_tail_override'],
-              ', '.join(layout()[-3:]))
-        check('and keeps the INHERIT divider over the flags',
-              layout().index('override_divider') < layout().index('L_tail_override'))
 
         # State the re-lay has to carry across
         cmds.setAttr(f'{cog}.L_tail_override', 1)
@@ -560,10 +547,17 @@ def test_cog_layout(force=False):
             cmds.setKeyframe(cog, attribute='all_stretch', t=t, v=v)
         for t, v in ((1, 0), (10, 3)):
             cmds.setKeyframe(cog, attribute='R_tail_ikfk', t=t, v=v, ott='step')
-        rigs = rt_fixture.build_fixture(parts, main_controller=True,
-                                        new_scene=False, force_rebuild=True)
-        check('Force Rebuild lays the cog down in order', layout() == wanted,
-              ', '.join(layout()))
+
+        cmds.parent(rt_fixture._make_chain('C_tail', 12), rt_fixture.FIXTURE_ROOT)
+        parts = ('L_tail', 'R_tail', 'C_tail')
+        rigs = rt_fixture.build_fixture(parts, main_controller=True, new_scene=False)
+        wanted = rt_ctrlall.cog_layout(True, True)
+
+        def layout():
+            return [a for a in cmds.listAttr(cog, ud=1) or [] if a in wanted]
+
+        check('a light rebuild adding a tail lays the cog down in order',
+              layout() == wanted, ', '.join(layout()))
         check('an Inherit choice survives',
               cmds.getAttr(f'{cog}.L_tail_override') == 1)
         check('ALL TAILS keys survive',
@@ -572,6 +566,10 @@ def test_cog_layout(force=False):
         check('switch keys survive',
               cmds.getAttr(f'{cog}.R_tail_ikfk', time=10) == 3,
               str(cmds.getAttr(f'{cog}.R_tail_ikfk', time=10)))
+        rigs = rt_fixture.build_fixture(parts, main_controller=True,
+                                        new_scene=False, force_rebuild=True)
+        check('a Force Rebuild keeps it in order', layout() == wanted,
+              ', '.join(layout()))
         cond = rt_ctrlall.condition_node('L_tail', 'stretch')
         check('the conditions read the flags again',
               cmds.isConnected(f'{cog}.L_tail_override', f'{cond}.firstTerm'))

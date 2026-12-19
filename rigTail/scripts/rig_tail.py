@@ -70,6 +70,7 @@ from logger_config import logger_setup, abort_build
 
 import rig_tail_constants as rt_constants
 import rig_tail_joint as rt_joint
+import rig_tail_layout as rt_layout
 import rig_tail_math as rt_math
 import rig_tail_matrix as rt_matrix
 import rig_tail_naming as rt_naming
@@ -315,7 +316,8 @@ def rig_tail_single(root=None, fk=True, ik=True, start_jnt=None, end_jnt=None):
     # with no behaviour change (see rig_tail_maya)
     # build_timer: logs where the time actually went, per phase
     with rt_maya.build_performance_scope(), \
-            rt_maya.build_timer('rig_tail_single') as timer:
+            rt_maya.build_timer('rig_tail_single') as timer, \
+            rt_layout.recording():
         with timer.phase('cleanup'):
             rt_cleanup.set_root(root)
             restore_bn_for_build([root])
@@ -327,6 +329,8 @@ def rig_tail_single(root=None, fk=True, ik=True, start_jnt=None, end_jnt=None):
             build_rig_tail(fk, ik)
         with timer.phase('connect'):
             rt_connect.connect_rig_tail(fk, ik)
+        with timer.phase('layout'):
+            rt_layout.relay()
 
 def rig_tail_multiple(root=None, fk=True, ik=True):
     '''
@@ -340,7 +344,8 @@ def rig_tail_multiple(root=None, fk=True, ik=True):
     guard_unique_rigparts()
     # See rig_tail_single for the performance scope and timer rationale
     with rt_maya.build_performance_scope(), \
-            rt_maya.build_timer('rig_tail_multiple') as timer:
+            rt_maya.build_timer('rig_tail_multiple') as timer, \
+            rt_layout.recording():
         with timer.phase('cleanup'):
             rt_cleanup.set_root(root)
             restore_bn_for_build()
@@ -357,6 +362,8 @@ def rig_tail_multiple(root=None, fk=True, ik=True):
             build_rig_tail(fk, ik)
         with timer.phase('connect'):
             rt_connect.connect_rig_tail(fk, ik)
+        with timer.phase('layout'):
+            rt_layout.relay()
 
 def rig_tail_selected(root=None, fk=True, ik=True):
     '''
@@ -376,7 +383,8 @@ def rig_tail_selected(root=None, fk=True, ik=True):
 
     # See rig_tail_single for the performance scope and timer rationale
     with rt_maya.build_performance_scope(), \
-            rt_maya.build_timer('rig_tail_selected') as timer:
+            rt_maya.build_timer('rig_tail_selected') as timer, \
+            rt_layout.recording():
         with timer.phase('cleanup'):
             rt_cleanup.set_root(root)
             # Roster first, then the BN restore, then the chains. set_joints
@@ -387,8 +395,7 @@ def rig_tail_selected(root=None, fk=True, ik=True):
             for jnt in selected:
                 if cmds.objectType(jnt, i='joint'):
                     rigname = rt_naming.get_rigname(jnt, rt_constants.JOINT)
-                    if rigname and rigname not in rt_constants.RIGPARTS:
-                        rt_constants.RIGPARTS.append(rigname)
+                    rt_cache.add_part(rigname)
                     # Selected outright, so build it even if it was excluded
                     rt_cache.include_parts([rigname])
                     picked.append((rigname, jnt))
@@ -402,6 +409,8 @@ def rig_tail_selected(root=None, fk=True, ik=True):
             build_rig_tail(fk, ik)
         with timer.phase('connect'):
             rt_connect.connect_rig_tail(fk, ik)
+        with timer.phase('layout'):
+            rt_layout.relay()
 
 def guard_unique_rigparts(rignames=None):
     '''

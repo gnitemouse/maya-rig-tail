@@ -109,6 +109,7 @@ Tail Setup:
 | `rig_tail_setup_ui` | `rt_setup_ui` | Tail Setup window |
 | `rig_tail_setup_test` | `rt_setup_test` | Tests for the Setup phase |
 | `rig_tail_ui_sync_test` | (none) | Tests that the Builder and Setup windows stay in step |
+| `rig_tail_layout_test` | (none) | Tests of attribute and roster order across rebuilds |
 
 Joint Chain Build, a removable sub-tool:
 
@@ -130,7 +131,8 @@ Shared:
 | `rig_tail_math` | `rt_math` | Vector, matrix and B-spline math |
 | `rig_tail_matrix` | `rt_matrix` | Matrix offset network builder |
 | `rig_tail_mirror` | `rt_mirror` | L/R mirror signs for controls and FX |
-| `rig_tail_cache` | `rt_cache` | Joint and control caching |
+| `rig_tail_cache` | `rt_cache` | Joint and control caching, roster order |
+| `rig_tail_layout` | `rt_layout` | Channel-box order of the attributes a build makes |
 | `rig_tail_restpose` | `rt_rest` | Rest pose the IK curve is built from |
 | `rig_tail_meta` | `rt_meta` | Rig manifest: find a built tail and its parts |
 | `rig_tail_matchpose` | `rt_matchpose` | Match and switch, on the animator's side |
@@ -432,14 +434,18 @@ baked, stepped, at every frame any of them was keyed. An excluded part keeps
 its hidden `{rigname}_ikfk_resolved` driver, fed from its own switch, until it
 is rebuilt.
 
-Maya lists dynamic attributes in creation order and cannot move one. When no
-control is left proxying the cog's TAIL IKFK, ALL TAILS and INHERIT
-attributes (after Remove Rig, or a Force Rebuild with no part excluded),
-`lift_cog_layout` takes them off and the build makes them again in order,
-with their values, keys and connections. A light rebuild keeps the controls,
-whose proxies pin the attributes, so a tail added to the roster lists its
-switch and flag at the bottom until the next Force Rebuild. Attributes Rig
-Tail did not make stay above the sections laid down again.
+The cog lists the tails' switches and Inherit flags in `RIGPARTS` order.
+Maya lists dynamic attributes in creation order and cannot move one, so a
+tail added on a light rebuild, a tail moved up the roster, or an option
+turned on later is first made at the bottom. The end of every build lays
+such a node down again in order (`rig_tail_layout`), with the controls
+proxying it, keeping values, keys and connections. While a part is
+excluded, its controls proxy the cog and nothing rebuilds them, so the cog
+waits as it is until the part is included again. Attributes Rig Tail did
+not make stay above the attributes laid down again.
+
+A light rebuild never deletes a dial: turning an option off leaves its dials
+on the controls, keys and all, under the attributes still in use.
 
 ### 8. Animation FX
 
@@ -644,8 +650,8 @@ measured off the joints, so the rig comes out right either way, and
 ### Include / Exclude
 
 `RIGPARTS_EXCLUDE` holds rig parts that both the batch Setup operations and
-the build skip. Parts move between the **Include** and **Exclude** columns in
-the *Edit Rig Parts* editor.
+the build skip. In the *Edit Rig Parts* editor, untick a part to exclude it;
+it keeps its place in the list.
 
 Excluded names stay in `RIGPARTS`, so they keep their place in the roster,
 stay renameable, and still resolve for L/R pairing.
@@ -665,6 +671,25 @@ node belongs to an excluded part (`excluded_sdk_curves`).
 `rig_tail_single` and `rig_tail_selected` name their parts outright and lift
 the exclusion on what they were asked to build, so an explicit request is
 never a silent no-op. `rig_tail_multiple` honours the exclusion as it stands.
+
+### Roster order
+
+`RIGPARTS` order is the order the cog lists the tails in. Drag a part in the
+editor to move it. Nothing else moves a part:
+
+- Excluding one leaves it in its place.
+- **Add** puts a part back in its slot when the cog still has its switch
+  (a part removed while its rig stands), otherwise after the selected part,
+  otherwise at the end (`rt_cache.place_index`).
+- **Get from Selected Joints** keeps the order of the parts already listed
+  and slots the rest (`rt_cache.order_parts`).
+- A mirror target Setup adds goes after its source; Rig Selected adds its
+  parts the same way (`rt_cache.add_part`).
+
+**Remove** on a part built in the scene asks first and offers Exclude
+instead: a removed part's rig stays standing with no build to manage it.
+Its switch stays on the cog while the rig stands, and goes once the rig is
+gone too.
 
 ### Geometry during Setup
 
@@ -795,6 +820,7 @@ checkout: headless, put `rigTail/scripts` and `rigTail/test` on the path.
 | `rig_tail_chain_test` | Joint Chain Build | math half no, scene half yes |
 | `rig_tail_setup_test` | Tail Setup | yes |
 | `rig_tail_ui_sync_test` | Builder and Setup windows in step | no |
+| `rig_tail_layout_test` | Attribute and roster order across rebuilds | builds its own |
 | `rig_tail_build_test` | A built rig | yes |
 | `rig_tail_meta_test` | The rig manifest | builds its own |
 | `rig_tail_matchpose_test` | Match and switch | builds its own |
@@ -1097,7 +1123,7 @@ IKFK mode SDKs.
 | `constrain_spline_controls(rigname)` | Constrain the SplineIK set to the clusters |
 | `weight_mid_to_its_place(rigname)` | Weight `mid` between `bot` and `top` |
 | `match_fk_to_ik_rest(rigname)` | Align the FK chain to the IK rest |
-| `enforce_attr_order(...)` / `rootctrl_attr_specs()` | Hold channel-box order stable |
+| `enforce_attr_order(...)` / `rootctrl_attr_specs()` | Hold the root control's channel-box order stable |
 | `cache_controls_ik` / `get_cached_controls_ik` / `clear_control_cache` | Per-build control cache |
 
 ### rig_tail_anim.py (rt_anim)
@@ -1123,8 +1149,7 @@ The Main Controller dashboard for rigs with two or more tails.
 |----------|---------|
 | `active()` | Whether the dashboard should be built |
 | `add_dashboard_to_cog(cog_ctrl, fk, ik)` | Build the ALL TAILS and INHERIT sections |
-| `order_all_section(cog_ctrl, specs)` | Hold the ALL TAILS section in a stable order, keys kept |
-| `cog_layout(fk, ik)` / `lift_cog_layout(cog_ctrl, fk, ik)` / `lift_attrs(node, attrs)` / `restore_attrs(node, held, fresh=())` | Lay the cog's sections down again in order when no control proxies them |
+| `cog_layout(fk, ik)` | The cog's Rig Tail attributes, in channel-box order |
 | `add_override_to_control(rigname, control)` | Add the per-tail Inherit proxy, relabeling an older one |
 | `build_override_conditions(rigname, fk, ik)` | Condition network routing ALL TAILS against own, per dial |
 | `resolved_plug(rigname, attr)` | The plug a consumer must read |
@@ -1257,10 +1282,30 @@ The joint and control caches that make a rebuild incremental.
 |----------|---------|
 | `active_parts()` | Included parts, in `RIGPARTS` order |
 | `excluded_parts()` / `include_parts(parts)` | Read and edit the exclusion |
+| `scene_order()` | Rig parts in the order the cog's switches list them |
+| `place_index(roster, name, anchor=None)` / `add_part(name, anchor=None)` / `order_parts(names)` | Add parts to the roster without moving the parts in it |
+| `is_built(name)` | Whether the scene holds a built rig for a part |
 | `validate_cache()` | Whether the cached joints still describe the scene |
 | `validate_cache_structure()` / `validate_cache_joints()` | The two halves of that check |
 | `cache_controls_ik(...)` / `get_cached_controls_ik(...)` / `clear_control_cache()` | Per-build control cache |
 
+### rig_tail_layout.py (rt_layout)
+
+Channel-box order for the attributes a build makes. Every attribute the
+build makes or reuses is declared, in order, while the build records; that
+is the order a build from scratch gives. At the end of the build, each
+declared node that lists them in another order is laid down again from the
+first attribute out of place, values, keys and connections kept. A master
+laid down takes every proxy of it along, from that proxy on; a proxy on a
+node the build did not touch (an excluded part's) holds the master's node as
+it is.
+
+| Function | Purpose |
+|----------|---------|
+| `recording()` | Context for one build (the three `rig_tail_*` entry points) |
+| `declare(node, attr)` | Note an attribute the build wants; `rt_maya.add_attribute_enum` and `rt_maya.ensure_attr` call it |
+| `relay()` | Lay down again each declared node that lists out of order |
+| `is_proxy(plug)` | Whether a dynamic attribute is a proxy |
 ### rig_tail_restpose.py (rt_rest)
 
 The rest anchor: the canonical pose the IK curve is built from.
@@ -1777,13 +1822,14 @@ All in `rigTail/test/`.
 |--------|--------------|
 | `rig_tail_chain_test` | `run_math()`, `run_scene(chain='C_tail')`, `run_all()` |
 | `rig_tail_setup_test` | `run_math()`, `run_scene(base='fintail', chain='C_tail')`, `check_mirror(base='fintail')`, `check_skin(rigname='C_tail')`, `run_all()` |
-| `rig_tail_ui_sync_test` | `main()` (headless), `run_all()`, `test_load_reaches_other()`, `test_save_collects_both()`, `test_rigparts_refresh()`, `test_ik_only_load()`, `test_relaunch()`, `test_hidden_relaunch()` |
+| `rig_tail_ui_sync_test` | `main()` (headless), `run_all()`, `test_load_reaches_other()`, `test_save_collects_both()`, `test_rigparts_refresh()`, `test_rigparts_editor()`, `test_ik_only_load()`, `test_relaunch()`, `test_hidden_relaunch()` |
 | `rig_tail_build_test` | `run_all(rigname='tail')`, `report_bend(rigparts)`, `probe(stage, rigname)`, `measure_rebuild_degradation(rigparts, rebuilds=2)`, `test_build_exclusion(rigname)`, `test_remove_rig(tolerance=0.001)`, `profile_build(...)`, `profile_cmds()` |
 | `rig_tail_meta_test` | `run_all(force=False)`, `test_manifest_contents()`, `test_rebuild_refresh()`, `test_remove_rig()`, `test_dashboard_routing()`, `test_referenced_namespaces()`, `test_reference_isolation()`, `test_reader_containment()` |
 | `rig_tail_matchpose_test` | `run_all(force=False, global_scales=(1.0, 2.0))`, `test_rest_agreement(rig)`, `test_pose_sensitivity(rig)`, `test_exact_directions(rig)`, `check_direction(rig, src, dst, seed, matcher)`, `test_fit_directions(rig)`, `pose_fk(rig, seed, smooth=True)`, `test_undo(rig)`, `test_keys(rig)`, `test_refused(rig)`, `test_fk_length(rig)`, `test_shared_switch()`, `test_shared_length()`, `test_variable_fk(seeds)`, `test_long_tail(joints)` |
 | `rig_tail_pose_test` | `run_all(force=False)`, `test_controls()`, `test_select()`, `test_reset()`, `test_reset_keys()`, `test_key()`, `test_mirror()`, `test_flip()`, `test_mirror_mode()`, `test_mirror_refused()`, `test_mirror_undo()`, `test_referenced()`, `test_reader_containment()` |
 | `rig_tail_space_test` | `run_all(force=False)`, `test_spaces_built()`, `test_rest()`, `test_follow()`, `test_switch_holds()`, `test_undo_and_keys()`, `test_targets()`, `test_extra_space()`, `test_rebuild_keeps()`, `test_matchpose_in_space()`, `test_referenced()`, `test_reader_containment()` |
 | `rig_tail_picker_test` | `main(png=None)` (headless), `run_all(force=False)`, `snapshot(path)`, `test_tails()`, `test_pick()`, `test_modes()`, `test_pose()`, `test_spaces()`, `test_jobs()`, `test_relaunch()`, `test_containment()` |
+| `rig_tail_layout_test` | `run_all(force=False)`, `test_option_toggles()`, `test_roster_order()`, `test_roster_helpers()` |
 | `rig_tail_test_harness` | `start(qt=False)`, `open_scene(path)`, `Checks(title)`, `positions(nodes)`, `moved(nodes, before)`, `evaluate()`, `finish(*checks)`; headless only |
 
 `rig_tail_build_test` also carries per-system checks (`test_matrix`,
