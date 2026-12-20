@@ -1627,45 +1627,22 @@ default space is the control the rig has without a switch. Each node named
 in `SPACES_EXTRA` is appended to every list under its short name; one
 missing from the scene is skipped with a warning.
 
-The switch lives on the offsetParentMatrix of the control's group. A choice
-node, selected by the control's `space` enum, feeds it one matrix per
-space: the group's placement (which the build bakes into that same plug)
-for the default, and for every other space the placement times an offset
-times the space's world matrix times the inverse of the group's parent. The
-group's own channels stay free, so the stretch keeps spreading the IK-family
-controls along the tail in every space. Offsets are measured at build and
-make every space agree at rest, so the rig is built from rest. A light
-rebuild keeps each offset whose space is unchanged, and the chosen space
-carries over by name.
-
-The switch is not on the control's own offsetParentMatrix: there it would
-have to cancel the group through the group's worldInverseMatrix, and Maya
-then serves a stale `parentMatrix` to the constraints that read the control.
-The SplineIK mid's constraint blends bot and top with interpolation set to
-Shortest for the same reason: Average combines each target's parent and
-local rotations, so a top reached through a different space can swing the
-mid.
+A space is named after what it follows. The top control lets the tip of a
+SplineIK tail stay planted while the body moves; the last Float control does
+the same for Float; the base control lets the whole tail hold still under a
+moving cog. SPACES_EXTRA appends nodes outside the rig, a body's hip joint
+say. World is the scene's own world.
 
 | Function | Purpose |
 |----------|---------|
 | `switch_space(space, target=None, key=None)` | Switch the space controls a target names, by space name or index, holding each where it stands; one undo step |
 | `space_controls(target=None)` | The space controls a target names: a space control itself, a tail every one of its space controls |
 | `spaces(ctrl)` / `current_space(ctrl)` | A control's spaces, and the one it is in |
-| `build_spaces(rigname, fk, ik)` | The build half, run by `connect_rig_tail` once the controls stand in their final hierarchy |
-| `built_space_controls(rigname, ik)` | The controls of a rig part that carry a switch, for the manifest |
 
-`switch_space` captures each control's world matrix, writes the enum, and
-puts the control back through `rig_tail_matchpose`'s `set_world`, with the
-same rules for locked and driven channels and the same `key` policy. The
-up-vector groups follow the end controls whole, so the tail's up-vector
-controls are held too. A Float control's rotation is locked; it keeps its
-position and turns with its new space, which reaches no joint. A space a
-control lacks raises `ValueError` before anything is written.
+A space a control lacks raises `ValueError` before anything is written.
 
-The runtime half imports only Maya, the standard library, `rig_tail_meta`
-and `rig_tail_matchpose`; the build half (`BUILD_FUNCTIONS`) imports the
-build modules inside its functions. `rig_tail_space_test.test_reader_containment`
-holds both rules.
+How a switch is built and how it runs: the `rig_tail_space.py` module
+header.
 
 ### rig_tail_picker.py (rt_picker)
 

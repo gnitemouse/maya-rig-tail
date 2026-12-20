@@ -16,21 +16,6 @@ Two halves with different rules, like rig_tail_meta:
         under any namespace. rig_tail_space_test.test_reader_containment
         holds them to importing nothing else.
 
-WHICH CONTROLS, WHICH SPACES
-
-    The base control           Cog, Root, World
-    The SplineIK top control   Spline, Base, Cog, Root, World
-    The last Float control     Base, Cog, Root, World
-
-    A space is named after what it follows. The first is the default:
-    what the control's group hangs from in the hierarchy, so a control in
-    its default space behaves exactly as it did without the switch. The
-    top control lets the tip of a SplineIK tail stay planted while the
-    body moves; the last Float control does the same for Float; the base
-    control lets the whole tail hold still under a moving cog.
-    SPACES_EXTRA appends nodes outside the rig, a body's hip joint say,
-    each named by its short name. World is the scene's own world.
-
 HOW A SWITCH IS BUILT
 
     On the offsetParentMatrix of the control's group, which swaps what the
@@ -86,7 +71,8 @@ Usage:
 Functions:
     Build:
         build_spaces: give one rig part's space controls their switches
-        built_space_controls: the controls of a rig part that have one
+        built_space_controls: the controls of a rig part that have one,
+            for the manifest
     Runtime:
         space_controls: the space controls a target names
         spaces / current_space: a control's spaces, and the one it is in
