@@ -10,10 +10,10 @@ shared widgets the other tool windows use.
 
 Stateless by design: every option is a widget read at click time, with no
 config file and no preferences. What the window remembers is scene state,
-not settings - which chains Select found, and which joint of each was
+not settings: which chains Select found, and which joint of each was
 picked.
 
-Classes and functions:
+Functions:
     JointChainBuilderUI: the Joint Chain Builder window
     show_ui: build and show the window, closing any previous instance
     get_maya_window: the Maya main window as a QWidget for parenting
@@ -38,9 +38,9 @@ class JointChainBuilderUI(QtWidgets.QDialog):
     FIELD_H = 28        # height of every input widget
     LABEL_W = 150       # shared field start
     ROW_GAP = 6         # label -> field gap, identical on every row
-    # Gap between a field and the grey hint beside it. The hint's own left
-    # margin, not the row's spacing - that would move the field too and
-    # break the shared left edge.
+    # Gap between a field and the grey hint beside it, set as the hint's own
+    # left margin. Row spacing would move the field too and break the
+    # shared left edge.
     HINT_STYLE = 'color: #999999; font-size: 10px; margin-left: 2px;'
 
     # Left padding is 8px everywhere EXCEPT the combo box, which gets 10.
@@ -293,12 +293,11 @@ class JointChainBuilderUI(QtWidgets.QDialog):
         spc_layout.addLayout(param_row)
         spc_layout.addSpacing(8)
 
-        # Power, not Keep: Keep only means anything when there is an existing
-        # spacing pattern to hold, and it is the one mode that silently does
-        # nothing useful on a fresh chain (_sync_mode has to switch away from
-        # it). Selected once the Spacing Value field exists, since the
-        # selection runs _sync_mode, which ranges the field and fills in
-        # K_DEFAULT.
+        # Default to Power, not Keep. Keep needs an existing spacing pattern,
+        # so it is the one mode that does nothing useful on a fresh chain,
+        # and _sync_mode switches away from it. Set once the Spacing Value
+        # field exists: the selection runs _sync_mode, which ranges the
+        # field and fills in K_DEFAULT.
         self.cmb_mode.setCurrentIndex(self.MODES.index('Power'))
 
         # Invert
@@ -386,9 +385,9 @@ class JointChainBuilderUI(QtWidgets.QDialog):
         self.btn_reset.setToolTip('Bake joints to preserve the current shape,'
             'keeping this joint chain for the next Build.\n'
             'Build preserves this shape and the earlier one is forgotten.')
-        # Renames ONE chain, not every node carrying the rig part name -
-        # which is the way out of two chains sharing one: park the old chain
-        # under a name RIGPARTS does not list and nothing else touches it.
+        # Renames ONE chain, not every node carrying the rig part name. That
+        # is the way out of two chains sharing a name: park the old chain
+        # under a name RIGPARTS doesn't list, and nothing else touches it.
         self.btn_rename = QtWidgets.QPushButton('Rename Chain')
         self.btn_rename.setToolTip(
             'Rename the listed chain onto a different rig part name, and '
