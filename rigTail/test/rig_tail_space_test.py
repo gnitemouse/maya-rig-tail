@@ -2,7 +2,8 @@
 # rig_tail_space_test.py
 author: Daisy Jane @gnitemouse
 
-The specification for space switching, written before rig_tail_space.
+The specification for space switching: what rig_tail_space must build,
+follow and hold.
 
 A space switch lets a control follow something other than its rig parent:
 the base control can stay with the cog or let go of it, and the tip of a
@@ -71,6 +72,10 @@ Usage:
 
 Headless:
     mayapy -c "import rig_tail_space_test as t; t.run_all()"
+
+Functions:
+    run_all: every test, each in a new scene
+    test_*: one per behaviour above, as listed under Usage
 '''
 
 import ast
