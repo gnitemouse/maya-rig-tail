@@ -2,65 +2,72 @@
 # rig_tail_space.py
 author: Daisy Jane @gnitemouse
 
-Space switching: let a control follow something other than its rig
-parent, and switch what it follows without it moving.
+Space switching: a control follows something other than its rig parent,
+and changes what it follows without moving.
 
-Two halves with different rules, like rig_tail_meta:
+Which controls get which spaces, and what a caller can rely on, are in
+rig_tail_documentation.md under rig_tail_space.py. This header covers how
+a switch is built and how it runs.
 
-    Build: build_spaces, built_space_controls (BUILD_FUNCTIONS). Run in
-        the connect phase; import the build modules lazily, inside the
-        functions.
-    Runtime: space_controls, spaces, current_space, switch_space. Run in
-        an animator's session: they read the rig through its manifest and
-        write through rig_tail_matchpose, so they work on a referenced rig
-        under any namespace. rig_tail_space_test.test_reader_containment
-        holds them to importing nothing else.
+The module has two halves with different import rules:
+
+    Build: build_spaces, built_space_controls (BUILD_FUNCTIONS). They run
+        in the connect phase and import the build modules lazily, inside
+        the functions.
+    Runtime: space_controls, spaces, current_space, switch_space. They
+        run in an animator's session, read the rig through its manifest
+        and write through rig_tail_matchpose, so they work on a referenced
+        rig under any namespace. They import nothing else, and
+        rig_tail_space_test.test_reader_containment checks it.
 
 HOW A SWITCH IS BUILT
 
-    On the offsetParentMatrix of the control's group, which swaps what the
-    group hangs from and leaves its own channels alone: the stretch spreads
-    the IK-family controls along the tail through their groups' translates,
-    and that spread carries on in every space.
+    The switch sits on the offsetParentMatrix of the control's group. That
+    changes what the group hangs from and leaves the group's own channels
+    free. The stretch spreads the IK-family controls along the tail
+    through those channels, so the spread works in every space.
 
-    A choice node, selected by the control's enum SPACE_ATTR, feeds the
-    offsetParentMatrix one matrix per space. Each starts with the group's
-    placement, which the build bakes into that same offsetParentMatrix
-    (rt_maya.opm) and which a switch has to carry. The default space's is
-    the placement alone, so a control in its default space is exactly the
-    control the rig had without a switch. Every other space's is
+    A choice node, selected by the control's SPACE_ATTR enum, feeds the
+    offsetParentMatrix one matrix per space. Each matrix starts with the
+    group's placement, which the build bakes into that same plug
+    (rt_maya.opm). The default space is the placement alone, so a control
+    in its default space is exactly the control the rig had without a
+    switch. Every other space is
+
         placement  x  offset  x  space.worldMatrix  x  parent.worldInverseMatrix
-    where parent is the group's own parent: it cancels that parent and
-    hangs the group from the space instead. The offset is the parent's
-    world matrix against the space's, measured at build, so every space
-    agrees at rest; a switch built over a posed rig takes that pose for its
-    rest, so build from rest. World is the same product without the
-    space's matrix.
 
-    Not the control's own offsetParentMatrix: a switch there has to cancel
-    the group through the group's worldInverseMatrix, and Maya then leaves
-    the control's parentMatrix plug stale, which the constraints reading
-    the control (the SplineIK mid follows the top) take for its parent.
+    where parent is the group's own parent. The last term cancels that
+    parent, and the space takes its place. World is the same product
+    without the space's matrix. The offset is the parent's world matrix
+    against the space's, measured at build so that every space agrees at
+    rest. A switch built over a posed rig takes that pose as its rest, so
+    build from rest.
 
-    The build meets its own switch again on a light rebuild: a space whose
-    multMatrix still reads the same node keeps its offset, and the
-    animator's chosen space carries over by name, so adding to
-    SPACES_EXTRA only adds. A switch the build makes new (a full teardown)
-    has every offset measured again.
+    The switch can't go on the control's own offsetParentMatrix. There it
+    would have to cancel the group through the group's worldInverseMatrix,
+    and Maya then leaves the control's parentMatrix plug stale. The
+    constraints that read the control (the SplineIK mid follows the top)
+    take that stale plug for its parent.
+
+    A light rebuild meets the existing switch. A space whose multMatrix
+    still reads the same node keeps its offset, and the animator's chosen
+    space carries over by name, so adding to SPACES_EXTRA only adds. A
+    full teardown makes the switch new and measures every offset again.
 
 HOW A SWITCH RUNS
 
     switch_space captures each control's world matrix, writes the enum,
-    and puts the control back at that matrix through its own channels: a
-    match and switch for one control, using matchpose's writing, its
-    rules for locked and driven channels and its keying (key=None keys
-    what is already animated). Controls nested under one another switch
-    parents first, from matrices all captured before anything moved.
+    and puts the control back at that matrix through its own channels. It
+    is a match and switch for one control: it uses matchpose's writing,
+    its rules for locked and driven channels, and its keying (key=None
+    keys what is already animated). Nested controls switch parent first,
+    from matrices captured before anything moved.
 
-    A control whose rotation is locked (Float) keeps its position only: it
-    turns with its new space. That reaches no joint directly, since only
-    cluster positions shape the curve, but the up-vector groups follow the
-    end controls whole, so the tail's up-vector controls are held as well.
+    A Float control's rotation is locked, so it keeps only its position
+    and turns with its new space. The turn reaches no joint, because only
+    cluster positions shape the curve. The up-vector groups do follow the
+    end controls whole, rotation included, so the tail's up-vector
+    controls are put back as well.
 
 Usage:
     import rig_tail_space as rt_space

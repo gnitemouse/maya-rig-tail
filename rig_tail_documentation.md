@@ -1612,34 +1612,29 @@ dials: the shared values are the cog's to key.
 ### rig_tail_space.py (rt_space)
 
 Space switching. A control in a space follows that space instead of its rig
-parent, so an animator can plant the tip of a tail in the world while the
-body moves, or let the whole tail hold still under a moving cog. Switching
-holds the control where it stands.
+parent. A switch holds the control where it stands, in one undo step. The
+functions read the rig through its manifest, so they work on a referenced
+rig under any namespace.
 
-| Control | Spaces, the default first |
-|---------|---------------------------|
-| Base control | Cog, Root, World |
-| SplineIK top | Spline, Base, Cog, Root, World |
-| Last Float control | Base, Cog, Root, World |
+| Control | Spaces, the default first | Use |
+|---------|---------------------------|-----|
+| Base control | Cog, Root, World | Hold the whole tail still under a moving cog |
+| SplineIK top | Spline, Base, Cog, Root, World | Keep the tip of a SplineIK tail planted while the body moves |
+| Last Float control | Base, Cog, Root, World | The same for a Float tail |
 
-The default is what the control's group hangs from, so a control in its
-default space is the control the rig has without a switch. Each node named
-in `SPACES_EXTRA` is appended to every list under its short name; one
-missing from the scene is skipped with a warning.
+Each space is named after what it follows, and World is the scene's own
+world. The default is what the control's group hangs from, so a control in
+its default space is the control the rig has without a switch.
 
-A space is named after what it follows. The top control lets the tip of a
-SplineIK tail stay planted while the body moves; the last Float control does
-the same for Float; the base control lets the whole tail hold still under a
-moving cog. SPACES_EXTRA appends nodes outside the rig, a body's hip joint
-say. World is the scene's own world.
+`SPACES_EXTRA` adds nodes outside the rig, such as a body's hip joint, to
+every list, each under its short name. A node missing from the scene is left
+out with a warning.
 
 | Function | Purpose |
 |----------|---------|
-| `switch_space(space, target=None, key=None)` | Switch the space controls a target names, by space name or index, holding each where it stands; one undo step |
-| `space_controls(target=None)` | The space controls a target names: a space control itself, a tail every one of its space controls |
+| `switch_space(space, target=None, key=None)` | Switch the space controls a target names, by space name or index, holding each where it stands. A control without that space raises `ValueError` before anything is written |
+| `space_controls(target=None)` | The space controls a target names: a space control names itself, a tail names all of its space controls |
 | `spaces(ctrl)` / `current_space(ctrl)` | A control's spaces, and the one it is in |
-
-A space a control lacks raises `ValueError` before anything is written.
 
 How a switch is built and how it runs: the `rig_tail_space.py` module
 header.
