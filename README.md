@@ -282,37 +282,37 @@ one side from the other.
 - **Edit Rig Parts** splits the roster into Include and Exclude, and the
   build honours the same split, so one roster covers both phases.
 
-## Joint Chain Build
+## Joint Chain Builder
 
-Launch from the **ChainBuild** shelf button or
-`rig_tail_chain_build_ui.show_ui()`. It creates BN joint chains between two
-objects and re-spaces existing ones at any joint count, before Setup and
-before any rig exists. Select the chains, set **Joint Count**, choose a
-**Spacing** profile, and click **Build Joints**.
+Joint Chain Builder (Chain) creates BN joint chains between two objects and
+re-spaces existing chains at any joint count. It runs before Setup and before
+any rig exists. Use it when a chain doesn't exist yet, has the wrong joint
+count, or needs a taper.
 
-Use it when a chain does not exist yet, has the wrong joint count, or needs a
-taper.
+Launch it from the **ChainBuild** shelf button or with
+`rig_tail_chain_build_ui.show_ui()`. Select the chains, set **Joint Count**,
+choose a **Spacing** profile, and click **Build Joints**.
 
-### Highlights
+### Behavior
 
 - Four spacing profiles cover the common cases. *Keep* holds the current
   pattern at a new count, *Uniform* evens the segments, and *Power* and
-  *Ratio* taper from long at the base to short at the tip. **Invert**
-  reverses any of them.
+  *Ratio* taper from long at the base to short at the tip. **Invert
+  spacing** reverses any of them.
 - Joints are reused in place, so names, rotate orders and custom attributes
   survive wherever the count allows.
-- The profiles are analytic functions of the joint index rather than of the
-  chain, which makes them repeatable: re-spacing at an unchanged count
+- Profiles are computed from each joint's index, not from the chain's
+  current shape, so they repeat exactly. Re-spacing at an unchanged count
   returns the chain untouched, and re-applying a profile to its own result
   changes nothing.
-- Each chain's original shape is remembered for the session and always
-  re-measured from, so a run of different joint counts costs one approximation
-  rather than one per step. **Bake Joint Chain** makes the current shape the
-  new baseline.
+- Chain remembers each chain's original shape for the session and always
+  measures from it. A run of different joint counts costs one approximation,
+  not one per step. **Bake Joint Chain** makes the current shape the new
+  baseline.
 - Skinned, rig-driven, branching and degenerate chains are reported and
-  skipped before anything moves, leaving the remaining chains to build. One
-  click covers every listed chain in a single undo step.
-- It writes positions only. Orientation belongs to Tail Setup, and the
+  skipped before anything moves, and the other chains still build. One click
+  covers every listed chain in a single undo step.
+- Chain writes positions only. Orientation belongs to Tail Setup. The
   optional **Orient joints** tick calls the same code Setup uses, so the two
   tools agree.
 
