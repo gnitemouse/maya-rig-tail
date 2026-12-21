@@ -413,8 +413,13 @@ def _load_joints(parts):
     The manifest answers first, being what the build used; then the cache,
     if its joints are all there; then the scene.
     '''
-    manifests = {rig.rigname: rig for rig in rt_meta.find_rigs('')
-                 if rig.rigname in parts}
+    try:
+        manifests = {rig.rigname: rig for rig in rt_meta.find_rigs('')
+                     if rig.rigname in parts}
+    except ValueError as err:
+        # Written by a newer version: go by the cache and the scene
+        logger.warning(str(err))
+        manifests = {}
     find_start = None
     for rigname in parts:
         for cache in (rt_constants.JOINTS_BN, rt_constants.JOINTS_FK,
