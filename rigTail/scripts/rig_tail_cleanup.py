@@ -20,6 +20,7 @@ Functions:
     remove_shared_nodes: delete an older build's shared nodes
     remove_rig: strip the rig back to bare skeleton + geometry
     unique_path: resolve a name to one unambiguous full DAG path
+    _load_joints: fill the joint caches of the parts being removed
     _rescue_from_root: move skeleton/geometry out before deleting the root
     _sweep_rig_leftovers: delete orphaned utility/anim nodes of a rig part
     rig_leftovers: report rig nodes still in the scene after a removal
@@ -380,6 +381,39 @@ def remove_shared_nodes(parts):
     return legacy
 
 
+def _load_joints(parts):
+    '''
+    Fill the joint caches of the parts about to be removed. The session may
+    never have built them, and without its joint list a part's skeleton
+    collapses with the network that poses it.
+
+    The manifest answers first, being what the build used; then the cache,
+    if its joints are all there; then the scene.
+    '''
+    try:
+        manifests = {rig.rigname: rig for rig in rt_meta.find_rigs('')
+                     if rig.rigname in parts}
+    except ValueError as err:
+        # Written by a newer version: go by the cache and the scene
+        logger.warning(str(err))
+        manifests = {}
+    find_start = None
+    for rigname in parts:
+        for cache in (rt_constants.JOINTS_BN, rt_constants.JOINTS_FK,
+                      rt_constants.JOINTS_IK):
+            if not all(cmds.objExists(j) for j in cache.get(rigname, [])):
+                del cache[rigname]
+        if rigname in manifests and manifests[rigname].bn_joints:
+            rt_constants.JOINTS_BN[rigname] = manifests[rigname].bn_joints
+        elif not rt_constants.JOINTS_BN.get(rigname):
+            find_start = find_start or _bn_start_finder()
+            start = find_start(rigname)
+            chain = rt_joint.get_joint_chain(start) if start else None
+            if chain:
+                rt_constants.JOINTS_BN[rigname] = chain
+        detect_joints_fk_ik(rigname)
+
+
 def remove_rig():
     '''
     Strip the rig back to bare skeleton + geometry: the reverse of a
@@ -400,11 +434,11 @@ def remove_rig():
 
     Order matters, and each step exists for a reason:
 
-    1. Capture every BN joint's world matrix FIRST, while the build's
-       drivers are still live. The build zeroes BN local TRS and drives
-       the pose through offsetParentMatrix (rig_tail_matrix), so deleting
-       that network without capturing first collapses the skeleton onto
-       its parents.
+    1. Load the joint lists (_load_joints), then capture every BN joint's
+       world matrix, while the build's drivers are still live. The build
+       zeroes BN local TRS and drives the pose through offsetParentMatrix
+       (rig_tail_matrix), so deleting that network without capturing first
+       collapses the skeleton onto its parents.
     2. Full per-part teardown (cleanup_rigname), then delete the FK/IK
        duplicate chains, which teardown unwraps but does not remove.
     3. Turn each BN joint back into a plain joint at its captured matrix -
@@ -413,11 +447,11 @@ def remove_rig():
        worldMatrix -> skinCluster geometry bind survives and the mesh
        keeps deforming (same rule as cleanup_rigname and
        rig_tail_setup._apply_frames).
-    4. Move skeleton and geometry out of the rig hierarchy BEFORE deleting
-       the root group, or Maya deletes them along with it. A node that
-       could NOT be moved out aborts the deletion rather than being taken
-       down with the group: leaving a root group standing costs less than
-       losing the geometry inside it.
+    4. Move skeleton, geometry and any other node directly under the root
+       out of the rig hierarchy BEFORE deleting the root group, or Maya
+       deletes them along with it. A node that could NOT be moved out aborts the
+       deletion rather than being taken down with the group: leaving a root
+       group standing costs less than losing the geometry inside it.
     5. Sweep the DG leftovers the per-part teardown does not reach:
        orphaned set-driven-key curves (cleanup_rig deletes those in one
        scene-wide call, which this is not) and any utility/anim node still
@@ -459,12 +493,15 @@ def remove_rig():
     # 1. Capture the skeleton while the rig still drives it (see
     # capture_bn_poses: rest where it is stored, live otherwise), keyed by
     # full path so step 3 cannot re-resolve to a different node
+    _load_joints(parts)
     poses = capture_bn_poses(parts)
     bn_paths = {rigname: [p for p in
                           (unique_path(j)
                            for j in rt_constants.JOINTS_BN.get(rigname, []))
                           if p]
                 for rigname in parts}
+    # By UUID: step 4 moves the joints, which changes their paths
+    joint_ids = cmds.ls(list(poses), uuid=True) if poses else []
     logger.debug(f'Captured {len(poses)} BN joint poses')
 
     # 2. Tear down each part, then the duplicated chains. One conversion
@@ -509,7 +546,7 @@ def remove_rig():
         logger.debug(f"Kept '{root_grp}': excluded parts are still built")
         removed = True
     elif root_grp and cmds.objExists(root_grp):
-        rescued, stuck = _rescue_from_root(root_grp)
+        rescued, stuck = _rescue_from_root(root_grp, joint_ids)
         logger.debug(f"Moved {rescued} node(s) out of '{root_grp}'")
         if stuck:
             abort_build(logger,
@@ -734,7 +771,7 @@ def unique_path(node):
     return rt_maya.unique_path(node)
 
 
-def _rescue_from_root(root_grp):
+def _rescue_from_root(root_grp, joint_ids=()):
     '''
     Move the skeleton and geometry out of the rig hierarchy to the scene
     root, so deleting the rig root group cannot take them with it.
@@ -742,7 +779,10 @@ def _rescue_from_root(root_grp):
     Everything directly under the geometry and skeleton groups is moved,
     rather than only the cached BN chains: a scene usually holds meshes
     and joints the rig never touched (other parts of the character), and
-    they were parented in by setup_rig just the same.
+    they were parented in by setup_rig just the same. Then everything else
+    directly under the root that the build did not make, since the root can
+    be a group the scene already had (set_root), and last any chain being
+    kept that hangs elsewhere in the hierarchy.
 
     Children are addressed by full path (see unique_path): a mesh named the
     same as a node elsewhere in the scene cannot be reparented by its short
@@ -751,28 +791,55 @@ def _rescue_from_root(root_grp):
 
     Arguments
         root_grp (str): The rig root group about to be deleted
+        joint_ids (list): UUIDs of the BN joints that must outlive it
 
     Return
         tuple: (nodes moved out, list of nodes that could not be moved)
     '''
     moved = 0
     stuck = []
-    for template in (rt_constants.GEOMETRY_GRP, rt_constants.SKELETON_GRP):
-        grp = unique_path(rt_naming.fstr('', template))
-        if not grp:
-            continue
-        for child in cmds.listRelatives(grp, c=True, typ='transform',
-                                        f=True) or []:
+
+    def children(grp):
+        return cmds.listRelatives(grp, c=True, typ='transform', f=True) or []
+
+    def move_out(nodes):
+        nonlocal moved
+        for node in nodes:
             try:
-                cmds.parent(child, world=True)
+                cmds.parent(node, world=True)
                 moved += 1
             except Exception as e:
                 # Every exception type: Maya reports an ambiguous name as
                 # ValueError from some commands and RuntimeError from others
-                logger.warning(f"Could not move '{child}' out of "
-                               f"'{grp}': {e}")
-                stuck.append(child)
-    return moved, stuck
+                logger.warning(f"Could not move '{node}' out of "
+                               f"'{root_grp}': {e}")
+                stuck.append(node)
+
+    for template in (rt_constants.GEOMETRY_GRP, rt_constants.SKELETON_GRP):
+        grp = unique_path(rt_naming.fstr('', template))
+        if grp:
+            move_out(children(grp))
+
+    made = {rt_naming.fstr('', t) for t in (
+        rt_constants.GEOMETRY_GRP, rt_constants.CONTROL_GRP,
+        rt_constants.SKELETON_GRP, rt_constants.RIG_SYSTEMS_GRP,
+        rt_constants.CLUSTERS_GRP, rt_constants.ROOT_CTRL)}
+    made |= {rt_naming.fstr('', rt_constants.SKELETON_GRP, t)
+             for t in (rt_constants.TYPE_FK, rt_constants.TYPE_IK)}
+    prefixes = tuple(f'{t}_' for t in (rt_constants.TYPE_FK, rt_constants.TYPE_IK,
+                                       rt_constants.TYPE_FX))
+    move_out([c for c in children(root_grp)
+              if c.split('|')[-1] not in made
+              and not c.split('|')[-1].startswith(prefixes)])
+
+    def inside():
+        return [j for j in (cmds.ls(joint_ids, l=True) if joint_ids else [])
+                if j.startswith(f'{root_grp}|')]
+
+    # Top joints only: the rest of a chain comes out with its first
+    kept = inside()
+    move_out([j for j in kept if j.rpartition('|')[0] not in kept])
+    return moved, stuck + [j for j in inside() if j not in stuck]
 
 
 # Node types the leftover sweep is allowed to delete. Utility, matrix and

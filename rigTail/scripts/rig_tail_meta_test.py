@@ -16,6 +16,7 @@ Usage:
     rt_meta_test.test_manifest_contents()         # counts, modes, switch plug
     rt_meta_test.test_rebuild_refresh()           # light rebuild reuses, count change re-lists
     rt_meta_test.test_remove_rig()                # Remove Rig takes the manifest too
+    rt_meta_test.test_remove_keeps_skeleton()     # nor moves or deletes the BN joints
     rt_meta_test.test_dashboard_routing()         # mode plug follows the override flag
     rt_meta_test.test_referenced_namespaces()     # two references, found apart
     rt_meta_test.test_reference_isolation()       # no rig node escapes its namespace
@@ -145,6 +146,56 @@ def test_remove_rig(force=False):
         left = rt_cleanup.rig_leftovers(['C_tail'])
         c.check('rig_leftovers reports none', not left['manifest'],
                 str(left['manifest']))
+    return c.result()
+
+
+def test_remove_keeps_skeleton(force=False):
+    '''
+    Remove Rig leaves the BN joints at rest: in a session that never built
+    the rig, with or without a manifest, and with the chains directly under
+    the root or under a skeleton group.
+    '''
+    import rig_tail_cleanup as rt_cleanup
+    c = _Checks('REMOVE RIG KEEPS THE SKELETON')
+    parts = ('A_tail', 'B_tail')
+    joints = [f'BN_{p}_{i:02d}_jnt' for p in parts for i in range(11)]
+    caches = ('JOINTS_BN', 'JOINTS_FK', 'JOINTS_IK', 'JOINTS_FX')
+
+    def positions():
+        return [cmds.xform(j, q=True, ws=True, t=True) for j in joints]
+
+    rt_fixture.guard_unsaved(force)
+    for grouped in (True, False):
+        for fresh in (False, True):
+            for manifest in (True, False):
+                label = (f'{"skeleton group" if grouped else "root"}, '
+                         f'{"new" if fresh else "same"} session, '
+                         f'{"with" if manifest else "no"} manifest')
+                with rt_fixture.isolated_constants():
+                    cmds.file(new=True, force=True)
+                    roots = [rt_fixture._make_chain(p, 12) for p in parts]
+                    if grouped:
+                        roots = cmds.group(roots, n='skeleton')
+                    cmds.group(roots, n=rt_fixture.FIXTURE_ROOT)
+                    rest = positions()
+                    rt_fixture.build_fixture(parts, new_scene=False)
+                    if fresh:
+                        for name in caches:
+                            getattr(rt_constants, name).clear()
+                    if not manifest:
+                        for part in parts:
+                            rt_meta.remove_manifest(part)
+                    rt_cleanup.remove_rig()
+                    lost = [j for j in joints if not cmds.objExists(j)]
+                    if not c.check(f'joints kept: {label}', not lost,
+                                   f'{len(lost)} deleted' if lost else ''):
+                        continue
+                    moved = max(abs(a - b) for p, q in zip(rest, positions())
+                                for a, b in zip(p, q))
+                    c.check(f'at rest: {label}', moved < 1e-3, f'{moved:.4f}')
+                    extra = cmds.ls('FK_*', 'IK_*', type='joint')
+                    c.check(f'FK and IK joints gone: {label}', not extra,
+                            str(extra[:4]) if extra else '')
     return c.result()
 
 
@@ -382,6 +433,7 @@ def run_all(force=False):
         'contents': test_manifest_contents(True),
         'rebuild': test_rebuild_refresh(True),
         'remove': test_remove_rig(True),
+        'skeleton': test_remove_keeps_skeleton(True),
         'dashboard': test_dashboard_routing(True),
         'references': test_referenced_namespaces(True),
         'isolation': test_reference_isolation(True),
