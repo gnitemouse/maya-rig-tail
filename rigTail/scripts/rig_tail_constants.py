@@ -60,7 +60,7 @@ RIGPARTS = ['L_fintail', 'R_fintail', 'C_fintail',
 #
 # Roster-level work still covers every part, excluded or not: the cog keeps
 # an IKFK switch and a dashboard override flag per tail, and cleanup only
-# treats a dashboard node as stale when its part left RIGPARTS entirely.
+# treats a dashboard node as stale when its part is neither listed nor built.
 #
 # The entry points that name their parts outright (rig_tail_single,
 # rig_tail_selected) lift the exclusion on what they were asked to build,

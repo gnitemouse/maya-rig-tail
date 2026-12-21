@@ -381,16 +381,33 @@ def _source(plug):
 
 # CLEANUP ==============================================================
 
+def _standing_conditions(standing):
+    '''
+    The override conditions the standing parts read, but for the pre-v1.1
+    IKFK ones, which retire_all_ikfk replaces.
+    '''
+    suffix = f'_override_{rt_constants.COND}'
+    retired = f'_ikfk{suffix}'
+    conditions = [n for n in cmds.ls(f'*{suffix}', type='condition') or []
+                  if not n.endswith(retired)]
+    owner = rt_naming.part_owner(set(rt_constants.RIGPARTS) | set(standing))
+    return {n for n in conditions if owner(n) in standing}
+
+
 def cleanup_ctrlall(fk, ik):
     '''
     Remove dashboard leftovers before a rebuild; called from
     cleanup_rig every build. When the dashboard is off (option
     unchecked, or RIGPARTS dropped below 2) every dashboard attribute
     and condition node goes. When it is on, only stale pieces go:
-    conditions/attrs of parts no longer in RIGPARTS, or of attributes
-    whose effect/build gates turned off. Live pieces are kept so ALL
+    conditions/attrs of parts no longer built, or of attributes whose
+    effect/build gates turned off. Live pieces are kept so ALL
     TAILS values and per-tail Inherit choices survive the rebuild; the
     connect phase re-adds and re-wires them idempotently.
+
+    A part this build leaves standing (rt_cache.standing_parts) reads its
+    dials through its conditions, so those stay whatever the settings are,
+    with the flag and the ALL TAILS values they read.
 
     Nodes are removed with rt_maya.remove (disconnect first), so a
     condition still referenced by an FX expression cannot cascade the
@@ -406,14 +423,17 @@ def cleanup_ctrlall(fk, ik):
     logger.debug(f'Cleanup main controller dashboard (active={act})')
     cog_ctrl = rt_naming.fstr('', rt_constants.COG_CTRL)
     rebuilt = set(rt_cache.active_parts())
+    standing = rt_cache.standing_parts()
     retire_all_ikfk(cog_ctrl, rebuilt)
 
-    # Condition nodes: keep only the set the current build will rewire
-    expected_nodes = set()
+    # Condition nodes: keep the set the current build will rewire, and the
+    # ones a standing part reads
+    standing_nodes = _standing_conditions(standing)
+    expected_nodes = set(standing_nodes)
     if act:
         attrs = [attr for attr, _ in routed_attr_specs(fk, ik)]
-        expected_nodes = {condition_node(rigname, attr)
-                          for rigname in rt_constants.RIGPARTS for attr in attrs}
+        expected_nodes |= {condition_node(rigname, attr)
+                           for rigname in rt_constants.RIGPARTS for attr in attrs}
     # One disconnect pass and one delete for every stale condition
     # (rt_maya.remove_nodes keeps remove()'s disconnect-before-delete rule,
     # so a condition still referenced by an FX expression cannot cascade)
@@ -427,10 +447,10 @@ def cleanup_ctrlall(fk, ik):
     # everything goes; when it is on, only the stale divider from the
     # old naming goes ('override_divider' now labels the cog section,
     # controls carry 'override_all_divider').
-    # Every control carries the flag, not just the basectrl, and an
-    # excluded part is not torn down and rebuilt - so the controls are
-    # found by asking which of them holds the attribute rather than by
-    # rebuilding the name of each set.
+    # Every control carries the flag, not just the basectrl, so the
+    # controls are found by asking which of them holds the attribute rather
+    # than by rebuilding the name of each set. Only the parts being rebuilt:
+    # a standing part's controls keep theirs.
     for control in cmds.ls(f'*_{rt_constants.CTRL}', type='transform') or []:
         # The cog matches the pattern and holds the masters, and
         # 'override_divider' is its own INHERIT divider: swept from it, the
@@ -442,7 +462,7 @@ def cleanup_ctrlall(fk, ik):
         # Which tail's flag this control carries is what identifies it,
         # so a control named outside the templates is still swept
         flags = {rt_naming.fstr(rigname, rt_constants.OVERRIDE)
-                 for rigname in rt_constants.RIGPARTS} & held
+                 for rigname in rebuilt} & held
         if not flags:
             continue
         stale = {rt_constants.OVERRIDE_DIVIDER[0]}
@@ -465,9 +485,17 @@ def cleanup_ctrlall(fk, ik):
                            rt_constants.OVERRIDE_DIVIDER[0]}
         for rigname in rt_constants.RIGPARTS:
             expected_attrs.add(rt_naming.fstr(rigname, rt_constants.OVERRIDE))
-    # An excluded part's resolved driver feeds its untouched mode network
+    for node in standing_nodes:
+        for term in ('firstTerm', 'colorIfFalseR'):
+            source = _source(f'{node}.{term}')
+            if source:
+                expected_attrs.add(source.split('.', 1)[1])
+    if standing_nodes:
+        expected_attrs |= {rt_constants.ALL_DIVIDER[0],
+                           rt_constants.OVERRIDE_DIVIDER[0]}
+    # A standing part's resolved driver feeds its untouched mode network
     # (retire_all_ikfk), with or without the dashboard
-    for rigname in set(rt_constants.RIGPARTS) - rebuilt:
+    for rigname in standing:
         expected_attrs.add(rt_naming.fstr(rigname, rt_constants.IKFK_RESOLVED))
     for attr in cmds.listAttr(cog_ctrl, ud=1) or []:
         dashboard = (attr.startswith(rt_constants.ALL_PREFIX)

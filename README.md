@@ -280,7 +280,9 @@ one side from the other.
   modifying the scene, which matters because a real run also re-baselines
   the bound geometry.
 - **Edit Rig Parts** splits the roster into Include and Exclude, and the
-  build honours the same split, so one roster covers both phases.
+  build honours the same split, so one roster covers both phases. **Remove**
+  on a part that is already built deletes its rig right away, after asking,
+  and leaves its skeleton at the rest pose with the geometry bound.
 
 ## Joint Chain Builder
 

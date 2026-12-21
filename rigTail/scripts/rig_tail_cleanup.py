@@ -18,6 +18,7 @@ and the joint helpers detect or (re)build the BN/FK/IK chains for RIGPARTS.
 Functions:
     cleanup_rig: entry point; per part choose full vs light teardown
     remove_shared_nodes: delete an older build's shared nodes
+    removal_scope: the parts a removal takes, and the built parts it leaves
     remove_rig: strip the rig back to bare skeleton + geometry
     unique_path: resolve a name to one unambiguous full DAG path
     _rescue_from_root: move skeleton/geometry out before deleting the root
@@ -27,7 +28,7 @@ Functions:
     cleanup_connections: light teardown, break connections only
     cleanup_anim_effects: remove one part's FX expression/node network
     cleanup_disabled_effects: remove the networks of the effects now off
-    excluded_sdk_curves: SDK curves the scene-wide sweep must spare
+    standing_sdk_curves: SDK curves the scene-wide sweep must spare
     cleanup_dangling_unit_conversions: sweep orphaned conversion nodes
     cleanup_dangling_curveinfo: sweep curveInfo nodes with no input curve
     restore_fk_joint_chain: unwrap FK SDK stack back to a flat chain
@@ -263,8 +264,9 @@ def cleanup_rig(fk, ik):
     scan of utility nodes, which every part filters for its own names, and
     the conversion sweep, held deferred until the end.
 
-    An EXCLUDED part is not torn down at all, so nothing scene-wide here may
-    take its nodes either - see excluded_sdk_curves, which is why the
+    A STANDING part (rt_cache.standing_parts: excluded, or built and no
+    longer listed) is not torn down at all, so nothing scene-wide here may
+    take its nodes either - see standing_sdk_curves, which is why the
     scene-wide animCurve delete is filtered.
 
     Arguments
@@ -288,12 +290,12 @@ def cleanup_rig(fk, ik):
     structure_changed = rt_cache.validate_cache_structure(fk, ik)
 
     # Every SDK animCurve in one delete - a rebuild has hundreds - except
-    # those belonging to excluded parts, which are not rebuilt and would lose
+    # those belonging to standing parts, which are not rebuilt and would lose
     # their variable-FK falloff and mode switching for good.
     logger.trace(f"Cleaning up SDK curves")
     with rt_maya.timed('cleanup.sdk_curves'):
         anim_curves = cmds.ls(type=['animCurveUU', 'animCurveUL', 'animCurveUA', 'animCurveTT'])
-        keep = excluded_sdk_curves(anim_curves)
+        keep = standing_sdk_curves(anim_curves)
         anim_curves = [c for c in anim_curves if c not in keep]
         if anim_curves:
             cmds.delete(anim_curves)
@@ -347,11 +349,8 @@ def remove_shared_nodes(parts):
     the build to make unshared ones in their place. Everything here is a
     node the build creates when missing, as it does on a new scene.
 
-    A node belongs to a part when it carries the part's name as a whole
-    underscore-delimited run, which also leaves out Maya's own shared
-    defaults. A part whose name sits inside another's (tail, C_tail) may
-    take the other's nodes as well, which only costs the other a full
-    rebuild of its own.
+    A node belongs to the part its name carries (rt_naming.part_owner),
+    which also leaves out Maya's own shared defaults.
 
     Arguments
         parts (list): Rig part names
@@ -363,9 +362,9 @@ def remove_shared_nodes(parts):
     if not shared:
         return set()
     legacy = set()
+    owner = _scene_part_owner(parts)
     for rigname in parts:
-        token = re.compile(rf'(^|_){re.escape(rigname)}(_|$)')
-        nodes = [n for n in shared if token.search(n) and cmds.objExists(n)]
+        nodes = [n for n in shared if owner(n) == rigname and cmds.objExists(n)]
         if nodes:
             logger.info(f'{rigname}: replacing {len(nodes)} shared nodes '
                         f'from an older build with a full rebuild')
@@ -380,31 +379,100 @@ def remove_shared_nodes(parts):
     return legacy
 
 
-def remove_rig():
+def _scene_part_owner(parts):
+    '''rt_naming.part_owner over these parts, the roster and what is built.'''
+    return rt_naming.part_owner(set(parts) | set(rt_constants.RIGPARTS)
+                                | set(rt_cache.built_parts()))
+
+
+def removal_scope(parts=None):
+    '''
+    What a removal takes and what it leaves.
+
+    Arguments
+        parts (list): Rig parts to remove; None for what Remove Rig takes,
+            the included parts and any built part RIGPARTS no longer lists
+
+    Return
+        tuple: (parts to remove, built parts left standing). With none left
+            standing the rig hierarchy goes too.
+    '''
+    built = rt_cache.built_parts()
+    if parts is None:
+        parts = rt_cache.active_parts() + [
+            p for p in built if p not in rt_constants.RIGPARTS]
+    return list(parts), [p for p in built if p not in parts]
+
+
+def _load_joints(parts):
+    '''
+    Fill the joint caches of the parts about to be removed. The session may
+    never have built them, and without its joint list a part's skeleton
+    collapses with the network that poses it.
+
+    The manifest answers first, being what the build used; then the cache,
+    if its joints are all there; then the scene.
+    '''
+    manifests = {rig.rigname: rig for rig in rt_meta.find_rigs('')
+                 if rig.rigname in parts}
+    find_start = None
+    for rigname in parts:
+        for cache in (rt_constants.JOINTS_BN, rt_constants.JOINTS_FK,
+                      rt_constants.JOINTS_IK):
+            if not all(cmds.objExists(j) for j in cache.get(rigname, [])):
+                del cache[rigname]
+        if rigname in manifests and manifests[rigname].bn_joints:
+            rt_constants.JOINTS_BN[rigname] = manifests[rigname].bn_joints
+        elif not rt_constants.JOINTS_BN.get(rigname):
+            find_start = find_start or _bn_start_finder()
+            start = find_start(rigname)
+            chain = rt_joint.get_joint_chain(start) if start else None
+            if chain:
+                rt_constants.JOINTS_BN[rigname] = chain
+        detect_joints_fk_ik(rigname)
+
+
+def _remove_cog_attributes(parts):
+    '''Take the switches and Inherit flags of parts that left off the cog, keys too.'''
+    cog_ctrl = rt_naming.fstr('', rt_constants.COG_CTRL)
+    if not cmds.objExists(cog_ctrl):
+        return
+    for rigname in parts:
+        for template in (rt_constants.IKFK_RESOLVED, rt_constants.OVERRIDE,
+                         rt_constants.IKFK):
+            attr = rt_naming.fstr(rigname, template)
+            if cmds.attributeQuery(attr, n=cog_ctrl, ex=True):
+                rt_meta.clear_channel(f'{cog_ctrl}.{attr}')
+                rt_maya.remove_attribute(cog_ctrl, attr)
+
+
+def remove_rig(parts=None):
     '''
     Strip the rig back to bare skeleton + geometry: the reverse of a
     build, for handing a scene on or starting over. Destructive and NOT
     an undo - animation on the controls goes with the controls, and the
     pre-build scene is not otherwise restored.
 
-    Kept: BN joints (posed as they are now, as plain joints) and all
+    Kept: BN joints (at their rest pose, as plain joints) and all
     geometry, still bound to them. Removed: controls, curves, clusters,
     ikHandles, FX and utility networks, the duplicated FK/IK chains, and
     the whole rig group hierarchy including root and cog.
 
-    Scoped to the INCLUDED rig parts (rig_tail_cache.active_parts), the
-    same roster the builder works on. An excluded part is one the build
-    leaves alone, so a removal takes nothing of it either. When anything is
-    excluded this is a PARTIAL removal and the rig hierarchy STAYS - the
-    excluded parts' controls and joints live inside it.
+    With no parts given it takes the included rig parts and any built part
+    RIGPARTS no longer lists. An excluded part is one the build leaves
+    alone, so a removal takes nothing of it either. Parts given by name also
+    leave the roster: RIGPARTS, RIGPARTS_EXCLUDE and the cog.
+
+    While any other part is still built this is a PARTIAL removal and the
+    rig hierarchy STAYS - that part's controls and joints live inside it.
 
     Order matters, and each step exists for a reason:
 
-    1. Capture every BN joint's world matrix FIRST, while the build's
-       drivers are still live. The build zeroes BN local TRS and drives
-       the pose through offsetParentMatrix (rig_tail_matrix), so deleting
-       that network without capturing first collapses the skeleton onto
-       its parents.
+    1. Load the joint lists (_load_joints), then capture every BN joint's
+       world matrix, while the build's drivers are still live. The build
+       zeroes BN local TRS and drives the pose through offsetParentMatrix
+       (rig_tail_matrix), so deleting that network without capturing first
+       collapses the skeleton onto its parents.
     2. Full per-part teardown (cleanup_rigname), then delete the FK/IK
        duplicate chains, which teardown unwraps but does not remove.
     3. Turn each BN joint back into a plain joint at its captured matrix -
@@ -413,11 +481,11 @@ def remove_rig():
        worldMatrix -> skinCluster geometry bind survives and the mesh
        keeps deforming (same rule as cleanup_rigname and
        rig_tail_setup._apply_frames).
-    4. Move skeleton and geometry out of the rig hierarchy BEFORE deleting
-       the root group, or Maya deletes them along with it. A node that
-       could NOT be moved out aborts the deletion rather than being taken
-       down with the group: leaving a root group standing costs less than
-       losing the geometry inside it.
+    4. Move skeleton, geometry and anything else the build did not make out
+       of the rig hierarchy BEFORE deleting the root group, or Maya deletes
+       them along with it. A node that could NOT be moved out aborts the
+       deletion rather than being taken down with the group: leaving a root
+       group standing costs less than losing the geometry inside it.
     5. Sweep the DG leftovers the per-part teardown does not reach:
        orphaned set-driven-key curves (cleanup_rig deletes those in one
        scene-wide call, which this is not) and any utility/anim node still
@@ -433,6 +501,10 @@ def remove_rig():
     ambiguous name with 'More than one object matches name', which would
     abort the whole removal.
 
+    Arguments
+        parts (list): Rig parts to remove and take off the roster; None for
+            the roster-wide removal (see removal_scope)
+
     Return
         bool: True if a rig was found and removed
     '''
@@ -442,16 +514,12 @@ def remove_rig():
     rt_connect.clear_control_cache()
     root_grp = unique_path(find_existing_root_grp()
                            or rt_naming.fstr('', rt_constants.ROOT_GRP))
-    # Only the INCLUDED parts, the same roster the build works on
-    # (rig_tail_cache.active_parts): an excluded part is one the builder
-    # leaves alone, and removing what it never built is not this action's
-    # job. With anything excluded this becomes a PARTIAL removal - see
-    # step 4, which then has to leave the hierarchy standing.
-    parts = rt_cache.active_parts()
-    kept = [p for p in rt_constants.RIGPARTS if p not in parts]
+    named = parts is not None
+    parts, kept = removal_scope(parts)
+    leaving = [p for p in parts if named or p not in rt_constants.RIGPARTS]
     if kept:
-        logger.info(f'Removing {len(parts)} included part(s); leaving '
-                    f'{len(kept)} excluded part(s) built: {", ".join(kept)}')
+        logger.info(f'Removing {len(parts)} part(s); leaving '
+                    f'{len(kept)} built: {", ".join(kept)}')
     if not parts:
         logger.warning('Every rig part is excluded; nothing to remove')
         return False
@@ -459,12 +527,15 @@ def remove_rig():
     # 1. Capture the skeleton while the rig still drives it (see
     # capture_bn_poses: rest where it is stored, live otherwise), keyed by
     # full path so step 3 cannot re-resolve to a different node
+    _load_joints(parts)
     poses = capture_bn_poses(parts)
     bn_paths = {rigname: [p for p in
                           (unique_path(j)
                            for j in rt_constants.JOINTS_BN.get(rigname, []))
                           if p]
                 for rigname in parts}
+    # By UUID: step 4 moves the joints, which changes their paths
+    joint_ids = cmds.ls(list(poses), uuid=True) if poses else []
     logger.debug(f'Captured {len(poses)} BN joint poses')
 
     # 2. Tear down each part, then the duplicated chains. One conversion
@@ -492,24 +563,25 @@ def remove_rig():
     # Leave the skeleton keyable and visible, as the Setup phase does.
     # Outside the part loop: it walks the whole BN cache on every call, so
     # calling it per part re-did the same work once per rig part. Scoped to
-    # the parts being removed - an excluded part's joints are still driven
-    # by its rig and must stay non-keyable.
+    # the parts being removed - a kept part's joints are still driven by its
+    # rig and must stay non-keyable.
     rt_maya.finalize_joint_channels(
         True, visibility=1,
         joint_dicts=[{p: rt_constants.JOINTS_BN[p] for p in parts
                       if p in rt_constants.JOINTS_BN}])
 
     # 4. Rescue skeleton and geometry, then drop the hierarchy - but only
-    # when the WHOLE roster went. With parts excluded, their rig is still
-    # live and lives in this hierarchy: their controls hang under the root
-    # group, their joints under the skeleton group, so deleting it would
-    # take the rig this action was told to leave alone.
+    # when nothing built remains. A kept part is live in this hierarchy: its
+    # controls hang under the root group, its joints under the skeleton
+    # group, so deleting it would take the rig this action was told to leave
+    # alone.
     removed = False
     if kept:
-        logger.debug(f"Kept '{root_grp}': excluded parts are still built")
+        logger.debug(f"Kept '{root_grp}': other parts are still built")
+        _remove_cog_attributes(leaving)
         removed = True
     elif root_grp and cmds.objExists(root_grp):
-        rescued, stuck = _rescue_from_root(root_grp)
+        rescued, stuck = _rescue_from_root(root_grp, joint_ids)
         logger.debug(f"Moved {rescued} node(s) out of '{root_grp}'")
         if stuck:
             abort_build(logger,
@@ -538,8 +610,14 @@ def remove_rig():
         for jdict in (rt_constants.JOINTS_FK, rt_constants.JOINTS_IK, rt_constants.JOINTS_FX):
             jdict.pop(rigname, None)
         (rt_constants.LAST_BUILD.get('joints_pos') or {}).pop(rigname, None)
+    for rigname in leaving:
+        rt_constants.JOINTS_BN.pop(rigname, None)
+    rt_constants.RIGPARTS = [p for p in rt_constants.RIGPARTS
+                             if p not in leaving]
+    rt_constants.RIGPARTS_EXCLUDE = [
+        p for p in rt_constants.RIGPARTS_EXCLUDE or [] if p not in leaving]
     if kept:
-        # A partial removal: the excluded parts are still built, so their
+        # A partial removal: the kept parts are still built, so their
         # build record has to survive or the next build would treat them as
         # new and rebuild what it was told to leave alone
         rt_constants.LAST_BUILD['rigparts'] = [
@@ -556,7 +634,11 @@ def remove_rig():
             'build_mode': None,
         })
 
-    logger.info(f'Remove Rig complete ({len(poses)} skeleton joints kept)')
+    standing = len(cmds.ls(joint_ids) or []) if joint_ids else 0
+    if standing < len(joint_ids):
+        logger.warning(f'Remove Rig: {len(joint_ids) - standing} of '
+                       f'{len(joint_ids)} skeleton joints were deleted')
+    logger.info(f'Remove Rig complete ({standing} skeleton joints kept)')
     return removed
 
 
@@ -734,7 +816,7 @@ def unique_path(node):
     return rt_maya.unique_path(node)
 
 
-def _rescue_from_root(root_grp):
+def _rescue_from_root(root_grp, joint_ids=()):
     '''
     Move the skeleton and geometry out of the rig hierarchy to the scene
     root, so deleting the rig root group cannot take them with it.
@@ -742,7 +824,10 @@ def _rescue_from_root(root_grp):
     Everything directly under the geometry and skeleton groups is moved,
     rather than only the cached BN chains: a scene usually holds meshes
     and joints the rig never touched (other parts of the character), and
-    they were parented in by setup_rig just the same.
+    they were parented in by setup_rig just the same. Then everything else
+    directly under the root that the build did not make, since the root can
+    be a group the scene already had (set_root), and last any chain being
+    kept that hangs elsewhere in the hierarchy.
 
     Children are addressed by full path (see unique_path): a mesh named the
     same as a node elsewhere in the scene cannot be reparented by its short
@@ -751,28 +836,55 @@ def _rescue_from_root(root_grp):
 
     Arguments
         root_grp (str): The rig root group about to be deleted
+        joint_ids (list): UUIDs of the BN joints that must outlive it
 
     Return
         tuple: (nodes moved out, list of nodes that could not be moved)
     '''
     moved = 0
     stuck = []
-    for template in (rt_constants.GEOMETRY_GRP, rt_constants.SKELETON_GRP):
-        grp = unique_path(rt_naming.fstr('', template))
-        if not grp:
-            continue
-        for child in cmds.listRelatives(grp, c=True, typ='transform',
-                                        f=True) or []:
+
+    def children(grp):
+        return cmds.listRelatives(grp, c=True, typ='transform', f=True) or []
+
+    def move_out(nodes):
+        nonlocal moved
+        for node in nodes:
             try:
-                cmds.parent(child, world=True)
+                cmds.parent(node, world=True)
                 moved += 1
             except Exception as e:
                 # Every exception type: Maya reports an ambiguous name as
                 # ValueError from some commands and RuntimeError from others
-                logger.warning(f"Could not move '{child}' out of "
-                               f"'{grp}': {e}")
-                stuck.append(child)
-    return moved, stuck
+                logger.warning(f"Could not move '{node}' out of "
+                               f"'{root_grp}': {e}")
+                stuck.append(node)
+
+    for template in (rt_constants.GEOMETRY_GRP, rt_constants.SKELETON_GRP):
+        grp = unique_path(rt_naming.fstr('', template))
+        if grp:
+            move_out(children(grp))
+
+    made = {rt_naming.fstr('', t) for t in (
+        rt_constants.GEOMETRY_GRP, rt_constants.CONTROL_GRP,
+        rt_constants.SKELETON_GRP, rt_constants.RIG_SYSTEMS_GRP,
+        rt_constants.CLUSTERS_GRP, rt_constants.ROOT_CTRL)}
+    made |= {rt_naming.fstr('', rt_constants.SKELETON_GRP, t)
+             for t in (rt_constants.TYPE_FK, rt_constants.TYPE_IK)}
+    prefixes = tuple(f'{t}_' for t in (rt_constants.TYPE_FK, rt_constants.TYPE_IK,
+                                       rt_constants.TYPE_FX))
+    move_out([c for c in children(root_grp)
+              if c.split('|')[-1] not in made
+              and not c.split('|')[-1].startswith(prefixes)])
+
+    def inside():
+        return [j for j in (cmds.ls(joint_ids, l=True) if joint_ids else [])
+                if j.startswith(f'{root_grp}|')]
+
+    # Top joints only: the rest of a chain comes out with its first
+    kept = inside()
+    move_out([j for j in kept if j.rpartition('|')[0] not in kept])
+    return moved, stuck + [j for j in inside() if j not in stuck]
 
 
 # Node types the leftover sweep is allowed to delete. Utility, matrix and
@@ -783,7 +895,7 @@ _SWEEP_TYPES = [
     'condition', 'multiplyDivide', 'plusMinusAverage', 'multDoubleLinear',
     'addDoubleLinear', 'pointMatrixMult', 'blendTwoAttr', 'blendColors',
     'clamp', 'setRange', 'choice', 'curveInfo', 'pointOnCurveInfo',
-    'remapValue', 'reverse', 'expression', 'composeMatrix',
+    'remapValue', 'reverse', 'expression', 'composeMatrix', 'blendMatrix',
     'decomposeMatrix', 'multMatrix', 'inverseMatrix', 'addMatrix',
     'wtAddMatrix', 'pickMatrix', 'aimMatrix', 'quatToEuler', 'eulerToQuat',
     'angleBetween', 'distanceBetween', 'cluster', 'ikHandle', 'ikEffector',
@@ -835,11 +947,10 @@ def _sweep_rig_leftovers(parts, delete=True):
     cleanup_rig only removes in its own scene-wide call - so a removal that
     relied on the patterns alone left them in the scene as orphans.
 
-    A node is swept when its name carries a rig part's name as a whole
-    token ('tail' matches 'FK_tail_02_condition', never 'detail') AND its
-    type is in _SWEEP_TYPES. Type is the safety net: the skeleton, the
-    meshes and their skinClusters share those names and none of their types
-    are sweepable.
+    A node is swept when it belongs to one of the parts by name
+    (rt_naming.part_owner) AND its type is in _SWEEP_TYPES. Type is the
+    safety net: the skeleton, the meshes and their skinClusters share those
+    names and none of their types are sweepable.
 
     Arguments
         parts (list): Rig part names being removed
@@ -850,13 +961,8 @@ def _sweep_rig_leftovers(parts, delete=True):
     '''
     if not parts:
         return 0 if delete else []
-    tokens = [re.compile(rf'(?<![A-Za-z0-9]){re.escape(p)}(?![A-Za-z0-9])')
-              for p in parts]
-    found = []
-    for node in _ls_types(_SWEEP_TYPES) or []:
-        leaf = node.split('|')[-1]
-        if any(t.search(leaf) for t in tokens):
-            found.append(node)
+    owner = _scene_part_owner(parts)
+    found = [n for n in _ls_types(_SWEEP_TYPES) if owner(n) in parts]
     if not delete:
         return found
     # Expressions first, then everything else, in two batched passes (see
@@ -1293,23 +1399,18 @@ def cleanup_anim_effects(rigname, fk, ik):
 
     cleanup_dangling_unit_conversions()
 
-def excluded_sdk_curves(anim_curves):
+def standing_sdk_curves(anim_curves):
     '''
-    The SDK animCurves that belong to excluded rig parts, so cleanup_rig's
-    one-call sweep can spare them.
+    The SDK animCurves that belong to standing rig parts
+    (rt_cache.standing_parts), so cleanup_rig's one-call sweep can spare them.
 
     A curve is claimed by the part its DRIVEN node belongs to: that node
     is always part-local (an FK SDK group, a spline group's visibility),
     whereas the driver side is often the shared cog. skipConversionNodes
     steps over the unitConversion that Maya inserts on angle-unit SDKs, so
-    the real driven node is read, not 'unitConversion57'. Curves that drive
-    nothing are left out - they are orphans the sweep should take.
-
-    Matching is by whole name token, so excluding 'tail' does not also
-    spare 'detail'. A node is matched against the WHOLE roster and claimed
-    by the longest name that fits, so a roster holding both 'tail' and
-    'C_tail' still reads 'FK_C_tail_00_01_sdk' as C_tail's - matching the
-    excluded names alone would let the shorter name claim it.
+    the real driven node is read, not 'unitConversion57'. A curve that
+    drives nothing goes by its own name: the wave's sine curve is a template
+    the build only copies from.
 
     Arguments
         anim_curves (list): Candidate SDK animCurves from the scene
@@ -1317,25 +1418,19 @@ def excluded_sdk_curves(anim_curves):
     Return
         set: Curves to keep.
     '''
-    excluded = set(rt_cache.excluded_parts())
-    if not excluded or not anim_curves:
+    standing = set(rt_cache.standing_parts())
+    if not standing or not anim_curves:
         return set()
 
-    # Longest first: the first pattern that hits is the owning part
-    tokens = [(p, re.compile(rf'(?<![A-Za-z0-9]){re.escape(p)}(?![A-Za-z0-9])'))
-              for p in sorted(rt_constants.RIGPARTS, key=len, reverse=True)]
+    owner = _scene_part_owner(standing)
     keep = set()
     for crv in anim_curves:
         driven = cmds.listConnections(crv, s=False, d=True, scn=True) or []
-        for node in driven:
-            short = node.split('|')[-1]
-            owner = next((p for p, t in tokens if t.search(short)), None)
-            if owner in excluded:
-                keep.add(crv)
-                break
+        if any(owner(node) in standing for node in driven or [crv]):
+            keep.add(crv)
     if keep:
-        logger.debug(f'Keeping {len(keep)} SDK curves for excluded parts: '
-                     f'{", ".join(sorted(excluded))}')
+        logger.debug(f'Keeping {len(keep)} SDK curves for standing parts: '
+                     f'{", ".join(sorted(standing))}')
     return keep
 
 def cleanup_dangling_unit_conversions():

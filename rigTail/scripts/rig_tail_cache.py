@@ -28,6 +28,9 @@ Functions:
     active_parts: Parts the run acts on (RIGPARTS minus RIGPARTS_EXCLUDE)
     excluded_parts: Parts held back from this run
     include_parts: Lift the exclusion on explicitly named parts
+    is_built: Whether the scene holds a built rig for a part
+    built_parts: Every rig part built in the scene, listed or not
+    standing_parts: Parts a build must leave as they are
     scene_order: Rig parts in the order the cog's switches list them
     place_index / add_part / order_parts: add parts to the roster without
         moving the parts already in it
@@ -141,6 +144,49 @@ def is_built(name):
     return cmds.objExists(rt_naming.fstr(name, rt_constants.BASECTRL))
 
 
+def built_parts():
+    """
+    Every rig part with a built rig in the scene, whether or not RIGPARTS
+    lists it.
+
+    An unlisted part is recognized by its manifest or, on a rig built
+    before there was one, by a base control carrying the TWIST divider every
+    build gives it. The name alone is not enough: an autorigger's control can
+    be named like a base control.
+
+    Return:
+        list: the listed parts in RIGPARTS order, then the rest by name
+    """
+    import rig_tail_meta as rt_meta
+    import rig_tail_naming as rt_naming
+    try:
+        found = {rig.rigname for rig in rt_meta.find_rigs('')}
+    except ValueError as err:
+        # A manifest from a newer version: go by the base controls
+        logger.warning(str(err))
+        found = set()
+    before, after = rt_naming.fstr('*', rt_constants.BASECTRL).split('*')
+    for ctrl in cmds.ls(f'{before}*{after}', type='transform') or []:
+        if cmds.attributeQuery(rt_constants.TWIST_DIVIDER[0], n=ctrl, ex=True):
+            leaf = ctrl.split('|')[-1]
+            found.add(leaf[len(before):len(leaf) - len(after)])
+    listed = [p for p in rt_constants.RIGPARTS if p in found or is_built(p)]
+    return listed + sorted(found - set(listed))
+
+
+def standing_parts():
+    """
+    The rig parts a build leaves as they are: the excluded ones, and any
+    built part RIGPARTS does not list. Nothing scene-wide in a build may
+    take what belongs to them.
+
+    Return:
+        list: rig part names
+    """
+    return excluded_parts() + [p for p in built_parts()
+                               if p not in rt_constants.RIGPARTS]
+
+
 def place_index(roster, name, anchor=None, scene=None):
     """
     Where a rig part joins a roster without moving any part already in it.
@@ -207,17 +253,23 @@ def order_parts(names):
 
 def validate_cache():
     """
-    Clear the cache when RIGPARTS or ROOT differ from the LAST_BUILD
-    state, since neither cached joints nor cached controls survive a
-    change to which parts are built or where they live.
+    Bring the cache in step when RIGPARTS or ROOT differ from the
+    LAST_BUILD state.
+
+    A part that left RIGPARTS keeps its joint lists while its rig stands:
+    Remove Rig restores its skeleton from them. A part that joined is rebuilt
+    in full, since the build settings may have changed while it was away.
     """
     # Check if RIGPARTS changed
     if set(rt_constants.RIGPARTS) != set(rt_constants.LAST_BUILD['rigparts']):
         removed = set(rt_constants.LAST_BUILD['rigparts']) - set(rt_constants.RIGPARTS)
         added = set(rt_constants.RIGPARTS) - set(rt_constants.LAST_BUILD['rigparts'])
 
-        # Clear data for removed rigparts
+        for rigname in added:
+            rt_constants.LAST_BUILD['joints_pos'].pop(rigname, None)
         for rigname in removed:
+            if is_built(rigname):
+                continue
             rt_constants.JOINTS_FK.pop(rigname, None)
             rt_constants.JOINTS_IK.pop(rigname, None)
             rt_constants.JOINTS_BN.pop(rigname, None)

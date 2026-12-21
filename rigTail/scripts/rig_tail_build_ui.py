@@ -420,7 +420,7 @@ class RigTailUI(QtWidgets.QDialog):
         self.btn_force = QtWidgets.QPushButton('Force Rebuild')
         self.btn_build = QtWidgets.QPushButton('Build Rig')
         self.btn_remove.setToolTip(
-            'Delete the whole rig, leaving only the posed skeleton and '
+            'Delete the rig, leaving only the skeleton at its rest pose and '
             'the geometry still bound to it. Not an undo: asks first.')
         self.btn_force.setToolTip(
             'Rebuild everything from scratch, ignoring the cache that '
@@ -995,8 +995,8 @@ class RigTailUI(QtWidgets.QDialog):
 
         Confirms first: this deletes controls and their animation, and
         Maya's undo is not a reliable way back from a teardown this
-        large. The scene is left with the posed BN skeleton and the
-        geometry still bound to it, ready to build again or hand on.
+        large. The scene is left with the BN skeleton at its rest pose and
+        the geometry still bound to it, ready to build again or hand on.
         '''
         import rig_tail_cleanup as rt_cleanup
 
@@ -1015,18 +1015,15 @@ class RigTailUI(QtWidgets.QDialog):
                 'No built rig found in this scene.')
             return
 
-        # Removal follows the Include/Exclude roster, so say what it will
-        # actually take before asking - the answer differs from "the rig"
-        # whenever anything is excluded
-        import rig_tail_cache as rt_cache
-        parts = rt_cache.active_parts()
-        kept = [p for p in rt_constants.RIGPARTS if p not in parts]
+        # Say what it will actually take before asking - the answer differs
+        # from "the rig" whenever a built part is excluded
+        parts, kept = rt_cleanup.removal_scope()
         if not parts:
             QtWidgets.QMessageBox.information(self, 'Remove Rig',
                 'Every rig part is Excluded, so there is nothing to remove.\n'
                 'Include the parts you want removed and try again.')
             return
-        scope = (f"Remove {len(parts)} included rig part(s):\n"
+        scope = (f"Remove {len(parts)} rig part(s):\n"
                  f"{', '.join(parts)}\n\n")
         if kept:
             scope += (f"{len(kept)} Excluded part(s) are left built and "
@@ -1042,7 +1039,7 @@ class RigTailUI(QtWidgets.QDialog):
             scope +
             'Controls, curves, clusters, FX networks and the FK/IK joint '
             'chains are deleted, along with any animation on them.\n\n'
-            'The BN skeleton is kept in its current pose and the geometry '
+            'The BN skeleton is kept at its rest pose and the geometry '
             'stays bound to it.\n\nThis cannot be reliably undone.',
             QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel,
             QtWidgets.QMessageBox.Cancel)
@@ -1084,8 +1081,8 @@ class RigPartsEditor(QtWidgets.QDialog):
     Rig parts can be added/removed manually or filled from the current
     joint selection. Rename renames the part in the scene immediately (not
     deferred to build), so the list and the scene node names never drift
-    apart. Removing a part that is built in the scene asks first: its rig
-    stays, but no build manages it again.
+    apart. Removing a part that is built in the scene asks first, then
+    removes its rig on the spot, like Rename not deferred to OK.
 
     Excluded parts stay in RIGPARTS - they keep their name, stay
     renameable, and still resolve for L/R pairing - they are simply left
@@ -1172,8 +1169,9 @@ class RigPartsEditor(QtWidgets.QDialog):
             'node belonging to the part is renamed and RIGPARTS is updated '
             'to match. Reverts to the old name if the rename fails.')
         self.btn_remove.setToolTip(
-            'Delete the selected rig part(s) from the list. A part built in '
-            'the scene asks first, and offers Exclude instead.')
+            'Take the selected rig part(s) off the list. For a part built in '
+            'the scene this also removes its rig, immediately: it asks first, '
+            'and offers Exclude instead.')
         self.btn_add.clicked.connect(self.add_item)
         self.btn_rename.clicked.connect(self.rename_item)
         self.btn_remove.clicked.connect(self.remove_item)
@@ -1384,26 +1382,34 @@ class RigPartsEditor(QtWidgets.QDialog):
 
     def remove_item(self):
         '''
-        Delete the selected rig part(s) from the list.
+        Take the selected rig part(s) off the list.
 
-        A part built in the scene asks first. Removing it leaves its rig
-        standing with no build to manage it: its Inherit flag and dashboard
-        dials come off the cog at the next build, and adding it back later
-        rebuilds it from scratch. Excluding it keeps it as it is.
+        A part built in the scene asks first, since its rig is removed with
+        it: right away rather than on OK, so RIGPARTS is updated then too and
+        a cancelled dialog cannot leave it naming a part whose rig is gone. A
+        removal that fails keeps every selected part listed.
         '''
         items = sorted(self.parts_list.selectedItems(),
                        key=self.parts_list.row, reverse=True)
         built = [i.text() for i in reversed(items) if rt_cache.is_built(i.text())]
         if built:
+            import rig_tail_cleanup as rt_cleanup
+            _, kept = rt_cleanup.removal_scope(built)
+            one = len(built) == 1
             box = QtWidgets.QMessageBox(self)
             box.setIcon(QtWidgets.QMessageBox.Warning)
             box.setWindowTitle('Remove Built Rig Part')
             box.setText(
-                f'{", ".join(built)} {"is" if len(built) == 1 else "are"} '
-                'built in the scene.\n\nRemoving leaves the rig standing with '
-                'no build to manage it; its Main Controller entries come off '
-                'the cog at the next build. Exclude keeps it as it is, in '
-                'its place.')
+                f'{", ".join(built)} {"is" if one else "are"} built in the '
+                f'scene.\n\nRemove deletes {"its rig" if one else "their rigs"} '
+                'now: controls and the animation on them, curves, FX and '
+                'FK/IK joints. The BN skeleton goes back to its rest pose and '
+                'the geometry stays bound to it. '
+                + ('' if kept else 'No other part is built, so the rig '
+                   'hierarchy goes too. ')
+                + 'This cannot be reliably undone.\n\nExclude keeps '
+                f'{"it as it is, in its" if one else "them as they are, in their"} '
+                'place.')
             btn_exclude = box.addButton('Exclude', QtWidgets.QMessageBox.AcceptRole)
             btn_remove = box.addButton('Remove', QtWidgets.QMessageBox.DestructiveRole)
             box.addButton(QtWidgets.QMessageBox.Cancel)
@@ -1416,6 +1422,20 @@ class RigPartsEditor(QtWidgets.QDialog):
                 return
             if clicked is not btn_remove:
                 return
+            try:
+                # One undo chunk, as for Remove Rig
+                cmds.undoInfo(openChunk=True, chunkName='rigTail Remove Rig Part')
+                try:
+                    rt_cleanup.remove_rig(built)
+                finally:
+                    cmds.undoInfo(closeChunk=True)
+            except Exception as e:
+                QtWidgets.QMessageBox.critical(self, 'Error',
+                    f'Failed to remove {", ".join(built)}:\n{e}')
+                return
+            if self.parent():
+                self.parent().update_display()
+                refresh_windows(self.parent())
         for item in items:
             self.parts_list.takeItem(self.parts_list.row(item))
         self._refresh_counts()

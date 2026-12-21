@@ -668,10 +668,15 @@ stay renameable, and still resolve for L/R pairing.
 
 Two things stay roster-wide. Anything the cog owns per tail (the IKFK switch,
 the dashboard Inherit flag) is still created for excluded parts, because
-their rig is still in the scene and still needs those channels. Cleanup
-treats such a node as stale only when its part leaves `RIGPARTS` entirely.
-And `cleanup_rig`'s SDK animation-curve sweep spares the curves whose driven
-node belongs to an excluded part (`excluded_sdk_curves`).
+their rig is still in the scene and still needs those channels. And
+`cleanup_rig`'s SDK animation-curve sweep spares the curves whose driven
+node belongs to an excluded part (`standing_sdk_curves`).
+
+A built part that is no longer in `RIGPARTS` gets the same protection from a
+build (`rt_cache.standing_parts`): its nodes, and the cog attributes they
+read, stay until the part is removed. The settings do not change that, so a
+standing part keeps its Inherit flag and the ALL TAILS dials it reads even in
+a build with the Main Controller off.
 
 `rig_tail_single` and `rig_tail_selected` name their parts outright and lift
 the exclusion on what they were asked to build, so an explicit request is
@@ -684,7 +689,8 @@ editor to move it. Nothing else moves a part:
 
 - Excluding one leaves it in its place.
 - **Add** puts a part back in its slot when the cog still has its switch
-  (a part removed while its rig stands), otherwise after the selected part,
+  (a part that left the list while its rig stands), otherwise after the
+  selected part,
   otherwise at the end (`rt_cache.place_index`).
 - **Get from Selected Joints** keeps the order of the parts already listed
   and slots the rest (`rt_cache.order_parts`).
@@ -692,9 +698,29 @@ editor to move it. Nothing else moves a part:
   parts the same way (`rt_cache.add_part`).
 
 **Remove** on a part built in the scene asks first and offers Exclude
-instead: a removed part's rig stays standing with no build to manage it.
-Its switch stays on the cog while the rig stands, and goes once the rig is
-gone too.
+instead. Confirmed, it removes the part's rig right away (see
+[Removing a rig](#removing-a-rig)). A part can still leave the list with its
+rig standing, through a loaded config or **Get from Selected Joints**. Its
+switch then stays on the cog, and Remove Rig takes it with the rest.
+
+### Removing a rig
+
+`rt_cleanup.remove_rig()` deletes what the build made and leaves the BN
+skeleton at its rest pose with the geometry bound to it. What it takes
+depends on how it is called (`removal_scope`):
+
+| Call | Takes | Leaves |
+|------|-------|--------|
+| `remove_rig()`, the **Remove Rig** button | Included parts, and built parts `RIGPARTS` no longer lists | Built parts that are excluded |
+| `remove_rig(parts)`, **Remove** in *Edit Rig Parts* | The named parts, which also leave `RIGPARTS`, `RIGPARTS_EXCLUDE` and the cog | Every other built part |
+
+The rig hierarchy, root and cog go with the last built part. Before they do,
+everything under the geometry and skeleton groups, anything else under the
+root that the build did not make, and any BN chain elsewhere in the hierarchy
+move to the scene root.
+
+The joint lists come from the part's manifest, then the session's cache, then
+the scene, so a removal works in a session that never built the rig.
 
 ### Geometry during Setup
 
@@ -832,8 +858,9 @@ checkout: headless, put `rigTail/scripts` and `rigTail/test` on the path.
 | `rig_tail_pose_test` | Select, reset, mirror, key | builds its own |
 | `rig_tail_space_test` | Space switching | builds its own |
 | `rig_tail_picker_test` | The Tail Picker | builds its own |
+| `rig_tail_removal_test` | Removal, and what a build leaves alone | builds its own |
 
-The last five need no skeleton. `rig_tail_test_fixture.build_fixture` opens a
+The last six need no skeleton. `rig_tail_test_fixture.build_fixture` opens a
 new scene, draws synthetic curved chains and builds them, so the tests run
 the same in a GUI session and headless:
 
@@ -1010,9 +1037,9 @@ Teardown of a previous rig, plus the group structure a build needs.
 | `cleanup_connections(rigname, fk, ik)` | Light path: break connections, keep nodes |
 | `remove_shared_nodes(parts)` | Delete the shared nodes an older build left, and send those parts down the full path |
 | `cleanup_anim_effects(rigname)` | Remove the FX network for a part |
-| `excluded_sdk_curves()` | SDK curves the sweep must spare |
+| `standing_sdk_curves(anim_curves)` | SDK curves the sweep must spare |
 | `cleanup_dangling_curveinfo()` / `cleanup_dangling_unit_conversions()` | Drop orphaned utility nodes |
-| `remove_rig()` | Remove the rig, keeping the BN skeleton |
+| `remove_rig(parts=None)` / `removal_scope(parts=None)` | Remove the rig, keeping the BN skeleton; what that takes and leaves |
 | `capture_bn_poses(parts, rest=True)` | Stored rest first, live positions as fallback |
 | `restore_bn_skeleton(parts, poses=None, bn_paths=None)` | Put BN back on a captured pose |
 | `restore_fk_joint_chain(rigname)` | Rebuild the FK chain under its SDK groups |
@@ -1252,6 +1279,7 @@ Naming templates and name parsing.
 |----------|---------|
 | `fstr(rigname, template, TYPE='', NN='', nn='', TAG='')` | Evaluate a naming template |
 | `get_rigname(node, template)` | Extract a rig name from a node name |
+| `part_owner(rignames)` | Lookup from a node name to the part it belongs to |
 | `compile_template_to_regex(template)` / `parse_placeholder(token)` | Template to matcher |
 | `get_index_from_name(name)` / `replace_index_in_name(name, index)` | Read and rewrite the index token |
 | `strip_group_suffix(name)` / `titlecase(name)` | Name helpers |
@@ -1289,7 +1317,8 @@ The joint and control caches that make a rebuild incremental.
 | `excluded_parts()` / `include_parts(parts)` | Read and edit the exclusion |
 | `scene_order()` | Rig parts in the order the cog's switches list them |
 | `place_index(roster, name, anchor=None)` / `add_part(name, anchor=None)` / `order_parts(names)` | Add parts to the roster without moving the parts in it |
-| `is_built(name)` | Whether the scene holds a built rig for a part |
+| `is_built(name)` / `built_parts()` | Whether the scene holds a built rig for a part; every part it holds one for |
+| `standing_parts()` | Parts a build leaves alone: excluded, or built and no longer listed |
 | `validate_cache()` | Whether the cached joints still describe the scene |
 | `validate_cache_structure()` / `validate_cache_joints()` | The two halves of that check |
 | `cache_controls_ik(...)` / `get_cached_controls_ik(...)` / `clear_control_cache()` | Per-build control cache |
@@ -1808,6 +1837,7 @@ All in `rigTail/test/`.
 | `rig_tail_space_test` | `run_all(force=False)`, `test_spaces_built()`, `test_rest()`, `test_follow()`, `test_switch_holds()`, `test_undo_and_keys()`, `test_targets()`, `test_extra_space()`, `test_rebuild_keeps()`, `test_matchpose_in_space()`, `test_referenced()`, `test_reader_containment()` |
 | `rig_tail_picker_test` | `main(png=None)` (headless), `run_all(force=False)`, `snapshot(path)`, `test_tails()`, `test_pick()`, `test_modes()`, `test_pose()`, `test_spaces()`, `test_jobs()`, `test_relaunch()`, `test_containment()` |
 | `rig_tail_layout_test` | `run_all(force=False)`, `test_option_toggles()`, `test_roster_order()`, `test_roster_helpers()` |
+| `rig_tail_removal_test` | `run_all(force=False)`, `test_build_leaves_standing()`, `test_remove_part()`, `test_remove_rig_scope()`, `test_no_leftovers()`, `test_fresh_session()`, `test_overlapping_names()`, `test_rescue()` |
 | `rig_tail_test_harness` | `start(qt=False)`, `open_scene(path)`, `Checks(title)`, `positions(nodes)`, `moved(nodes, before)`, `evaluate()`, `finish(*checks)`; headless only |
 
 `rig_tail_build_test` also carries per-system checks (`test_matrix`,

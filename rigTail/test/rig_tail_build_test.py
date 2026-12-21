@@ -439,7 +439,7 @@ def test_build_exclusion(rigname, root=None):
     Snapshots the part's nodes and its SDK animation curves, rebuilds, then
     verifies nothing of its own went missing. The SDK curves are the point
     of the check: cleanup_rig sweeps them in one scene-wide call, and
-    cleanup.excluded_sdk_curves is what holds this part's back.
+    cleanup.standing_sdk_curves is what holds this part's back.
 
     RIGPARTS_EXCLUDE is restored afterwards whatever happens.
 
@@ -471,7 +471,7 @@ def test_build_exclusion(rigname, root=None):
     def _owned_curves():
         curves = cmds.ls(type=['animCurveUU', 'animCurveUL',
                                'animCurveUA', 'animCurveTT']) or []
-        return set(rt_cleanup.excluded_sdk_curves(curves))
+        return set(rt_cleanup.standing_sdk_curves(curves))
 
     saved_exclude = list(rt_constants.RIGPARTS_EXCLUDE or [])
     existing_root = rt_cleanup.find_existing_root_grp()
@@ -608,8 +608,8 @@ def test_remove_rig(tolerance=0.001):
 
     Checks, in the order they matter:
       1. the rig root group is gone
-      2. every BN joint still exists, in the same world position and
-         orientation it held while the rig drove it (this is the check that
+      2. every BN joint still exists, in the world position and orientation
+         of the rest pose the build stored (this is the check that
          catches the skeleton collapsing: the build zeroes BN local TRS and
          poses through offsetParentMatrix, so a teardown that deletes the
          matrix network without baking the pose back flattens the chain)
@@ -632,14 +632,13 @@ def test_remove_rig(tolerance=0.001):
     Return:
         bool: True when every check passed.
     '''
-    import rig_tail_cache as rt_cache
     import rig_tail_cleanup as rt_cleanup
     import rig_tail_maya as rt_maya
+    import rig_tail_restpose as rt_rest
 
-    # The included roster only: an excluded part is left built on purpose,
-    # so it must NOT be checked for removal (see rt_cleanup.remove_rig)
-    parts = rt_cache.active_parts()
-    kept = [p for p in rt_constants.RIGPARTS if p not in parts]
+    # A built excluded part is left built on purpose, so it must NOT be
+    # checked for removal
+    parts, kept = rt_cleanup.removal_scope()
     root_grp = rt_cleanup.find_existing_root_grp()
     print('\n--- REMOVE RIG ---')
     if not root_grp:
@@ -649,15 +648,18 @@ def test_remove_rig(tolerance=0.001):
         print('  SKIP: every rig part is excluded, nothing to remove')
         return False
 
-    # BEFORE: skeleton pose, and the skin on every mesh the parts own
+    # BEFORE: rest pose, and the skin on every mesh the parts own. The built
+    # rig sits slightly off the rest pose, which is what a removal restores
     before_jnts = {}
     for part in parts:
         for jnt in rt_constants.JOINTS_BN.get(part, []):
             path = rt_cleanup.unique_path(jnt)
             if path:
+                rest = om.MTransformationMatrix(om.MMatrix(
+                    cmds.getAttr(f'{path}.{rt_rest.REST_ATTR}')))
                 before_jnts[path.split('|')[-1]] = (
-                    cmds.xform(path, q=1, ws=1, t=1),
-                    cmds.xform(path, q=1, ws=1, ro=1))
+                    list(rest.translation(om.MSpace.kWorld)),
+                    [math.degrees(a) for a in rest.rotation()])
     before_skin = {}
     for part in parts:
         for geo in rt_maya.find_geometry_for_rigname(part):

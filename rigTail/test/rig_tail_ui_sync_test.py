@@ -348,6 +348,9 @@ def test_rigparts_editor(verbose=True):
             answer('Remove')
             ed.remove_item()
             t.check('and Remove takes it off the list', 'B_t' not in names(ed))
+            t.check('and removes its rig then, not on OK',
+                    not cmds.objExists('B_t_base_ctrl')
+                    and s.c.RIGPARTS == ['A_t'], str(s.c.RIGPARTS))
             ed.parts_list.clearSelection()
             ed.parts_list.findItems('N_t', QtCore.Qt.MatchExactly)[0].setSelected(True)
             setattr(box, run, lambda self: (_ for _ in ()).throw(AssertionError('asked')))

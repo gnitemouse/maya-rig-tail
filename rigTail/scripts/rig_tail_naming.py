@@ -19,6 +19,7 @@ needing a real index tests for one with get_index_from_name.
 Functions:
     fstr: Evaluate fstring template for naming convention
     get_rigname: Extract rigname from node using template
+    part_owner: Lookup from a node name to the rig part it belongs to
     compile_template_to_regex: Compile naming template to regex
     parse_placeholder: Parse placeholder content from template
     get_index_from_name: Extract numerical index from node name
@@ -166,6 +167,32 @@ def get_rigname(node, template, lenient=False):
     regex = compile_template_to_regex(template, lenient)
     m = regex.match(node.split('|')[-1])
     return m.group('rigname') if m else None
+
+
+def part_owner(rignames):
+    """
+    A lookup from a node name to the rig part it belongs to, for names no
+    single template covers.
+
+    A part is matched as a whole token ('tail' in 'FK_tail_02_condition',
+    never in 'detail'), and the longest part that fits wins: with both
+    'tail' and 'C_tail' given, 'FK_C_tail_00_sdk' is C_tail's. Pass every
+    part the scene may hold, or a shorter name claims a longer one's nodes.
+
+    Arguments:
+        rignames (iterable): Rig part names
+
+    Return:
+        callable: owner(node) -> rig part name, or None
+    """
+    tokens = [(p, re.compile(rf'(?<![A-Za-z0-9]){re.escape(p)}(?![A-Za-z0-9])'))
+              for p in sorted(rignames, key=len, reverse=True)]
+
+    def owner(node):
+        leaf = node.split('|')[-1]
+        return next((p for p, token in tokens if token.search(leaf)), None)
+
+    return owner
 
 
 def compile_template_to_regex(template, lenient=False):
