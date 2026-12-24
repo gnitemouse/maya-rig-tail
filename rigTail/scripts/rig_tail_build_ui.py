@@ -953,8 +953,9 @@ class RigTailUI(QtWidgets.QDialog):
                       f"The rig hierarchy '{root_grp}' stays, because their "
                       f"controls and joints live in it.\n\n")
         else:
-            scope += (f"The whole rig hierarchy '{root_grp}' goes with "
-                      f"them.\n\n")
+            scope += (f"The rig hierarchy '{root_grp}' goes with them, "
+                      f"unless other rigging lives in it. Then it stays, "
+                      f"with that rigging, the root and the cog.\n\n")
 
         answer = QtWidgets.QMessageBox.warning(
             self, 'Remove Rig',

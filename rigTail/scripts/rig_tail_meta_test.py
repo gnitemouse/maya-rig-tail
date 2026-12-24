@@ -17,6 +17,7 @@ Usage:
     rt_meta_test.test_rebuild_refresh()           # light rebuild reuses, count change re-lists
     rt_meta_test.test_remove_rig()                # Remove Rig takes the manifest too
     rt_meta_test.test_remove_keeps_skeleton()     # nor moves or deletes the BN joints
+    rt_meta_test.test_remove_keeps_other_rigging() # nor takes rigging that shares its groups
     rt_meta_test.test_dashboard_routing()         # mode plug follows the override flag
     rt_meta_test.test_referenced_namespaces()     # two references, found apart
     rt_meta_test.test_reference_isolation()       # no rig node escapes its namespace
@@ -196,6 +197,93 @@ def test_remove_keeps_skeleton(force=False):
                     extra = cmds.ls('FK_*', 'IK_*', type='joint')
                     c.check(f'FK and IK joints gone: {label}', not extra,
                             str(extra[:4]) if extra else '')
+    return c.result()
+
+
+def test_remove_keeps_other_rigging(force=False):
+    '''
+    Rigging the build did not make stays in place and connected when Remove
+    Rig takes the tails it shares the root, cog and groups with.
+    '''
+    import rig_tail as rt
+    import rig_tail_cleanup as rt_cleanup
+    c = _Checks('REMOVE RIG KEEPS OTHER RIGGING')
+    parts = ('A_tail', 'B_tail')
+    joints = [f'BN_{p}_{i:02d}_jnt' for p in parts for i in range(11)]
+
+    def positions():
+        return [cmds.xform(j, q=True, ws=True, t=True) for j in joints]
+
+    def scene():
+        cmds.file(new=True, force=True)
+        chains = [rt_fixture._make_chain(p, 12) for p in parts]
+        cmds.group(cmds.group(chains, n='skeleton'), n=rt_fixture.FIXTURE_ROOT)
+        rest = positions()
+        rt_fixture.build_fixture(parts, new_scene=False, main_controller=True)
+        return rest
+
+    rt_fixture.guard_unsaved(force)
+    with rt_fixture.isolated_constants():
+        rest = scene()
+        cog, root = 'cog_ctrl', rt_fixture.FIXTURE_ROOT
+        cmds.createNode('transform', n='body_ctrl_grp', p=cog)
+        cmds.circle(n='body_ctrl')
+        cmds.parent('body_ctrl', 'body_ctrl_grp', r=True)
+        cmds.setKeyframe('body_ctrl', attribute='translateX', t=1, v=0)
+        cmds.createNode('transform', n='wing_grp', p='rig_systems')
+        cmds.createNode('joint', n='FK_wing_jnt', p='wing_grp')
+        cmds.createNode('joint', n='BN_wing_jnt', p='skeleton')
+        cmds.parentConstraint('body_ctrl', 'BN_wing_jnt', mo=True)
+        cmds.addAttr(cog, ln='wing_ikfk', at='double', k=True)
+        cmds.connectAttr(f'{cog}.wing_ikfk', 'FK_wing_jnt.translateX')
+        others = ('body_ctrl', 'FK_wing_jnt', 'BN_wing_jnt', cog, 'root_ctrl',
+                  'BN_A_tail_00_jnt', 'BN_B_tail_10_jnt')
+        paths = cmds.ls(others, l=True)
+        cmds.setKeyframe(cog, attribute='A_tail_ikfk', t=1, v=0)
+        c.check('a removal is reported', rt_cleanup.remove_rig())
+        c.check('every other node stays where it was',
+                cmds.ls(others, l=True) == paths, str(cmds.ls(others, l=True)))
+        c.check('and stays connected',
+                bool(cmds.listConnections('body_ctrl.translateX', s=True, d=False))
+                and cmds.isConnected(f'{cog}.wing_ikfk', 'FK_wing_jnt.translateX'))
+        was = cmds.xform('BN_wing_jnt', q=True, ws=True, t=True)
+        cmds.move(0, 5, 0, cog, r=True)
+        now = cmds.xform('BN_wing_jnt', q=True, ws=True, t=True)
+        c.check('the cog still carries it', abs(now[1] - was[1] - 5) < 1e-3,
+                f'{was} {now}')
+        cmds.move(0, -5, 0, cog, r=True)
+        attrs = cmds.listAttr(cog, ud=True)
+        c.check('the cog keeps only the other attribute',
+                attrs == ['wing_ikfk'], str(attrs))
+        moved = max(abs(a - b) for p, q in zip(rest, positions())
+                    for a, b in zip(p, q))
+        c.check('the tails are at rest', moved < 1e-3, f'{moved:.4f}')
+        left = cmds.ls('*A_tail*ctrl*', 'FK_*_tail*', 'IK_*_tail*',
+                       'FK_skeleton', 'IK_skeleton', 'clusters')
+        c.check('no part of the tails is left', not left, str(left[:6]))
+        left = {k: v for k, v in rt_cleanup.rig_leftovers(parts).items() if v}
+        c.check('rig_leftovers reports none', not left, str(left))
+        rt.rig_tail_multiple(root=root, fk=True, ik=True)
+        c.check('the tails build again', len(rt_meta.find_rigs()) == 2)
+        rt_cleanup.remove_rig()
+        c.check('and come off again', not rt_meta.find_rigs()
+                and cmds.ls(others, l=True) == paths)
+
+    with rt_fixture.isolated_constants():
+        scene()
+        cmds.createNode('transform', n='follower')
+        cmds.parentConstraint('cog_ctrl', 'follower')
+        rt_cleanup.remove_rig()
+        c.check('a cog that something else follows stays',
+                cmds.objExists('cog_ctrl'))
+
+    with rt_fixture.isolated_constants():
+        scene()
+        cmds.createNode('transform', n='FK_arm_grp', p=rt_fixture.FIXTURE_ROOT)
+        rt_cleanup.remove_rig()
+        c.check('a group directly under the root moves out',
+                cmds.objExists('FK_arm_grp')
+                and not cmds.objExists(rt_fixture.FIXTURE_ROOT))
     return c.result()
 
 
@@ -434,6 +522,7 @@ def run_all(force=False):
         'rebuild': test_rebuild_refresh(True),
         'remove': test_remove_rig(True),
         'skeleton': test_remove_keeps_skeleton(True),
+        'other rigging': test_remove_keeps_other_rigging(True),
         'dashboard': test_dashboard_routing(True),
         'references': test_referenced_namespaces(True),
         'isolation': test_reference_isolation(True),
