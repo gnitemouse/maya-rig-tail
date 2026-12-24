@@ -993,10 +993,10 @@ class RigTailUI(QtWidgets.QDialog):
         '''
         Strip the rig back to skeleton + geometry (the Remove Rig button).
 
-        Confirms first: this deletes controls and their animation, and
-        Maya's undo is not a reliable way back from a teardown this
-        large. The scene is left with the BN skeleton at its rest pose and
-        the geometry still bound to it, ready to build again or hand on.
+        Confirms first, because this deletes controls and their animation.
+        One undo brings them back. The scene is left with the BN skeleton at
+        its rest pose and the geometry still bound to it, ready to build again
+        or hand on.
         '''
         import rig_tail_cleanup as rt_cleanup
 
@@ -1041,7 +1041,7 @@ class RigTailUI(QtWidgets.QDialog):
             'Controls, curves, clusters, FX networks and the FK/IK joint '
             'chains are deleted, along with any animation on them.\n\n'
             'The BN skeleton is kept at its rest pose and the geometry '
-            'stays bound to it.\n\nThis cannot be reliably undone.',
+            'stays bound to it.\n\nOne undo brings the rig back.',
             QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel,
             QtWidgets.QMessageBox.Cancel)
         if answer != QtWidgets.QMessageBox.Yes:
@@ -1408,7 +1408,11 @@ class RigPartsEditor(QtWidgets.QDialog):
                 'the geometry stays bound to it. '
                 + ('' if kept else 'No other part is built, so the rig '
                    'hierarchy goes too, unless other rigging lives in it. ')
-                + 'This cannot be reliably undone.\n\nExclude keeps '
+                + ('One undo brings the rig back, but not the name in this '
+                   'list: add it again.' if one else
+                   'One undo brings the rigs back, but not the names in this '
+                   'list: add them again.')
+                + '\n\nExclude keeps '
                 f'{"it as it is, in its" if one else "them as they are, in their"} '
                 'place.')
             btn_exclude = box.addButton('Exclude', QtWidgets.QMessageBox.AcceptRole)

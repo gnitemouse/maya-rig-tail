@@ -473,7 +473,9 @@ make moves to the top level of the scene first.
 
 **Limits**
 
-- The controls are deleted with their animation.
+- The controls are deleted with their animation. One undo brings the rig back.
+- Undo doesn't put a tail's name back in **Edit Rig Parts** if you removed it
+  there. Add the name again.
 - The tails go back to the rest pose they had in the scene. If the hierarchy
   stays, put the root and cog back to their default pose before you remove a
   rig, or the tails end up offset from the body.
