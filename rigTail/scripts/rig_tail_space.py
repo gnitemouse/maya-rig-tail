@@ -2,88 +2,115 @@
 # rig_tail_space.py
 author: Daisy Jane @gnitemouse
 
-Space switching: a control follows something other than its rig parent,
-and changes what it follows without moving.
+Space switching: changes what a control follows, without moving it.
 
-Which controls get which spaces, and what a caller can rely on, are in
-rig_tail_documentation.md under rig_tail_space.py. This header covers how
-a switch is built and how it runs.
+This header is a guide to the module. It starts with using a switch from a
+script, then follows one switch through the build and through a change of
+space, and ends with how to add to it. For a list of the controls, spaces
+and settings, see Space switching in rig_tail_documentation.md.
 
-The module has two halves with different import rules:
+USING IT
 
-    Build: build_spaces, built_space_controls (BUILD_FUNCTIONS). They run
-        in the connect phase and import the build modules lazily, inside
-        the functions.
-    Runtime: space_controls, spaces, current_space, switch_space. They
-        run in an animator's session, read the rig through its manifest
-        and write through rig_tail_matchpose, so they work on a referenced
-        rig under any namespace. They import nothing else, and
-        rig_tail_space_test.test_reader_containment checks it.
+    Select a control that has a Space attribute and run:
+
+        import rig_tail_space as rt_space
+        rt_space.switch_space('World')
+
+    The control stays where it is and stops following the rig. To go back,
+    look up its spaces and switch to the first one, which is the default:
+
+        ctrl = 'C_tail_base_ctrl'
+        rt_space.spaces(ctrl)               # such as ['Cog', 'Root', 'World']
+        rt_space.switch_space('Cog', ctrl)
+
+    Give a joint of the tail instead of a control to switch all of that
+    tail's space controls at once.
 
 HOW A SWITCH IS BUILT
 
-    The switch sits on the offsetParentMatrix of the control's group. That
-    changes what the group hangs from and leaves the group's own channels
-    free. The stretch spreads the IK-family controls along the tail
-    through those channels, so the spread works in every space.
+    1. _space_specs lists the controls to give a switch, and the spaces of
+       each one. The list depends on what is built: without IK there is
+       only the base control, and the last IK and Float controls are found
+       from NUM_CTRL_IK.
 
-    A choice node, selected by the control's SPACE_ATTR enum, feeds the
-    offsetParentMatrix one matrix per space. Each matrix starts with the
-    group's placement, which the build bakes into that same plug
-    (rt_maya.opm). The default space is the placement alone, so a control
-    in its default space is exactly the control the rig had without a
-    switch. Every other space is
+    2. _build_switch adds the Space attribute to the control, and a choice
+       node that the attribute selects from. The choice node has one input
+       matrix for each space.
 
-        placement  x  offset  x  space.worldMatrix  x  parent.worldInverseMatrix
+    3. The choice node drives the offsetParentMatrix of the control's
+       group. That changes what the group follows and leaves its own
+       channels free, which the stretch needs: it spreads the IK controls
+       along the tail through those channels.
 
-    where parent is the group's own parent. The last term cancels that
-    parent, and the space takes its place. World is the same product
-    without the space's matrix. The offset is the parent's world matrix
-    against the space's, measured at build so that every space agrees at
-    rest. A switch built over a posed rig takes that pose as its rest, so
-    build from rest.
+    4. The default space only places the group, so a control in its default
+       space behaves as if it had no switch. Every other space is
 
-    The switch can't go on the control's own offsetParentMatrix. There it
-    would have to cancel the group through the group's worldInverseMatrix,
-    and Maya then leaves the control's parentMatrix plug stale. The
-    constraints that read the control (the SplineIK mid follows the top)
-    take that stale plug for its parent.
+           placement x offset x space.worldMatrix x parent.worldInverseMatrix
 
-    A light rebuild meets the existing switch. A space whose multMatrix
-    still reads the same node keeps its offset, and the animator's chosen
-    space carries over by name, so adding to SPACES_EXTRA only adds. A
-    full teardown makes the switch new and measures every offset again.
+       The last term cancels the group's real parent, and the space takes
+       its place. World leaves out the space's matrix. The offset is
+       measured during the build, so that every space gives the same
+       position at rest.
 
 HOW A SWITCH RUNS
 
-    switch_space captures each control's world matrix, writes the enum,
-    and puts the control back at that matrix through its own channels. It
-    is a match and switch for one control: it uses matchpose's writing,
-    its rules for locked and driven channels, and its keying (key=None
-    keys what is already animated). Nested controls switch parent first,
-    from matrices captured before anything moved.
+    switch_space does this for the controls in its target:
 
-    A Float control's rotation is locked, so it keeps only its position
-    and turns with its new space. The turn reaches no joint, because only
-    cluster positions shape the curve. The up-vector groups do follow the
-    end controls whole, rotation included, so the tail's up-vector
-    controls are put back as well.
+    1. It checks that every control has the space. If one doesn't, it
+       raises ValueError before it changes anything.
+    2. It stores each control's world matrix.
+    3. It changes the Space attribute, then writes the control's own
+       channels to put it back at the stored matrix. Parents go before
+       their children.
+    4. It puts the tail's up-vector controls back too, because they follow
+       the controls at the ends of the tail.
+    5. It sets keys, following the key argument.
 
-Usage:
-    import rig_tail_space as rt_space
-    rt_space.switch_space('World')               # the selected space controls
-    rt_space.switch_space('Root', 'C_tail_base_ctrl')
-    rt_space.spaces('IK_C_tail_spline_top_ctrl') # ['Spline', 'Base', ...]
+    rig_tail_matchpose does the writing and the keying, so locked and
+    driven channels are treated as they are in a pose match. A Float
+    control's rotation is locked. It keeps its position but turns with its
+    new space, which doesn't change the curve.
+
+ADDING TO IT
+
+    A space that follows an object in the scene: add the object to
+    SPACES_EXTRA and rebuild. No code changes.
+
+    A space on a new control: add the control and its spaces to
+    _space_specs, default first. The manifest and the Tail Picker pick it
+    up from there. Give it a label in the picker's _space_label, and add it
+    to the table that rig_tail_space_test checks.
+
+THINGS TO WATCH FOR
+
+    Build from the rest pose. The offsets are measured at build, so a
+    switch built over a posed rig takes that pose as its rest.
+
+    A light rebuild keeps the offset of a space that still follows the
+    same node, and the space the animator chose. A full teardown measures
+    every offset again.
+
+    Don't put the switch on the control's own offsetParentMatrix. It would
+    have to cancel the group through the group's worldInverseMatrix, and
+    Maya then leaves the control's parentMatrix out of date. The
+    constraints that read the control would use the wrong parent.
+
+    The functions listed under Runtime run in an animator's scene, where
+    the build modules may not be loaded and the rig may be referenced. They
+    import only Maya, the standard library, rig_tail_meta and
+    rig_tail_matchpose, and
+    rig_tail_space_test.test_reader_containment checks that. The functions
+    under Build import the build modules when they are called.
 
 Functions:
     Build:
-        build_spaces: give one rig part's space controls their switches
-        built_space_controls: the controls of a rig part that have one,
-            for the manifest
+        build_spaces: give a rig part's space controls their switches
+        built_space_controls: the controls that have one, for the manifest
     Runtime:
-        space_controls: the space controls a target names
-        spaces / current_space: a control's spaces, and the one it is in
-        switch_space: switch spaces, holding the controls where they are
+        switch_space: change the space and hold the controls in place
+        space_controls: the space controls in a target
+        spaces: the names of a control's spaces, default first
+        current_space: the name of the space a control is in
 '''
 
 import re
