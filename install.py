@@ -15,7 +15,7 @@ The tests in rigTail/test are development files. An install to a folder
 leaves them behind, and the launchers import them only when running in
 place from a checkout.
 
-Requires Maya 2020+ (Python 3).
+Requires Maya 2024 to 2027.
 '''
 
 import json

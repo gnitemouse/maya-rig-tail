@@ -9,7 +9,7 @@ Remove Rig Tail shelf launchers, module registration, and installed files.
 Drag this file into Maya. The installer manifest determines whether the module
 folder is safe to delete; source folders installed in place are retained.
 
-Requires Maya 2020+ (Python 3).
+Requires Maya 2024 to 2027.
 '''
 
 import json

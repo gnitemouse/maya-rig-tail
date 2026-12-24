@@ -1341,8 +1341,52 @@ Every module is imported under the alias below, which is also the one that
 | `rig_tail_qt` | `rt_qt` | The Qt version for the windows |
 | `logger_config` | (none) | Logging |
 
-The nodes of a built rig are shown in the README under
-[Rig Hierarchy](README.md#rig-hierarchy).
+### Rig hierarchy
+
+The nodes of a built rig, with the setting that names each one. `{ROOT}` is
+**Root Name** in Tail Builder, and `{rigname}` is the name of the tail. `NN`
+counts joints or controls, and `nn` counts variable FK controls.
+
+```
+{ROOT}                                      (ROOT_GRP)
+├─ geometry                                 (GEOMETRY_GRP)
+├─ controls                                 (CONTROL_GRP)
+│  └─ root_ctrl                             (ROOT_CTRL)
+│     └─ cog_ctrl                           (COG_CTRL)
+│        └─ {rigname}_base_ctrl_grp         (BASECTRL_GRP)
+│           └─ {rigname}_base_ctrl          (BASECTRL)
+│              ├─ FK_{rigname}_root_grp     (CTRLROOT_GRP)
+│              │  ├─ {rigname}_NN_ctrl      variable FK
+│              │  └─ FK_{rigname}_NN_ctrl   Indiv FK, one inside the other
+│              ├─ IK_{rigname}_ik_NN_ctrl
+│              ├─ IK_{rigname}_float_NN_ctrl
+│              ├─ IK_{rigname}_spline_bot_ctrl
+│              ├─ IK_{rigname}_spline_mid_ctrl
+│              ├─ IK_{rigname}_spline_mid_rot_ctrl
+│              │  └─ IK_{rigname}_spline_top_ctrl
+│              └─ {rigname}_upvec_base_ctrl, {rigname}_upvec_end_ctrl
+├─ skeleton                                 (SKELETON_GRP)
+│  └─ BN_{rigname}_NN_jnt                   (JOINT)
+├─ FK_skeleton                              (SKELETON_GRP)
+│  └─ FK_{rigname}_grp                      (GROUP)
+│     └─ FK_{rigname}_NN_nn_sdk             (SDK_GRP)
+│        └─ FK_{rigname}_NN_jnt_sdk         (SDK_JNT)
+│           └─ FK_{rigname}_NN_jnt          (JOINT)
+├─ IK_skeleton                              (SKELETON_GRP)
+│  └─ IK_{rigname}_grp                      (GROUP)
+│     └─ IK_{rigname}_NN_jnt                (JOINT)
+├─ rig_systems                              (RIG_SYSTEMS_GRP)
+└─ clusters                                 (CLUSTERS_GRP)
+```
+
+- Every control has a parent group with the same name and `_grp`, left out
+  above except on the base control.
+- The `_sdk` groups of a joint are inside one another, one for each variable FK
+  control.
+- A build moves meshes and joints from the top level of the scene into
+  `geometry` and `skeleton`. A chain that already has a parent stays under it.
+- A build with FK only puts the FK chain under `skeleton`, and makes no
+  `FK_skeleton` or `IK_skeleton`.
 
 ### Build order
 
