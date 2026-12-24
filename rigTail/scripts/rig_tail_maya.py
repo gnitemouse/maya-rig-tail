@@ -20,7 +20,7 @@ Functions:
     is_end_joint: Whether a node is a chain's '_ee_' end joint
     remove: Delete object safely
     remove_nodes: remove() for a list of nodes, in a handful of commands
-    set_channel_flags: keyable/channel-box/lock flags via the API
+    set_channel_flags: keyable/channel-box/lock flags, undoably
     parent_to: Parent node to given parent
     is_parent: Check if node is already parent
     get_constraint: Get constraints on node
@@ -53,6 +53,7 @@ Functions:
     create_curveinfo: Create curveInfo node
     sdk: Create set driven key
     add_attribute_enum: Add enum attribute
+    edit_attribute: Edit a dynamic attribute's definition, undoably
     set_attr_value: Set an attribute unless it is locked or driven
     list_hierarchy: Iterative traversal helper
     has_non_default_locked_attributes: Check for locked attributes
@@ -812,8 +813,8 @@ def break_connection(plug):
     Arguments:
         plug (str): Attribute plug to disconnect
     """
-    # The unlock goes through the API rather than setAttr: this runs per plug
-    # from reset_opm and reset_transforms, and most plugs are not locked.
+    # set_channel_flags rather than setAttr: this runs per plug from
+    # reset_opm and reset_transforms, and most plugs are not locked.
     node, _, attr = plug.partition('.')
     set_channel_flags(node, [attr], l=False, compound=True)
     if not cmds.connectionInfo(plug, id=True):
@@ -943,7 +944,7 @@ def reset_transforms(node, unlock=True, local_matrix=None, locked=None):
     if cmds.objectType(node, i='joint'):
         attributes.append('jointOrient')
 
-    # One API pass unlocks every channel and its compound parent. A plug
+    # One pass unlocks every channel and its compound parent. A plug
     # that stays locked anyway - a referenced node - surfaces as the setAttr
     # below failing, and is skipped there.
     if unlock and locked:
@@ -1102,42 +1103,31 @@ def has_non_default_locked_attributes(node, attrcheck=None, locked=None):
 
 # VISIBILITY ===========================================================
 
-# Channel flags (keyable / channel-box / lock) are the one part of the
-# build that is pure per-plug bookkeeping: nine plugs per group, on every
-# group the build creates, and the FK SDK stack alone is NUM_CTRL_FK + 1
-# groups per joint. A command profile of a 12-part build put 75k setAttr
-# calls at 6.9s of a 51s build, and a fifth of those were flag writes.
-#
-# The API sets a flag directly on the plug with no command engine in the
-# way, which is roughly two orders of magnitude cheaper. The trade is that
-# API writes are NOT undoable: undoing a build restores the nodes but
-# leaves these display flags where the build put them. That is acceptable
-# for keyable/channel-box/lock (cosmetic, and reset by the next build) and
-# is why VALUES still go through cmds.setAttr, which is undoable.
-_API_FLAGS_AVAILABLE = True
-
-
 def set_channel_flags(node, attrs, k=None, cb=None, l=None,
                       compound=False):
     """
-    Set keyable / channel-box / lock flags on a node's plugs via the API.
+    Set keyable / channel-box / lock flags on a node's plugs, undoably.
 
     A compound name ('translate') flags its CHILDREN, translateX/Y/Z. The
     compound itself is only touched with compound=True, which is what
     unlocking needs: a lock on the compound blocks its children too, and
     clearing the per-axis locks alone leaves them stuck.
 
-    Keyable is written before channel-box on purpose: Maya treats a keyable
-    plug as being in the channel box regardless, so the order decides the
-    final state of a plug set non-keyable and channel-box visible (the
-    'shown but not settable' state the rig uses on joints and groups).
+    The build flags plugs by the ten thousand, so the current flags are read
+    through the API and only a flag that changes costs a command. The write
+    itself has to be cmds.setAttr. The undo queue never sees an API write,
+    and a lock it does not know about stops Maya's undo partway through the
+    build, leaving the scene in pieces.
 
-    Falls back to cmds.setAttr for the whole call if the API path fails, so
-    a plug this does not understand is still set (just slower).
+    A plug is keyable, shown in the channel box or neither, never both, so
+    k and cb together leave it shown and not keyable. The flag being cleared
+    is written before the one being set: setting either clears the other
+    without recording it, and undo would not bring that one back.
 
     Arguments:
         node (str): Node whose plugs to flag
-        attrs (list): Attribute names, compound or leaf
+        attrs (list): Attribute names, compound or leaf. One the node does
+            not have is skipped
         k (bool|int|None): Keyable, None to leave alone
         cb (bool|int|None): Show in channel box, None to leave alone
         l (bool|int|None): Locked, None to leave alone
@@ -1145,93 +1135,56 @@ def set_channel_flags(node, attrs, k=None, cb=None, l=None,
             per-axis children
 
     Return:
-        bool: True when the flags were applied
+        bool: False when the node's name does not resolve to one node
     """
-    global _API_FLAGS_AVAILABLE
-    if _API_FLAGS_AVAILABLE:
-        try:
-            sel = om.MSelectionList()
-            sel.add(node)
-            fn = om.MFnDependencyNode(sel.getDependNode(0))
-            plugs = []
-            for attr in attrs:
-                try:
-                    plug = fn.findPlug(attr, False)
-                except RuntimeError:
-                    # Attribute this node does not have ('radius' on a
-                    # plain transform): skip it without paying for an
-                    # attributeQuery.
-                    continue
-                if plug.isCompound:
-                    if compound:
-                        plugs.append(plug)
-                    plugs.extend(plug.child(i)
-                                 for i in range(plug.numChildren()))
-                else:
-                    plugs.append(plug)
-            for plug in plugs:
-                # Unlock first: a locked plug rejects nothing here, but
-                # leaving the lock for last matches the cmds call order
-                if l is not None and not l:
-                    plug.isLocked = False
-                if k is not None:
-                    plug.isKeyable = bool(k)
-                if cb is not None:
-                    plug.isChannelBox = bool(cb)
-                if l:
-                    plug.isLocked = True
-            return True
-        except (AttributeError, TypeError) as err:
-            # The API itself is not behaving as expected (a Maya version
-            # without one of these properties): stop trying it altogether
-            logger.debug(f"API channel flags unavailable ({err}); "
-                         f'falling back to setAttr for the session')
-            _API_FLAGS_AVAILABLE = False
-        except Exception as err:
-            # This NODE could not be resolved - most often an ambiguous
-            # short name in a scene with duplicates. Fall back for this
-            # call only: disabling the API path here would quietly slow
-            # every remaining flag write in the session.
-            logger.trace(f"API channel flags on '{node}' failed ({err}); "
-                         f'using setAttr')
+    sel = om.MSelectionList()
+    try:
+        sel.add(node)
+        fn = om.MFnDependencyNode(sel.getDependNode(0))
+    except RuntimeError as err:
+        logger.warning(f"Could not set channel flags on '{node}': {err}")
+        return False
 
-    flags = {}
-    if k is not None:
-        flags['k'] = int(bool(k))
-    if cb is not None:
-        flags['cb'] = int(bool(cb))
-    if l is not None:
-        flags['l'] = int(bool(l))
+    plugs = []
     for attr in attrs:
-        if not cmds.attributeQuery(attr, n=node, ex=1):
+        try:
+            plug = fn.findPlug(attr, False)
+        except RuntimeError:
+            # 'radius' on a plain transform, for one
             continue
-        for plug in plug_and_children(node, attr, compound=compound):
+        if plug.isCompound:
+            if compound:
+                plugs.append(plug)
+            plugs.extend(plug.child(i) for i in range(plug.numChildren()))
+        else:
+            plugs.append(plug)
+
+    for plug in plugs:
+        keyable, shown = was = plug.isKeyable, plug.isChannelBox
+        if k is not None:
+            keyable, shown = bool(k), shown and not k
+        if cb is not None:
+            keyable, shown = keyable and not cb, bool(cb)
+
+        writes = []
+        if l is not None and not l and plug.isLocked:
+            writes.append({'l': False})
+        changes = [('k', was[0], keyable), ('cb', was[1], shown)]
+        for value in (False, True):
+            writes += [{flag: value} for flag, old, now in changes
+                       if old != now and now is value]
+        if l and not plug.isLocked:
+            writes.append({'l': True})
+        if not writes:
+            continue
+
+        name = f'{node}.{plug.partialName(useLongNames=True)}'
+        for flags in writes:
             try:
-                cmds.setAttr(plug, **flags)
+                cmds.setAttr(name, **flags)
             except RuntimeError as err:
-                logger.trace(f"Skip flags on '{plug}': {err}")
+                logger.trace(f"Skip flags {flags} on '{name}': {err}")
     return True
-
-
-def plug_and_children(node, attr, compound=False):
-    """
-    A plug's per-axis children (and the plug itself when compound), for the
-    cmds fallback path of set_channel_flags.
-
-    Arguments:
-        node (str): Node name
-        attr (str): Attribute name
-        compound (bool): Include the compound plug itself
-
-    Return:
-        list: plug strings
-    """
-    if attr in ('translate', 'rotate', 'scale', 'jointOrient', 'shear'):
-        plugs = [f'{node}.{attr}{axis}' for axis in 'XYZ']
-        if compound:
-            plugs.insert(0, f'{node}.{attr}')
-        return plugs
-    return [f'{node}.{attr}']
 
 
 def set_visibility(node, value, k=1, cb=1, l=0):
@@ -1249,9 +1202,7 @@ def set_visibility(node, value, k=1, cb=1, l=0):
         logger.error(f"'{node}' does not exist.")
         return
     # No attributeQuery for 'visibility': every DAG node has it, and this
-    # runs on every group, control and joint the build touches. The value
-    # is a real scene change so it goes through cmds (undoable); the flags
-    # go through the API (see set_channel_flags).
+    # runs on every group, control and joint the build touches.
     set_channel_flags(node, ['visibility'], l=False)
     cmds.setAttr(f"{node}.visibility", value)
     set_channel_flags(node, ['visibility'], k=k, cb=cb, l=l)
@@ -1295,7 +1246,7 @@ def set_group_visibility(group, visibility=1):
     """
     # create_group calls this for every group the build makes, and the FK
     # SDK stack alone is (NUM_CTRL_FK + 1) groups per joint - twelve plug
-    # flags each, which is why they go through the API
+    # flags each, most of them already set on a rebuild
     set_channel_flags(group, ['translate', 'rotate', 'scale'],
                       k=False, cb=False, l=True)
     set_visibility(group, visibility, k=0, cb=1, l=0)
@@ -1327,8 +1278,7 @@ def set_joint_channels(joint, keyable, visibility=None):
     # translate/rotate/scale exist on every transform-derived node, and so
     # does radius on a joint, so no per-axis or per-attribute
     # attributeQuery. This runs on every rig joint at the end of every
-    # build - ~700 joints on a 12-part roster, ten plug flags each - so the
-    # flags go through the API (see set_channel_flags).
+    # build.
     set_channel_flags(joint, ['translate', 'rotate', 'scale', 'radius'],
                       k=k, cb=cb)
     if visibility is not None:
@@ -1792,6 +1742,36 @@ def attribute_is_proxy(node, attr):
         logger.trace(f"cannot query proxy state of '{node}.{attr}'")
         return False
 
+def edit_attribute(plug, dv=None, **kwargs):
+    """
+    Edit an existing dynamic attribute's definition, for a rebuild that
+    reuses it.
+
+    The default does not go through addAttr's dv flag: undoing that sets the
+    default to 0, even when the edit changed nothing, and Reset would then
+    send the dial there. It is written through the API, and only when it
+    differs. Undo leaves it at the new value.
+
+    Arguments:
+        plug (str): node.attribute
+        dv (float|int|None): Default value, None to leave alone
+        **kwargs: Other addAttr flags to edit, which undo restores
+    """
+    if kwargs:
+        cmds.addAttr(plug, e=1, **kwargs)
+    if dv is None:
+        return
+    sel = om.MSelectionList()
+    sel.add(plug)
+    attribute = sel.getPlug(0).attribute()
+    if attribute.hasFn(om.MFn.kEnumAttribute):
+        fn = om.MFnEnumAttribute(attribute)
+    else:
+        fn = om.MFnNumericAttribute(attribute)
+    if abs(fn.default - dv) > 1e-6:
+        fn.default = dv
+
+
 def set_attr_value(plug, value):
     """
     Set an attribute, skipping it when Maya will not accept the value.
@@ -1906,9 +1886,9 @@ def add_attribute_enum(plug, ln, nn, en=None, dv=0, pxy=None):
                 cmds.addAttr(plug, nn='----------', at='enum', e=1, en=nn)
             cmds.setAttr(plug, cb=1, l=1)
         elif en:
-            cmds.addAttr(plug, nn=nn, at='enum', e=1, en=en, dv=dv, k=1)
+            edit_attribute(plug, dv=dv, nn=nn, at='enum', en=en, k=1)
         else:
-            cmds.addAttr(plug, nn=nn, at='enum', e=1, en='Hide:Show', dv=dv, k=1)
+            edit_attribute(plug, dv=dv, nn=nn, at='enum', en='Hide:Show', k=1)
         logger.trace(f'edited attribute {plug}')
     else:
         if re_divider:

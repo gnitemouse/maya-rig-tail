@@ -9,7 +9,7 @@
 param(
     [Parameter(Mandatory)][ValidateSet('2024', '2025', '2027')][string]$Version,
     [Parameter(Mandatory)][string]$Out,
-    [string[]]$Tests = @('compile', 'meta', 'matchpose', 'pose', 'space', 'layout', 'removal', 'picker', 'ui_sync')
+    [string[]]$Tests = @('compile', 'meta', 'matchpose', 'pose', 'space', 'layout', 'removal', 'picker', 'ui_sync', 'undo')
 )
 $ErrorActionPreference = 'Continue'
 $env:MAYA_SKIP_USERSETUP_PY = '1'
@@ -35,6 +35,7 @@ $cases = [ordered]@{
     # main() makes the offscreen QApplication before Maya starts; True when all pass
     picker    = $pre + "import rig_tail_picker_test as t; sys.exit(0 if t.main('$png') is True else 1)"
     ui_sync   = $pre + "import rig_tail_ui_sync_test as t; sys.exit(0 if t.main() is True else 1)"
+    undo      = $pre + "import rig_tail_undo_test as t; sys.exit(0 if t.main() is True else 1)"
 }
 
 Push-Location $repo

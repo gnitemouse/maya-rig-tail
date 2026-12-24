@@ -219,7 +219,8 @@ def set_joint_attributes(joints):
 
         if cmds.attributeQuery('joint_pos', n=jnt, ex=1):
             cmds.setAttr(f"{jnt}.joint_pos", l=0)  # Unlock
-            cmds.addAttr(f"{jnt}.joint_pos", e=1, dv=v)
+            rt_maya.edit_attribute(f"{jnt}.joint_pos", dv=v)
+            cmds.setAttr(f"{jnt}.joint_pos", v)
             cmds.setAttr(f"{jnt}.joint_pos", cb=1, l=1)  # Channel box, lock
         else:
             cmds.addAttr(jnt, ln='joint_pos', nn='Joint Pos', at='float',

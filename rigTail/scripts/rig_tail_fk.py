@@ -508,14 +508,11 @@ def create_sdk_groups(rigname, joints, typ=rt_constants.TYPE_FK):
                 rt_maya.create_group(sdk_grp)
 
             if idx > 0:
-                # The layer's own copy of joint_pos. Flags go through the API
-                # rather than setAttr: this is the build's hottest loop, and a
-                # flag write here is a command spent on display state.
+                # The layer's own copy of joint_pos
                 v = joint_pos
                 if not fresh and cmds.attributeQuery('joint_pos', n=sdk_grp, ex=1):
                     rt_maya.set_channel_flags(sdk_grp, ['joint_pos'], l=False)
-                    cmds.addAttr(f'{sdk_grp}.joint_pos', e=1, at='float',
-                        min=0, max=1, k=False, h=False, dv=v)
+                    rt_maya.edit_attribute(f'{sdk_grp}.joint_pos', dv=v)
                 else:
                     cmds.addAttr(sdk_grp, ln='joint_pos', nn='Joint Pos', at='float',
                         min=0, max=1, k=False, h=False, dv=v)

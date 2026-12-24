@@ -60,6 +60,7 @@ import maya.cmds as cmds
 from rig_tail_qt import QtWidgets, QtCore, wrapInstance
 
 import rig_tail_constants as rt_constants
+import rig_tail_maya as rt_maya
 import rig_tail_mirror as rt_mirror
 import rig_tail_build_ui as rt_build_ui  # reuse RigPartsEditor
 
@@ -839,13 +840,16 @@ class RigTailSetupUI(QtWidgets.QDialog):
         # Persist the aim/up axes the roll uses, so it matches the dropdowns.
         self.save_current_values()
         failed = []
-        for rigname in rignames:
-            try:
-                if not rt_setup.roll_chain(rigname, angle):
+        # Opened around the loop so the click is one undo however many chains
+        # are listed. The scope roll_chain opens for each is then a no-op.
+        with rt_maya.build_performance_scope('rig_tail roll'):
+            for rigname in rignames:
+                try:
+                    if not rt_setup.roll_chain(rigname, angle):
+                        failed.append(rigname)
+                except Exception as e:
+                    cmds.warning(f'Roll failed on {rigname}: {e}')
                     failed.append(rigname)
-            except Exception as e:
-                cmds.warning(f'Roll failed on {rigname}: {e}')
-                failed.append(rigname)
         if failed:
             cmds.warning(f'Roll: no BN chain rolled for: {", ".join(failed)}. '
                          'Check RIGPARTS and that the skeleton is in the scene.')

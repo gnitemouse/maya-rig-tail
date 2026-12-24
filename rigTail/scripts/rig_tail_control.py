@@ -947,8 +947,8 @@ def add_fk_attributes_to_controls(controls, joints):
         # Attribute: Original Position
         ctrlpos = get_control_position(ctrl, joints)
         if cmds.attributeQuery('orig_position', n=ctrl, ex=1):
-            cmds.addAttr(f'{ctrl}.orig_position', e=1, nn='Orig Position',
-                         at='float', min=0, max=10, dv=ctrlpos*10)
+            rt_maya.edit_attribute(f'{ctrl}.orig_position', nn='Orig Position',
+                                   at='float', min=0, max=10, dv=ctrlpos*10)
         else:
             cmds.addAttr(ctrl, ln='orig_position', nn='Orig Position',
                          at='float', min=0, max=10, dv=ctrlpos*10)
@@ -957,8 +957,8 @@ def add_fk_attributes_to_controls(controls, joints):
         # Attribute: Position
         ctrlpos = get_control_position(ctrl, joints)
         if cmds.attributeQuery('position', n=ctrl, ex=1):
-            cmds.addAttr(f'{ctrl}.position', e=1, nn='Position',
-                         at='float', min=0, max=10, dv=ctrlpos*10)
+            rt_maya.edit_attribute(f'{ctrl}.position', nn='Position',
+                                   at='float', min=0, max=10, dv=ctrlpos*10)
         else:
             cmds.addAttr(ctrl, ln='position', nn='Position',
                          at='float', min=0, max=10, dv=ctrlpos*10)
@@ -966,8 +966,8 @@ def add_fk_attributes_to_controls(controls, joints):
 
         # Attribute: Falloff
         if cmds.attributeQuery('falloff', n=ctrl, ex=1):
-            cmds.addAttr(f'{ctrl}.falloff', e=1, nn='Falloff',
-                         at='float', min=0.1, max=10, dv=2)
+            rt_maya.edit_attribute(f'{ctrl}.falloff', nn='Falloff',
+                                   at='float', min=0.1, max=10, dv=2)
         else:
             cmds.addAttr(ctrl, ln='falloff', nn='Falloff',
                          at='float', min=0.1, max=10, dv=2)

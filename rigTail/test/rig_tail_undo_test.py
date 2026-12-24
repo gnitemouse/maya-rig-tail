@@ -1,0 +1,248 @@
+'''
+# rig_tail_undo_test.py
+author: Daisy Jane @gnitemouse
+
+Tests that one undo takes back a whole click in the Joint Chain Builder,
+Tail Setup and Tail Builder windows.
+
+Each test presses the window's own button, undoes once and compares the
+scene with an export made before the click. Counting undo steps is not
+enough: a build can be one step whose undo stops partway and leaves the
+rig in pieces. Every test opens a NEW SCENE.
+
+Usage:
+    import rig_tail_undo_test as rt_undo_test
+    rt_undo_test.main()        # headless: makes the QApplication first
+    rt_undo_test.run_all()     # inside Maya
+
+Functions:
+    main: start Maya standalone with an offscreen QApplication and run_all
+    run_all: every test below
+    test_chain: Build Joints on several chains
+    test_setup: Run Setup and Roll Chain on skinned tails
+    test_build: a first build, a rebuild, Force Rebuild and Remove Rig
+'''
+
+import os
+import re
+import sys
+import tempfile
+
+import rig_tail_ui_sync_test as rt_ui_sync_test
+
+PARTS = ('L_tail', 'R_tail')
+
+# What a constraint or blend last evaluated, saved with it. The plug is
+# driven, so the stored value is replaced on the next evaluation
+EVALUATED = re.compile(r'"\.(tg\[\d+\]\.tw|tgt\[\d+\]\.wgt|lr)"')
+NUMBER = re.compile(r'-?\d+\.?\d*(?:[eE][-+]?\d+)?')
+
+
+def _state():
+    '''
+    The scene as {node: statements} from an ASCII export: nodes with their
+    UUIDs, attributes, values, flags and connections.
+    '''
+    import maya.cmds as cmds
+    fd, path = tempfile.mkstemp(suffix='.ma', prefix='rt_undo_')
+    os.close(fd)
+    try:
+        cmds.file(path, exportAll=True, type='mayaAscii', force=True)
+        with open(path, encoding='utf-8', errors='replace') as f:
+            text = f.read()
+    finally:
+        os.remove(path)
+
+    state, node = {'connections': set()}, None
+    for line in re.split(r';\r?\n', text):
+        line = ' '.join(line.split())
+        if line.startswith('createNode'):
+            node = line
+            state[node] = set()
+        elif line.startswith('select'):
+            # Maya's own nodes, such as the IK system a first build adds to
+            node = None
+        elif line.startswith('connectAttr'):
+            state['connections'].add(line)
+        elif node and line.startswith(('setAttr', 'addAttr', 'rename')):
+            line = _comparable(line)
+            if line:
+                state[node].add(line)
+    return state
+
+
+def _comparable(line):
+    '''A statement with its float noise rounded off, or None for one that
+    says nothing: an evaluated value, or a channel at zero.'''
+    if line.startswith('rename'):
+        return line
+    if EVALUATED.search(line):
+        return None
+    head, quote, values = line.rpartition('" ')
+    if not quote:
+        return line
+    values = NUMBER.sub(lambda m: f'{round(float(m.group()), 5) + 0.0:g}', values)
+    flagged = re.search(r' -(k|l|cb) ', head)
+    if line.startswith('setAttr') and not flagged and set(values.split()) == {'0'}:
+        return None
+    return head + quote + values
+
+
+def _difference(before, after):
+    '''The first few nodes and statements that differ, or an empty string.'''
+    found = [f'missing {n}' for n in before if n not in after]
+    found += [f'left behind {n}' for n in after if n not in before]
+    for node in before:
+        changed = before[node] ^ after.get(node, before[node])
+        if changed:
+            found.append(f'{node}: {sorted(changed)[0]}')
+    return f'{len(found)} differences: ' + '; '.join(found[:4]) if found else ''
+
+
+def _undo_click(t, label, click):
+    '''Press a button and check that one undo brings the scene back.'''
+    import maya.cmds as cmds
+    cmds.undoInfo(state=True, infinity=True)
+    before = _state()
+    click()
+    t.check(f'{label}: the click changed the scene',
+            bool(_difference(before, _state())))
+    cmds.undo()
+    difference = _difference(before, _state())
+    t.check(f'{label}: one undo restores the scene', not difference, difference)
+
+
+def _scene(s, parts=PARTS, skinned=False):
+    '''New scene with a chain and a mesh per part, listed in the roster.'''
+    import maya.cmds as cmds
+    import rig_tail_test_fixture as rt_fixture
+    cmds.file(new=True, force=True)
+    for part in parts:
+        rt_fixture._make_chain(part, 12)
+        joints = cmds.ls(f'BN_{part}_*_jnt')
+        mesh = cmds.polyCylinder(n=f'{part}_geo', h=20, sy=20, ch=False)[0]
+        cmds.matchTransform(mesh, joints[5])
+        if skinned:
+            cmds.skinCluster(joints, mesh, toSelectedBones=True)
+    cmds.group([f'BN_{p}_00_jnt' for p in parts], n=rt_fixture.FIXTURE_ROOT)
+    cmds.group([f'{p}_geo' for p in parts], n='geometry')
+    s.c.RIGPARTS, s.c.RIGPARTS_EXCLUDE = list(parts), []
+    s.c.ROOT = rt_fixture.FIXTURE_ROOT
+
+
+def _session():
+    '''A window session whose question boxes answer Yes.'''
+    s = rt_ui_sync_test._Session()
+
+    class Session(object):
+        def __enter__(self):
+            s.__enter__()
+            box = s.qt.QMessageBox
+            box.warning = staticmethod(lambda *a, **k: box.Yes)
+            return s
+
+        def __exit__(self, *exc):
+            import maya.cmds as cmds
+            cmds.file(new=True, force=True)
+            return s.__exit__(*exc)
+    return Session()
+
+
+def test_chain():
+    '''
+    Build Joints on several chains, one of them unknown. A click that
+    builds nothing adds no undo.
+    '''
+    t = rt_ui_sync_test._Checks('ONE UNDO: JOINT CHAIN BUILDER')
+    import maya.cmds as cmds
+    import rig_tail_chain_build_ui as rt_chain_build_ui
+    with _session() as s:
+        _scene(s)
+        window = rt_chain_build_ui.JointChainBuilderUI()
+        window.show()
+        try:
+            for label, names, count in (('grow', PARTS, 16), ('shrink', PARTS, 8),
+                                        ('one unknown name', ('L_tail', 'nope', 'R_tail'), 9)):
+                window.txt_chain.setText(', '.join(names))
+                window.spn_count.setValue(count)
+                _undo_click(t, label, window.btn_build.click)
+
+            cmds.createNode('transform', n='last_step')
+            window.txt_chain.setText('nope')
+            window.btn_build.click()
+            cmds.undo()
+            t.check('a click that builds nothing adds no undo',
+                    not cmds.objExists('last_step'))
+        finally:
+            window.close()
+            window.deleteLater()
+    return t.result()
+
+
+def test_setup():
+    '''Run Setup with the skin kept and unbound, and Roll Chain on two chains.'''
+    t = rt_ui_sync_test._Checks('ONE UNDO: TAIL SETUP')
+    import rig_tail_setup_ui as rt_setup_ui
+    with _session() as s:
+        s.c.ORIENT_JOINTS = s.c.MIRROR_ORIENT = s.c.MIRROR_JOINTS = True
+        s.c.MIRROR_DRYRUN, s.c.BIND_GEOMETRY = False, True
+        for label, keep in (('weights kept', True), ('unbound', False)):
+            s.c.KEEP_WEIGHTS = keep
+            _scene(s, skinned=True)
+            window = rt_setup_ui.RigTailSetupUI()
+            window.show()
+            _undo_click(t, label, window.btn_run.click)
+
+        s.c.KEEP_WEIGHTS = True
+        _scene(s, skinned=True)
+        window = rt_setup_ui.RigTailSetupUI()
+        window.show()
+        window.txt_roll_chain.setText(', '.join(PARTS))
+        window.spn_roll.setValue(30)
+        _undo_click(t, 'Roll Chain on two chains', window.btn_roll_plus.click)
+    return t.result()
+
+
+def test_build():
+    '''
+    Build from the skeleton, then rebuild, Force Rebuild and Remove Rig on a
+    keyed rig. The rebuild reuses the controls, so their dials' defaults
+    have to survive its undo too.
+    '''
+    t = rt_ui_sync_test._Checks('ONE UNDO: TAIL BUILDER')
+    import maya.cmds as cmds
+    import rig_tail_build_ui as rt_build_ui
+    with _session() as s:
+        s.c.BUILD_FK = s.c.BUILD_IK = s.c.INDIV_FK = s.c.MAIN_CONTROLLER = True
+        s.c.BIND_GEOMETRY = s.c.KEEP_WEIGHTS = True
+        s.c.EFFECTS = dict.fromkeys(s.c.EFFECTS, True)
+        _scene(s)
+
+        def press(button):
+            window = rt_build_ui.RigTailUI()
+            window.show()
+            getattr(window, button).click()
+
+        _undo_click(t, 'first build', lambda: press('btn_build'))
+        press('btn_build')
+        cmds.setKeyframe('FK_L_tail_00_ctrl', at='rotateZ', t=1, v=0)
+        cmds.setKeyframe('FK_L_tail_00_ctrl', at='rotateZ', t=10, v=35)
+        for label, button in (('rebuild', 'btn_build'),
+                              ('Force Rebuild', 'btn_force'),
+                              ('Remove Rig', 'btn_remove')):
+            _undo_click(t, label, lambda: press(button))
+    return t.result()
+
+
+def run_all():
+    '''Run every test; True when all pass.'''
+    results = [test() for test in (test_chain, test_setup, test_build)]
+    print('\nUNDO:', 'ALL PASS' if all(results) else 'FAILURES')
+    return all(results)
+
+
+def main():
+    '''Headless entry point, as rig_tail_ui_sync_test.main().'''
+    import rig_tail_test_harness as rt_harness
+    rt_harness.start(qt=True)
+    return run_all()
