@@ -147,13 +147,21 @@ def _space_specs(rigname, ik):
     out = [(base, [('Cog', cog), ('Root', root), ('World', None)] + extra)]
     if ik:
         top = rt_naming.fstr(rigname, rt_constants.SPLINE_TOP, rt_constants.TYPE_IK)
-        tip = rt_naming.fstr(rigname, rt_constants.SPLINE_FLOAT_CTRL,
-                             rt_constants.TYPE_IK, rt_constants.NUM_CTRL_IK)
+        last = rt_constants.NUM_CTRL_IK
+        ik_tip = rt_naming.fstr(rigname, rt_constants.SPLINE_IK_CTRL,
+                                rt_constants.TYPE_IK, last)
+        float_tip = rt_naming.fstr(rigname, rt_constants.SPLINE_FLOAT_CTRL,
+                                   rt_constants.TYPE_IK, last)
         mid_rot = rt_naming.fstr(rigname, rt_constants.SPLINE_MID_ROT,
                                  rt_constants.TYPE_IK)
         rest = [('Base', base), ('Cog', cog), ('Root', root), ('World', None)] + extra
         out.append((top, [('Spline', mid_rot)] + rest))
-        out.append((tip, rest))
+        # The IK row nests, so its tip hangs from the control before it. A
+        # row of one hangs from the base control, like the Float tip.
+        before = [('IK', rt_naming.fstr(rigname, rt_constants.SPLINE_IK_CTRL,
+                                        rt_constants.TYPE_IK, last - 1))]
+        out.append((ik_tip, (before if last > 1 else []) + rest))
+        out.append((float_tip, rest))
     return out
 
 

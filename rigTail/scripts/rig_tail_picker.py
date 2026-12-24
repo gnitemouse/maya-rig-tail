@@ -541,6 +541,8 @@ class TailPicker(QtWidgets.QDialog):
             return 'Base'
         if ctrl in rig.spline_ctrls:
             return 'Spline top'
+        if ctrl in rig.ik_ctrls:
+            return 'IK tip'
         if ctrl in rig.float_ctrls:
             return 'Float tip'
         return _short(ctrl)

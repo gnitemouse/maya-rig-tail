@@ -946,7 +946,7 @@ position). A raw switch at rest moves nothing, and a control in a space
 follows exactly what that space follows. It also covers one undo per switch,
 keys in an animated shot, `SPACES_EXTRA` reaching the controls on a light
 rebuild, offsets and the chosen space surviving one, pose matching with the
-top control in World, and a referenced rig.
+top control or the last IK control in World, and a referenced rig.
 
 **`rig_tail_picker_test` needs its own entry point headless.** Maya
 standalone starts a Qt application that cannot hold widgets, so `main()`
@@ -1655,11 +1655,16 @@ rig under any namespace.
 |---------|---------------------------|-----|
 | Base control | Cog, Root, World | Hold the whole tail still under a moving cog |
 | SplineIK top | Spline, Base, Cog, Root, World | Keep the tip of a SplineIK tail planted while the body moves |
+| Last IK control | IK, Base, Cog, Root, World | The same for an IK tail. IK is the control before it in the row |
 | Last Float control | Base, Cog, Root, World | The same for a Float tail |
 
 Each space is named after what it follows, and World is the scene's own
 world. The default is what the control's group hangs from, so a control in
 its default space is the control the rig has without a switch.
+
+A planted control still answers the stretch dial, which moves the control's
+group in every space. A match writes the control too, and leaves its space
+as it was.
 
 `SPACES_EXTRA` adds nodes outside the rig, such as a body's hip joint, to
 every list, each under its short name. A node missing from the scene is left

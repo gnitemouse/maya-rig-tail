@@ -20,6 +20,7 @@ WHICH CONTROLS, WHICH SPACES
 
     The base control           Cog (default), Root, World
     The SplineIK top control   Spline (default), Base, Cog, Root, World
+    The last IK control        IK (default), Base, Cog, Root, World
     The last Float control     Base (default), Cog, Root, World
 
     Each space is named after what it follows, the default first: what
@@ -48,7 +49,8 @@ WHAT IS HELD
 
     Pose matching keeps working with a control out of its default space:
     SplineIK to Float and back, with the top control in World and the cog
-    moved, stays exact.
+    moved, stays exact, and so does IK with its last control in World. The
+    match leaves the space as it was, and the control still ignores the cog.
 
 TOLERANCES
 
@@ -97,16 +99,21 @@ ROT_TOL = 0.01
 
 BASE_SPACES = ['Cog', 'Root', 'World']
 TOP_SPACES = ['Spline', 'Base', 'Cog', 'Root', 'World']
+IK_TIP_SPACES = ['IK', 'Base', 'Cog', 'Root', 'World']
 TIP_SPACES = ['Base', 'Cog', 'Root', 'World']
 
 # Which of the rig's movers a space follows; the rest it must ignore
 FOLLOWS = {
     'Spline': {'root', 'cog', 'base', 'mid_rot'},
+    'IK': {'root', 'cog', 'base', 'ik_before'},
     'Base': {'root', 'cog', 'base'},
     'Cog': {'root', 'cog'},
     'Root': {'root'},
     'World': set(),
 }
+
+# Movers that shape one row, tested on that row's space control alone
+ROW_MOVERS = {'mid_rot': 'top', 'ik_before': 'ik_tip'}
 
 
 class _Checks(object):
@@ -139,20 +146,21 @@ def _space():
 # HELPERS ==============================================================
 
 def _ctrls(rig):
-    '''{name: control} for the three space controls.'''
+    '''{name: control} for the space controls, in the manifest's order.'''
     return {'base': rig.basectrl, 'top': rig.spline_ctrls[4],
-            'tip': rig.float_ctrls[-1]}
+            'ik_tip': rig.ik_ctrls[-1], 'tip': rig.float_ctrls[-1]}
 
 
 def _mode_for(name):
     '''The mode a space control shapes the tail in.'''
-    return {'base': 'Float', 'top': 'SplineIK', 'tip': 'Float'}[name]
+    return {'base': 'Float', 'top': 'SplineIK', 'ik_tip': 'IK',
+            'tip': 'Float'}[name]
 
 
 def _movers(rig):
     return {'root': cmds.ls(rig.cog, long=True)[0].split('|')[-2],
             'cog': rig.cog, 'base': rig.basectrl,
-            'mid_rot': rig.spline_ctrls[5]}
+            'mid_rot': rig.spline_ctrls[5], 'ik_before': rig.ik_ctrls[-2]}
 
 
 def _world(node):
@@ -191,7 +199,7 @@ def _move_movers(rig, seed):
     '''Root, cog and base each moved and turned, at random.'''
     rng = random.Random(seed)
     for name, node in _movers(rig).items():
-        if name == 'mid_rot':
+        if name in ROW_MOVERS:
             continue
         cmds.xform(node, t=[rng.uniform(-2, 2) for _ in range(3)],
                    ro=[rng.uniform(-30, 30) for _ in range(3)])
@@ -227,7 +235,7 @@ def _missing(c):
 # TESTS ================================================================
 
 def test_spaces_built(force=False):
-    '''The manifest lists the three space controls with their spaces.'''
+    '''The manifest lists the space controls with their spaces.'''
     c = _Checks('SPACES BUILT')
     rt_space = _space()
     if not _missing(c):
@@ -236,10 +244,10 @@ def test_spaces_built(force=False):
         rig = _single(force)
         ctrls = _ctrls(rig)
         c.check('the manifest lists the space controls',
-                rig.space_ctrls == [ctrls['base'], ctrls['top'], ctrls['tip']],
+                rig.space_ctrls == list(ctrls.values()),
                 str(rig.space_ctrls))
         for name, want in (('base', BASE_SPACES), ('top', TOP_SPACES),
-                           ('tip', TIP_SPACES)):
+                           ('ik_tip', IK_TIP_SPACES), ('tip', TIP_SPACES)):
             got = rt_space.spaces(ctrls[name])
             c.check(f'{name}: spaces', got == want, str(got))
             c.check(f'{name}: starts in its default',
@@ -299,7 +307,7 @@ def test_follow(force=False):
             for space in rt_space.spaces(ctrl):
                 _set_space_raw(ctrl, space, rt_space)
                 for mover, node in movers.items():
-                    if node == ctrl or (mover == 'mid_rot' and name != 'top'):
+                    if node == ctrl or ROW_MOVERS.get(mover, name) != name:
                         continue
                     before = _world(ctrl)
                     cmds.xform(node, t=(0.7, -0.4, 1.1), ro=(12, -25, 8), r=True)
@@ -416,7 +424,7 @@ def test_targets(force=False):
         c.check('a tail named whole: every space control switches',
                 all(rt_space.current_space(x) == 'Root' for x in ctrls.values()))
         c.check('space_controls of a tail', rt_space.space_controls(rig)
-                == [ctrls['base'], ctrls['top'], ctrls['tip']])
+                == list(ctrls.values()))
         try:
             rt_space.switch_space('Spline', ctrls['base'])
             c.check('a space the control lacks is refused', False)
@@ -496,8 +504,9 @@ def test_rebuild_keeps(force=False):
 
 def test_matchpose_in_space(force=False, seed=3):
     '''
-    With the SplineIK top control in World and the cog moved, matching
-    SplineIK to Float and back stays exact.
+    With the SplineIK top or the last IK control in World and the cog
+    moved, matching to Float and back stays exact, with the stretch dial
+    turned as well, and leaves the control planted.
     '''
     import rig_tail_matchpose as rt_matchpose
     c = _Checks('MATCHPOSE IN SPACE')
@@ -506,20 +515,36 @@ def test_matchpose_in_space(force=False, seed=3):
         return c.result()
     with rt_fixture.isolated_constants():
         rig = _single(force)
-        top = rig.spline_ctrls[4]
-        rig.set_mode('SplineIK')
-        _move_movers(rig, seed)
-        rt_space.switch_space('World', top)
-        _jitter(rig, seed)
-        rt_fixture.evaluate()
-        before = rt_fixture.bn_matrices(rig)
-        rt_matchpose.match_and_switch(rig, 'Float')
-        err = _joints_err(rig, before)
-        c.check('SplineIK -> Float', _held(err), _fmt(err))
-        rt_matchpose.match_and_switch(rig, 'SplineIK')
-        err = _joints_err(rig, before)
-        c.check('Float -> SplineIK, the top control in World', _held(err), _fmt(err))
-        c.check('still in World', rt_space.current_space(top) == 'World')
+        for name in ('top', 'ik_tip'):
+            ctrl, mode = _ctrls(rig)[name], _mode_for(name)
+            for stretch in (0, 3):
+                label = f'{mode}, {name} in World, stretch {stretch}'
+                rig.set_mode(mode)
+                _move_movers(rig, seed)
+                cmds.setAttr(f'{rig.basectrl}.stretch', stretch)
+                rt_space.switch_space('World', ctrl)
+                _jitter(rig, seed)
+                rt_fixture.evaluate()
+                before = rt_fixture.bn_matrices(rig)
+                rt_matchpose.match_and_switch(rig, 'Float')
+                err = _joints_err(rig, before)
+                c.check(f'{label}: to Float', _held(err), _fmt(err))
+                rt_matchpose.match_and_switch(rig, mode)
+                err = _joints_err(rig, before)
+                c.check(f'{label}: and back', _held(err), _fmt(err))
+                c.check(f'{label}: still in World',
+                        rt_space.current_space(ctrl) == 'World')
+                world, base = _world(ctrl), _world(rig.basectrl)
+                cmds.xform(rig.cog, t=(1, 2, -1), r=True)
+                c.check(f'{label}: the cog moves the base',
+                        _error(base, _world(rig.basectrl))['pos'] > 0.1)
+                err = _error(world, _world(ctrl))
+                c.check(f'{label}: and not the control', _held(err), _fmt(err))
+                rt_space.switch_space(0, ctrl)
+                cmds.setAttr(f'{rig.basectrl}.stretch', 0)
+                rt_fixture.reset_pose(rig)
+                for node in _movers(rig).values():
+                    cmds.xform(node, t=(0, 0, 0), ro=(0, 0, 0))
     return c.result()
 
 

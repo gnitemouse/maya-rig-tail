@@ -227,8 +227,8 @@ intact, or the mesh is unbound and rebound from scratch.
   rt_pose.mirror()                      # the selected controls onto the other side
   rt_pose.mirror(flip=True)             # swap the two sides
   ```
-- Space switches let the base control, the SplineIK top and the last Float
-  control follow the cog, the root, the world or a node of the body
+- Space switches let the base control, the SplineIK top and the last IK and
+  Float controls follow the cog, the root, the world or a node of the body
   (`SPACES_EXTRA`) instead of their rig parent. `rig_tail_space` switches
   holding the control where it stands, so the joints do not move.
 
