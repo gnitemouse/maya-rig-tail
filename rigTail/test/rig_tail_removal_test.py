@@ -21,6 +21,8 @@ Functions:
     test_fresh_session: a removal with empty joint caches keeps the pose
     test_overlapping_names: 'tail' beside 'C_tail'
     test_rescue: joints and groups directly under the root outlive it
+    test_other_rigging: rigging that shares the root, cog and groups stays
+        in place and connected
 '''
 
 import logging
@@ -453,6 +455,89 @@ def test_rescue(force=False):
     return c.ok()
 
 
+def test_other_rigging(force=False):
+    c = Checks('OTHER RIGGING IN THE HIERARCHY')
+    rt_fixture.guard_unsaved(force)
+    parts = ('A_tail', 'B_tail')
+    for named in (False, True):
+        how = 'one part at a time' if named else 'all at once'
+        print(f'  {how}')
+        with rt_fixture.isolated_constants():
+            before = _scene(parts)
+            rest = dict(REST)
+            cog, root = 'cog_ctrl', rt_fixture.FIXTURE_ROOT
+            cmds.createNode('transform', n='body_ctrl_grp', p=cog)
+            cmds.circle(n='body_ctrl')
+            cmds.parent('body_ctrl', 'body_ctrl_grp', r=True)
+            cmds.setKeyframe('body_ctrl', attribute='translateX', t=1, v=0)
+            cmds.createNode('transform', n='wing_grp', p='rig_systems')
+            cmds.createNode('joint', n='FK_wing_jnt', p='wing_grp')
+            cmds.createNode('joint', n='BN_wing_jnt', p='skeleton')
+            cmds.parentConstraint('body_ctrl', 'BN_wing_jnt', mo=True)
+            cmds.addAttr(cog, ln='wing_ikfk', at='double', k=True)
+            cmds.connectAttr(f'{cog}.wing_ikfk', 'FK_wing_jnt.translateX')
+            others = ('body_ctrl', 'FK_wing_jnt', 'BN_wing_jnt', cog, 'root_ctrl',
+                      'BN_A_tail_00_jnt', 'BN_B_tail_10_jnt')
+            paths = cmds.ls(others, l=True)
+            cmds.setKeyframe(cog, attribute='A_tail_ikfk', t=1, v=0)
+            before |= set(cmds.ls(others + ('body_ctrl_grp', 'wing_grp'),
+                                  dag=True))
+            if named:
+                for part in parts:
+                    rt_cleanup.remove_rig([part])
+            else:
+                rt_cleanup.remove_rig()
+            c('every other node stays where it was',
+                    cmds.ls(others, l=True) == paths, str(cmds.ls(others, l=True)))
+            c('and stays connected',
+                    bool(cmds.listConnections('body_ctrl.translateX', s=True, d=False))
+                    and cmds.isConnected(f'{cog}.wing_ikfk', 'FK_wing_jnt.translateX'))
+            was = cmds.xform('BN_wing_jnt', q=True, ws=True, t=True)
+            cmds.move(0, 5, 0, cog, r=True)
+            now = cmds.xform('BN_wing_jnt', q=True, ws=True, t=True)
+            c('the cog still carries it', abs(now[1] - was[1] - 5) < 1e-3,
+                    f'{was} {now}')
+            cmds.move(0, -5, 0, cog, r=True)
+            attrs = cmds.listAttr(cog, ud=True)
+            c('the cog keeps only the other attribute',
+                    attrs == ['wing_ikfk'], str(attrs))
+            c('the tails are at rest', all(_near(p, _world(part))
+                                           for part, p in rest.items()))
+            shared = {root, 'geometry', 'controls', 'rig_systems'}
+            left = [n for n in _new_nodes(before) if n not in shared
+                    and not cmds.ls(n, type=('nurbsCurve', 'animCurve',
+                                             'makeNurbCircle', 'constraint'))]
+            c('no part of the tails is left', not left, str(left[:8]))
+            curves = [n for n in cmds.ls(type='animCurve') if 'tail' in n]
+            c('nor its keys', not curves, str(curves))
+            left = {k: v for k, v in rt_cleanup.rig_leftovers(parts).items() if v}
+            c('rig_leftovers reports none', not left, str(left))
+            rt_constants.RIGPARTS = list(parts)
+            _build()
+            c('the tails build again', rt_cache.built_parts() == list(parts))
+            c('and answer their dials', all(_responds('A_tail').values()),
+              str(_responds('A_tail')))
+            rt_cleanup.remove_rig()
+            c('and come off again', not rt_cache.built_parts()
+              and cmds.ls(others, l=True) == paths)
+
+    with rt_fixture.isolated_constants():
+        _scene(parts)
+        cmds.createNode('transform', n='follower')
+        cmds.parentConstraint(COG, 'follower')
+        rt_cleanup.remove_rig()
+        c('a cog that something else follows stays', cmds.objExists(COG))
+
+    with rt_fixture.isolated_constants():
+        _scene(parts)
+        cmds.createNode('transform', n='FK_arm_grp', p=rt_fixture.FIXTURE_ROOT)
+        rt_cleanup.remove_rig()
+        c('a group directly under the root moves out',
+          cmds.objExists('FK_arm_grp')
+          and not cmds.objExists(rt_fixture.FIXTURE_ROOT))
+    return c.ok()
+
+
 def run_all(force=False):
     '''
     Every test; True when all passed.
@@ -464,7 +549,7 @@ def run_all(force=False):
     results = {t.__name__: t(force=True) for t in (
         test_build_leaves_standing, test_remove_part, test_remove_rig_scope,
         test_no_leftovers, test_fresh_session, test_overlapping_names,
-        test_rescue)}
+        test_rescue, test_other_rigging)}
     print('\n=== REMOVAL TEST SUMMARY ===')
     for name, ok in results.items():
         print(f'  {"PASS" if ok else "FAIL"}  {name}')

@@ -714,7 +714,13 @@ depends on how it is called (`removal_scope`):
 | `remove_rig()`, the **Remove Rig** button | Included parts, and built parts `RIGPARTS` no longer lists | Built parts that are excluded |
 | `remove_rig(parts)`, **Remove** in *Edit Rig Parts* | The named parts, which also leave `RIGPARTS`, `RIGPARTS_EXCLUDE` and the cog | Every other built part |
 
-The rig hierarchy, root and cog go with the last built part. Before they do,
+When the last built part goes and other rigging uses the hierarchy, the
+hierarchy stays in place with that rigging, the root and the cog. Other rigging
+means a node the build did not make under the control, systems or cluster
+groups, or a constraint that follows the root or cog. Only the cog's tail
+attributes and the groups left empty are taken.
+
+Otherwise the rig hierarchy, root and cog go too. Before they do,
 everything under the geometry and skeleton groups, anything else under the
 root that the build did not make, and any BN chain elsewhere in the hierarchy
 move to the scene root.
@@ -1837,7 +1843,7 @@ All in `rigTail/test/`.
 | `rig_tail_space_test` | `run_all(force=False)`, `test_spaces_built()`, `test_rest()`, `test_follow()`, `test_switch_holds()`, `test_undo_and_keys()`, `test_targets()`, `test_extra_space()`, `test_rebuild_keeps()`, `test_matchpose_in_space()`, `test_referenced()`, `test_reader_containment()` |
 | `rig_tail_picker_test` | `main(png=None)` (headless), `run_all(force=False)`, `snapshot(path)`, `test_tails()`, `test_pick()`, `test_modes()`, `test_pose()`, `test_spaces()`, `test_jobs()`, `test_relaunch()`, `test_containment()` |
 | `rig_tail_layout_test` | `run_all(force=False)`, `test_option_toggles()`, `test_roster_order()`, `test_roster_helpers()` |
-| `rig_tail_removal_test` | `run_all(force=False)`, `test_build_leaves_standing()`, `test_remove_part()`, `test_remove_rig_scope()`, `test_no_leftovers()`, `test_fresh_session()`, `test_overlapping_names()`, `test_rescue()` |
+| `rig_tail_removal_test` | `run_all(force=False)`, `test_build_leaves_standing()`, `test_remove_part()`, `test_remove_rig_scope()`, `test_no_leftovers()`, `test_fresh_session()`, `test_overlapping_names()`, `test_rescue()`, `test_other_rigging()` |
 | `rig_tail_test_harness` | `start(qt=False)`, `open_scene(path)`, `Checks(title)`, `positions(nodes)`, `moved(nodes, before)`, `evaluate()`, `finish(*checks)`; headless only |
 
 `rig_tail_build_test` also carries per-system checks (`test_matrix`,

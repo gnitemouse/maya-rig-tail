@@ -1031,8 +1031,9 @@ class RigTailUI(QtWidgets.QDialog):
                       f"The rig hierarchy '{root_grp}' stays, because their "
                       f"controls and joints live in it.\n\n")
         else:
-            scope += (f"The whole rig hierarchy '{root_grp}' goes with "
-                      f"them.\n\n")
+            scope += (f"The rig hierarchy '{root_grp}' goes with them, "
+                      f"unless other rigging lives in it. Then it stays, "
+                      f"with that rigging, the root and the cog.\n\n")
 
         answer = QtWidgets.QMessageBox.warning(
             self, 'Remove Rig',
@@ -1406,7 +1407,7 @@ class RigPartsEditor(QtWidgets.QDialog):
                 'FK/IK joints. The BN skeleton goes back to its rest pose and '
                 'the geometry stays bound to it. '
                 + ('' if kept else 'No other part is built, so the rig '
-                   'hierarchy goes too. ')
+                   'hierarchy goes too, unless other rigging lives in it. ')
                 + 'This cannot be reliably undone.\n\nExclude keeps '
                 f'{"it as it is, in its" if one else "them as they are, in their"} '
                 'place.')

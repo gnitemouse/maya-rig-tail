@@ -437,6 +437,111 @@ def _load_joints(parts):
         detect_joints_fk_ik(rigname)
 
 
+def _drop_attribute(node, attr):
+    '''Delete a dynamic attribute if the node has it, with its animation.'''
+    if attr not in (cmds.listAttr(node, ud=True) or []):
+        return
+    rt_meta.clear_channel(f'{node}.{attr}')
+    rt_maya.remove_attribute(node, attr)
+
+
+def _structure_names():
+    '''Names of the groups and controls every build shares between its parts.'''
+    return {rt_naming.fstr('', t) for t in (
+        rt_constants.GEOMETRY_GRP, rt_constants.CONTROL_GRP,
+        rt_constants.SKELETON_GRP, rt_constants.RIG_SYSTEMS_GRP,
+        rt_constants.CLUSTERS_GRP, rt_constants.ROOT_CTRL,
+        rt_constants.COG_CTRL)} | {
+            rt_naming.fstr('', rt_constants.SKELETON_GRP, t)
+            for t in (rt_constants.TYPE_FK, rt_constants.TYPE_IK)}
+
+
+def _part_prefixes(parts):
+    '''What the name of a node the build made for one of the parts starts with.'''
+    return tuple(f'{t}_{p}_' for p in parts for t in (
+        rt_constants.TYPE_FK, rt_constants.TYPE_IK, rt_constants.TYPE_FX))
+
+
+def _other_rigging(root_grp, parts, joint_ids=()):
+    '''
+    What uses the rig hierarchy besides the removed parts: nodes the build did
+    not make under its groups, root or cog, and constraints elsewhere that
+    follow the root or cog. Asked after the parts are torn down.
+
+    The geometry and skeleton groups are not searched, since what they hold
+    can move out (_rescue_from_root).
+
+    Arguments
+        root_grp (str): The rig root group
+        parts (list): Rig parts removed
+        joint_ids (list): UUIDs of their BN joints, which do not count
+
+    Return
+        list: node paths, empty when the hierarchy can go
+    '''
+    made = _structure_names()
+    prefixes = _part_prefixes(parts)
+    joints = set(cmds.ls(joint_ids, l=True)) if joint_ids else set()
+    movable = {rt_naming.fstr('', t) for t in (rt_constants.GEOMETRY_GRP,
+                                              rt_constants.SKELETON_GRP)}
+
+    def children(node):
+        return cmds.listRelatives(node, c=True, typ='transform', f=True) or []
+
+    top = [c for c in children(root_grp)
+           if c.split('|')[-1] in made - movable]
+    found, todo = [], list(top)
+    while todo:
+        for child in children(todo.pop()):
+            leaf = child.split('|')[-1]
+            if leaf in made:
+                todo.append(child)
+            elif not (child in joints or leaf.startswith(prefixes)
+                      or cmds.objectType(child, isAType='constraint')):
+                found.append(child)
+
+    inside = tuple(f'{c}|' for c in top)
+    for template in (rt_constants.ROOT_CTRL, rt_constants.COG_CTRL):
+        ctrl = unique_path(rt_naming.fstr('', template))
+        followers = cmds.listConnections(
+            ctrl, s=False, d=True, type='constraint') if ctrl else None
+        if followers:
+            found += [c for c in cmds.ls(followers, l=True)
+                      if not c.startswith(inside) and c not in found]
+    return found
+
+
+def _strip_shared(parts):
+    '''
+    Take the build's own share off a hierarchy that stays for other rigging:
+    the cog's tail attributes, and the groups left empty with the root's
+    toggles for them.
+    '''
+    _remove_cog_attributes(parts)
+    cog_ctrl = rt_naming.fstr('', rt_constants.COG_CTRL)
+    if cmds.objExists(cog_ctrl):
+        dividers = (rt_constants.TAIL_IKFK_DIVIDER[0],
+                    rt_constants.ALL_DIVIDER[0],
+                    rt_constants.OVERRIDE_DIVIDER[0])
+        for attr in cmds.listAttr(cog_ctrl, ud=True) or []:
+            if attr in dividers or attr.startswith(rt_constants.ALL_PREFIX):
+                _drop_attribute(cog_ctrl, attr)
+
+    root_ctrl = rt_naming.fstr('', rt_constants.ROOT_CTRL)
+    if not cmds.objExists(root_ctrl):
+        return
+    keep = {rt_naming.fstr('', t) for t in (rt_constants.GEOMETRY_GRP,
+                                           rt_constants.SKELETON_GRP)}
+    for attr, _, group, _, _ in rt_connect.rootctrl_attr_specs(True, True, root_ctrl):
+        if not group or group in keep:
+            continue
+        path = unique_path(group)
+        if path and not cmds.listRelatives(path, c=True):
+            rt_maya.remove(path)
+        if not cmds.objExists(group):
+            _drop_attribute(root_ctrl, attr)
+
+
 def _remove_cog_attributes(parts):
     '''Take the switches and Inherit flags of parts that left off the cog, keys too.'''
     cog_ctrl = rt_naming.fstr('', rt_constants.COG_CTRL)
@@ -445,10 +550,7 @@ def _remove_cog_attributes(parts):
     for rigname in parts:
         for template in (rt_constants.IKFK_RESOLVED, rt_constants.OVERRIDE,
                          rt_constants.IKFK):
-            attr = rt_naming.fstr(rigname, template)
-            if cmds.attributeQuery(attr, n=cog_ctrl, ex=True):
-                rt_meta.clear_channel(f'{cog_ctrl}.{attr}')
-                rt_maya.remove_attribute(cog_ctrl, attr)
+            _drop_attribute(cog_ctrl, rt_naming.fstr(rigname, template))
 
 
 def remove_rig(parts=None):
@@ -461,7 +563,9 @@ def remove_rig(parts=None):
     Kept: BN joints (at their rest pose, as plain joints) and all
     geometry, still bound to them. Removed: controls, curves, clusters,
     ikHandles, FX and utility networks, the duplicated FK/IK chains, and
-    the whole rig group hierarchy including root and cog.
+    the whole rig group hierarchy including root and cog. When other rigging
+    lives in that hierarchy or follows its root or cog (_other_rigging), the
+    hierarchy stays where it is and only the build's share of it goes.
 
     With no parts given it takes the included rig parts and any built part
     RIGPARTS no longer lists. An excluded part is one the build leaves
@@ -586,8 +690,17 @@ def remove_rig(parts=None):
         _remove_cog_attributes(leaving)
         removed = True
     elif root_grp and cmds.objExists(root_grp):
-        rescued, stuck = _rescue_from_root(root_grp, joint_ids)
-        logger.debug(f"Moved {rescued} node(s) out of '{root_grp}'")
+        others = _other_rigging(root_grp, parts, joint_ids)
+        if others:
+            names = [n.split('|')[-1] for n in others]
+            logger.info(f"Kept '{root_grp}' for the other rigging in it: "
+                        f"{', '.join(names[:5])}"
+                        + (f' and {len(names) - 5} more' if names[5:] else ''))
+            _strip_shared(parts)
+            stuck = []
+        else:
+            rescued, stuck = _rescue_from_root(root_grp, parts, joint_ids)
+            logger.debug(f"Moved {rescued} node(s) out of '{root_grp}'")
         if stuck:
             abort_build(logger,
                         f"Remove Rig stopped: {len(stuck)} node(s) could not "
@@ -595,7 +708,8 @@ def remove_rig(parts=None):
                         f"group would delete them too: "
                         f"{', '.join(stuck[:5])}. Reparent them by hand, "
                         f"then run Remove Rig again.")
-        rt_maya.remove(root_grp)
+        if not others:
+            rt_maya.remove(root_grp)
         removed = True
     else:
         logger.warning('No rig root group found; nothing to remove')
@@ -821,7 +935,7 @@ def unique_path(node):
     return rt_maya.unique_path(node)
 
 
-def _rescue_from_root(root_grp, joint_ids=()):
+def _rescue_from_root(root_grp, parts, joint_ids=()):
     '''
     Move the skeleton and geometry out of the rig hierarchy to the scene
     root, so deleting the rig root group cannot take them with it.
@@ -841,6 +955,7 @@ def _rescue_from_root(root_grp, joint_ids=()):
 
     Arguments
         root_grp (str): The rig root group about to be deleted
+        parts (list): Rig parts removed
         joint_ids (list): UUIDs of the BN joints that must outlive it
 
     Return
@@ -870,14 +985,8 @@ def _rescue_from_root(root_grp, joint_ids=()):
         if grp:
             move_out(children(grp))
 
-    made = {rt_naming.fstr('', t) for t in (
-        rt_constants.GEOMETRY_GRP, rt_constants.CONTROL_GRP,
-        rt_constants.SKELETON_GRP, rt_constants.RIG_SYSTEMS_GRP,
-        rt_constants.CLUSTERS_GRP, rt_constants.ROOT_CTRL)}
-    made |= {rt_naming.fstr('', rt_constants.SKELETON_GRP, t)
-             for t in (rt_constants.TYPE_FK, rt_constants.TYPE_IK)}
-    prefixes = tuple(f'{t}_' for t in (rt_constants.TYPE_FK, rt_constants.TYPE_IK,
-                                       rt_constants.TYPE_FX))
+    made = _structure_names()
+    prefixes = _part_prefixes(parts)
     move_out([c for c in children(root_grp)
               if c.split('|')[-1] not in made
               and not c.split('|')[-1].startswith(prefixes)])
@@ -984,8 +1093,9 @@ def rig_leftovers(parts=None):
     Rig nodes still in the scene, for checking a removal was complete.
 
     Reports what Remove Rig is supposed to have deleted: the rig root
-    group, anything named with a rig type prefix, and any sweepable
-    utility/anim node carrying a part's name. Read-only.
+    group unless other rigging keeps it, anything named with a rig type
+    prefix, and any sweepable utility/anim node carrying a part's name.
+    Read-only.
 
     Arguments
         parts (list): Rig parts to check, defaulting to RIGPARTS
@@ -1002,7 +1112,8 @@ def rig_leftovers(parts=None):
         for part in parts:
             prefixed.extend(cmds.ls(f'{typ}_{part}_*', long=True) or [])
     return {
-        'root': cmds.ls(root_grp, long=True) or [],
+        'root': [r for r in cmds.ls(root_grp, long=True) or []
+                 if not _other_rigging(r, parts)],
         'prefixed': sorted(dict.fromkeys(prefixed)),
         'utility': _sweep_rig_leftovers(parts, delete=False),
         'manifest': [r.node for r in rt_meta.find_rigs('')
