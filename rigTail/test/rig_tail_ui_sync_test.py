@@ -19,6 +19,7 @@ them back on build, run and close, so the cases are:
     one window open, and the closed one's fields carry over
   - a window the user closed earlier does not write its old fields back
     when the next launch closes it again (Qt 5 sends that a close event)
+  - one undo takes back a Build Joints click on several chains
 
 Run headless:
 
@@ -460,13 +461,66 @@ def test_hidden_relaunch(verbose=True):
     return t.result()
 
 
+def test_build_joints_undo(verbose=True):
+    '''
+    One undo takes back a whole Build Joints click, however many chains the
+    Joint Chain Builder lists, and a click that builds nothing adds no undo.
+    '''
+    t = _Checks('ONE UNDO PER BUILD JOINTS CLICK')
+    import maya.cmds as cmds
+    import rig_tail_chain_build_ui as rt_chain_build_ui
+    import rig_tail_test_fixture as rt_fixture
+    parts = ('L_tail', 'R_tail', 'C_tail')
+
+    def chains():
+        return {j: cmds.xform(j, q=True, ws=True, t=True)
+                for j in cmds.ls(type='joint', long=True)}
+
+    with _Session():
+        cmds.file(new=True, force=True)
+        for part in parts:
+            rt_fixture._make_chain(part, 12)
+        window = rt_chain_build_ui.JointChainBuilderUI()
+        try:
+            window.show()
+            cmds.undoInfo(state=True)
+            before = chains()
+            for label, names, count in (('grow', parts, 16), ('shrink', parts, 8),
+                                        ('one unknown name', parts[:1] + ('nope',) + parts[1:], 9)):
+                window.txt_chain.setText(', '.join(names))
+                window.spn_count.setValue(count)
+                window.btn_build.click()
+                # The joints of each chain, its end joint included
+                t.check(f'{label}: the click re-spaced every chain',
+                        len(chains()) == len(parts) * (count + 1), str(len(chains())))
+                cmds.undo()
+                after = chains()
+                moved = max((abs(a - b) for j in before if j in after
+                             for a, b in zip(before[j], after[j])), default=0.0)
+                t.check(f'{label}: one undo restores every chain',
+                        set(after) == set(before) and moved < 1e-6,
+                        f'{len(after)} joints, moved {moved:.2e}')
+
+            cmds.createNode('transform', n='last_step')
+            window.txt_chain.setText('nope')
+            window.btn_build.click()
+            cmds.undo()
+            t.check('a click that builds nothing adds no undo',
+                    not cmds.objExists('last_step'))
+        finally:
+            window.close()
+            window.deleteLater()
+            cmds.file(new=True, force=True)
+    return t.result()
+
+
 def run_all(verbose=True):
     '''Run every test; True when all pass.'''
     results = [test(verbose) for test in (
         test_load_reaches_other, test_save_collects_both,
         test_rigparts_refresh, test_rigparts_editor, test_ik_only_load,
         test_relaunch,
-        test_hidden_relaunch)]
+        test_hidden_relaunch, test_build_joints_undo)]
     print('\nUI SYNC:', 'ALL PASS' if all(results) else 'FAILURES')
     return all(results)
 

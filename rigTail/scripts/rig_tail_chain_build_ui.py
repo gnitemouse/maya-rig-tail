@@ -823,34 +823,37 @@ class JointChainBuilderUI(QtWidgets.QDialog):
         # list of four still leaves the other three rebuilt.
         done, failed, fellback = [], [], []
         self._ambiguous = set()
-        for name in names:
-            root = self._resolve_root(name)
-            if not root:
-                if self._ambiguous:
-                    cmds.warning(
-                        f'"{name}" names more than one joint chain in this '
-                        'scene. Select a joint of the chain you mean and '
-                        'click Select - a typed name cannot say which.')
-                else:
-                    cmds.warning(f'No chain found for "{name}" - not a rig '
-                                 'part or joint name in this scene.')
-                failed.append(name)
-                continue
-            # None means the whole chain. A from-selected rebuild with no
-            # recorded pick is a typed entry: say so rather than quietly
-            # doing something other than the option shown.
-            start = self._starts.get(name) if from_selected else None
-            if start and not cmds.objExists(start):
-                start = None
-            if from_selected and not start:
-                fellback.append(name)
-            try:
-                rt_chain.rebuild(root, n, mode, param, invert, snap, orient,
-                                 start, add_ee)
-                done.append(name)
-            except Exception as exc:
-                cmds.warning(f'Rebuild failed on {name}: {exc}')
-                failed.append(name)
+        # Opened around the loop so the click is one undo however many chains
+        # are listed. The scope rebuild opens for each chain is then a no-op.
+        with rt_maya.build_performance_scope(name='Joint Chain Builder'):
+            for name in names:
+                root = self._resolve_root(name)
+                if not root:
+                    if self._ambiguous:
+                        cmds.warning(
+                            f'"{name}" names more than one joint chain in this '
+                            'scene. Select a joint of the chain you mean and '
+                            'click Select - a typed name cannot say which.')
+                    else:
+                        cmds.warning(f'No chain found for "{name}" - not a rig '
+                                     'part or joint name in this scene.')
+                    failed.append(name)
+                    continue
+                # None means the whole chain. A from-selected rebuild with no
+                # recorded pick is a typed entry: say so rather than quietly
+                # doing something other than the option shown.
+                start = self._starts.get(name) if from_selected else None
+                if start and not cmds.objExists(start):
+                    start = None
+                if from_selected and not start:
+                    fellback.append(name)
+                try:
+                    rt_chain.rebuild(root, n, mode, param, invert, snap, orient,
+                                     start, add_ee)
+                    done.append(name)
+                except Exception as exc:
+                    cmds.warning(f'Rebuild failed on {name}: {exc}')
+                    failed.append(name)
         if done:
             cmds.warning(f'Re-spaced {len(done)} chain(s) to {n} joints '
                          f'({mode}): {", ".join(done)}.')
