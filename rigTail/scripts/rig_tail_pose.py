@@ -2,118 +2,112 @@
 # rig_tail_pose.py
 author: Daisy Jane @gnitemouse
 
-Everyday pose work on a built tail: select its controls, reset them,
-mirror them onto the other side, key them.
+Everyday pose work on a built tail: selects its controls, resets them,
+mirrors them onto the other side and keys them.
 
-Runs on the animator's side, like rig_tail_matchpose: every control comes
-from the rig manifest (rig_tail_meta), so it works on a referenced rig
-under any namespace and never reads rig_tail_constants. Each call that
-writes is one undo step.
+This header is a guide to the module. It starts with the calls, says how the
+controls and channels are chosen, and then how a mirror works. For the
+buttons and the tables of targets and modes, see Posing in
+rig_tail_documentation.md.
 
-WHAT A TARGET NAMES
+USING IT
 
-    Every function takes a target: None for the selection, a RigPart, a
-    node name, or a list of them.
-        A control of a tail (as the manifest records it) names itself.
-        A RigPart, or any other node of a tail (a joint, the manifest),
-            names every control of that tail.
-        The cog names nothing: every tail of a character shares it, and
-            none of them lists it among its controls.
-    The mode argument widens a target to whole tails and picks from them:
-        None      what the target names, as above
-        'all'     every control of each tail named, base control first
-        'base'    each tail's base control
-        'active'  the controls of the mode each tail is in now
-        a mode    as RigPart.mode_index takes it: index, name or kind
-    A mode's controls are RigPart.mode_controls: the IK-family modes list
-    the up-vector pair with them, FK the base one that turns its root, and
-    none lists the base control.
+    With controls selected:
 
-WHICH CHANNELS
+        import rig_tail_pose as rt_pose
+        rt_pose.reset()                     # the selected controls
+        rt_pose.mirror()                    # the selected side onto the other
+        rt_pose.mirror(flip=True)           # swap the two sides
+        rt_pose.key()
 
-    Every keyable channel a control shows, except visibility and proxy
-    attributes. The proxies are the cog's mode switch and the base
-    control's dials seen from the other controls; writing through one
-    would write its master, which the base control's own channels (or the
-    switch) already cover. A locked channel, or one driven by anything but
-    an animCurve, is left alone and reported in a warning.
+    To work on a whole tail, name the tail or a mode:
 
-DIALS A TAIL INHERITS
+        import rig_tail_meta as rt_meta
+        rt_pose.reset(rt_meta.find_rig('C_tail'))
+        rt_pose.select(mode='active')       # the current mode's controls
+        rt_pose.key(mode='fk')
 
-    Under the Main Controller a tail whose Inherit flag reads Cog takes its
-    stretch, twist and animation dials from the cog's ALL TAILS section,
-    and the copies on its own base control drive nothing. Every tail on
-    Cog shares those values, so writing them would change all of them.
-    Instead:
-        reset, mirror, flip   a write that would change a dial the tail
-                              inherits switches the tail to Base first
-                              (RigPart.set_inherit), which copies the ALL
-                              TAILS values and keys onto its own dials so
-                              nothing else moves; then the write lands on
-                              the tail alone. A write that leaves the dial
-                              where it is switches nothing.
-        mirror, flip          read an inheriting source tail's dials from
-                              ALL TAILS: the values it shows.
-        key                   leaves out the base control's copies of the
-                              dials a tail inherits, which nothing reads.
-                              The shared values are the cog's to key.
-    A tail whose flag is keyed or locked is not switched; its dials are
-    left alone, with a warning.
+    Each call that writes is one undo step. reset and mirror take a key
+    argument: None keys only the channels that already have animation, True
+    keys every channel written, and False keys nothing.
 
-KEYS
+HOW THE CONTROLS ARE CHOSEN
 
-    key=None (default) keys only the channels written that already carry
-    animation, so a reset or a mirror on an animated frame survives a time
-    change; key=True keys every channel written; key=False keys nothing.
+    1. _resolve turns the target into tails and controls. The target is the
+       selection when it is None. Otherwise it is a RigPart, a node, or a
+       list of them. A control means itself. Any other node of a tail, such
+       as a joint, means all the controls of that tail. The cog means
+       nothing, because every tail shares it.
+    2. With mode, _targets takes the whole tails instead and picks from
+       them: 'all', 'base', 'active', or one mode. The IK modes include the
+       up-vector controls, and FK includes the base one, which turns its
+       root. No mode includes the base control.
 
-HOW A POSE IS MIRRORED
+HOW THE CHANNELS ARE CHOSEN
 
-    The L and R tails of a pair are built as mirror images, and at rest
-    every control's world frame is its partner's reflected through the
-    cog's YZ plane, with each local axis possibly turned round: under the
-    default 'mirror' behavior the IK-family controls turn Y and the FK
-    controls turn all three. Call the turned axes' signs s, and det the
-    product of the three: a reflection carries a channel across as
-        translate along axis k   times s[k]
-        rotate about axis k      times s[k] * det
-        scale, and every dial    as is
-    Each Euler factor reflects on its own, so this holds in any rotate
-    order, and channels go across value by value: a keyed 370 degrees
-    stays 370, not 10.
+    _channels returns every keyable channel of a control except visibility
+    and proxies. A proxy shows a dial of the cog or the base control, and
+    writing to it would change that dial. Locked channels, and channels
+    driven by anything but keys, are left alone and named in a warning.
 
-    The signs are measured, not read from MIRROR_BEHAVIOR, which in an
-    animator's session says nothing about the rig in front of them. They
-    hold between REST frames, and a posed parent turns its child's frame,
-    so mirror puts both tails at rest, measures, puts every channel back
-    and only then writes the mirrored values, all inside the one undo step,
-    with Auto Key off so the trip to rest leaves no keys. A pair whose
-    frames are not mirror images by axis signs is refused.
+    Tails on Inherit: Cog all use the ALL TAILS dials. A write to one tail
+    must not change the others:
 
-    Dials go across unchanged because the build signs them on the way in:
-    under MIRROR_BEHAVIOR 'mirror' or 'symmetric' the same value moves a
-    pair as mirror images (rig_tail_mirror). Under 'parallel' the same
-    value moves both sides the same way, so there a dial copied across is
-    not its mirror.
+        reset, mirror   _free_dials switches a tail to Base first if the
+                        write would change a dial it inherits. The ALL TAILS
+                        values are copied to its own dials, so nothing else
+                        moves. A tail whose flag is keyed or locked keeps
+                        its dials, with a warning.
+        mirror          reads an inheriting tail's dials from ALL TAILS.
+        key             leaves inherited dials out. They are the cog's.
 
-    The tail's mode goes across too when a whole tail is named, or a mode
-    is; naming single controls copies just those. A partner whose switch
-    also decides some third tail (the cog's ALL IKFK, on a rig built
-    before v1.1 and not rebuilt since) is left in its mode, with a warning.
+HOW A MIRROR WORKS
 
-    A center tail has no partner and is skipped with a warning.
+    1. _mirror_pairs finds the partner of each control. Center tails have
+       none and are skipped with a warning.
+    2. _measure_signs puts both tails at rest and compares the axes of each
+       pair of controls through the cog's YZ plane. Then it puts every
+       channel back. Auto Key is off for this.
+    3. The values are written to the partner with those signs. If s is the
+       sign of an axis and det is the product of the three signs:
 
-Usage:
-    import rig_tail_pose as rt_pose
-    rt_pose.select('C_tail_base_ctrl', mode='all')   # every control of the tail
-    rt_pose.select(mode='active')                    # the selection's tails, live mode
-    rt_pose.reset()                                  # the selected controls
-    rt_pose.reset(rt_meta.find_rig('C_tail'))        # a whole tail
-    rt_pose.mirror()                                 # selected side onto the other
-    rt_pose.mirror(flip=True)                        # swap the two sides
-    rt_pose.key(mode='fk')                           # key the selection's FK controls
+           translate   times s
+           rotate      times s x det
+           scale       unchanged
+           dials       unchanged
+
+       Each rotate channel mirrors on its own. That works in any rotate
+       order, and a key at 370 degrees stays at 370.
+    4. _mirror_mode copies the mode too, if a whole tail or a mode was
+       named.
+
+ADDING TO IT
+
+    A new list of controls in the manifest: add it to CONTROL_LISTS, which
+    pairs the controls of two tails by their place in each list.
+
+    rig_tail_pose_test checks every call on a built pair.
+
+THINGS TO WATCH FOR
+
+    The module runs in an animator's scene. It reads the rig through its
+    manifest and never reads rig_tail_constants. The signs are measured for
+    the same reason: MIRROR_BEHAVIOR in that session may not describe the
+    rig.
+
+    Measure the signs at rest. A posed parent turns the frames of its
+    children.
+
+    Dials are copied as they are because the build gives them their sign,
+    under the behaviors 'mirror' and 'symmetric'. Under 'parallel' the same
+    value moves both sides the same way, so a copied dial isn't a mirror.
+
+    On a rig built before v1.1 and not rebuilt since, one switch can decide
+    several tails. mirror leaves a partner's mode alone if its switch also
+    decides a third tail, and warns.
 
 Functions:
-    controls: the controls a target names
+    controls: the controls in a target
     select: select them
     reset: put their channels back to their defaults
     mirror: pose their partners as their mirror image, or swap the two
@@ -145,11 +139,11 @@ MIRROR_TOLERANCE = 1e-3
 
 def controls(target=None, mode=None):
     '''
-    The controls a target names, in tail order, each once.
+    The controls in a target, in tail order, each once.
 
     Arguments
         target: None for the selection; a RigPart, a node, or a list of
-            them (see the module notes)
+            them (see the header)
         mode: None, 'all', 'base', 'active', or a mode as
             RigPart.mode_index takes
 
@@ -228,8 +222,8 @@ def _same(a, b):
 
 def select(target=None, mode='all', add=False):
     '''
-    Select the controls a target names. The selection is left as it is,
-    with a warning, when the target names none.
+    Select the controls in a target. If there are none, the selection stays
+    as it is, with a warning.
 
     Arguments
         target: as controls(); None for the current selection
@@ -253,13 +247,14 @@ def select(target=None, mode='all', add=False):
 
 def reset(target=None, mode=None, key=None):
     '''
-    Put every channel of the controls a target names back to its default:
+    Put every channel of the controls in a target back to its default:
     transforms to identity, dials to the value they were made with.
 
     Arguments
         target: as controls(); None for the selected controls
         mode: as controls()
-        key (bool or None): see KEYS in the module notes
+        key (bool or None): None keys channels already animated, True keys
+            every channel written, False keys nothing
 
     Return
         dict: {plug: value} for every channel written
@@ -289,15 +284,16 @@ def _default(plug):
 
 def mirror(target=None, mode=None, flip=False, key=None):
     '''
-    Pose the partner of each control a target names as its mirror image,
-    or with flip, swap the two sides' poses.
+    Pose the partner of each control in a target as its mirror image, or
+    with flip, swap the two sides' poses.
 
     Arguments
         target: as controls(); None for the selected controls
         mode: as controls()
         flip (bool): Swap the poses of the controls named and their
             partners, both read before either is written
-        key (bool or None): see KEYS in the module notes
+        key (bool or None): None keys channels already animated, True keys
+            every channel written, False keys nothing
 
     Return
         dict: {plug: value} for every channel written
@@ -491,8 +487,8 @@ def _mirror_mode(rig, mode, sources, written, skipped):
 
 def key(target=None, mode=None):
     '''
-    Key every channel of the controls a target names, at the current
-    frame, at the value it holds.
+    Key every channel of the controls in a target, at the current frame
+    and value.
 
     Arguments
         target: as controls(); None for the selected controls
@@ -553,10 +549,9 @@ def _read_inherited(values):
 def _free_dials(plan):
     '''
     Ready a {plug: value} write for the tails that inherit some of its
-    dials: switch to Base each tail whose inherited dials it would change
-    (see DIALS A TAIL INHERITS), and take out of plan the inherited dials
-    left, which already show their value or whose tail could not be
-    switched.
+    dials. Each tail whose inherited dials it would change is switched to
+    Base. The inherited dials left are taken out of plan: they already show
+    their value, or their tail could not be switched.
 
     Return
         list: the RigParts switched to Base
@@ -586,7 +581,7 @@ def _free_dials(plan):
 # CHANNELS =============================================================
 
 def _channels(ctrl):
-    '''The plugs of a control an animator poses: see WHICH CHANNELS.'''
+    '''The plugs of a control an animator poses, see the header.'''
     user = set(cmds.listAttr(ctrl, userDefined=True) or [])
     out = []
     for attr in cmds.listAttr(ctrl, keyable=True) or []:

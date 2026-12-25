@@ -2,121 +2,169 @@
 # rig_tail_matchpose.py
 author: Daisy Jane @gnitemouse
 
-Match and switch: change a tail's mode without the joints moving.
+Match and switch: changes a tail's mode without moving its joints.
 
-The mode switch is a hard enum. Set-driven keys snap the cluster
-constraints and the BN blend at whole values, so switching a posed tail
-drops it onto wherever the new mode's controls happen to be. This module
-first poses the new mode's controls to hold the current pose, then flips
-the switch, as one undoable step.
+This header is a guide to the module. It starts with switching a tail from
+a script, then says how a match runs and how each direction is solved, and
+ends with how to add to it. For the directions that work and how close each
+one is, see Matching a pose in rig_tail_documentation.md.
 
-Runs on the animator's side: everything it needs comes from the rig
-manifest (rig_tail_meta), so it works on a referenced rig under any
-namespace and never reads rig_tail_constants.
+USING IT
+
+    Select a control of the tail and name the mode to switch to:
+
+        import rig_tail_matchpose as rt_matchpose
+        rt_matchpose.match_selected('IK')
+
+    To switch a tail without selecting it, find it by name:
+
+        import rig_tail_meta as rt_meta
+        rig = rt_meta.find_rig('C_tail')
+        rt_matchpose.match_and_switch(rig, 'FK')
+
+    A mode is given by name, kind ('spline', 'ik', 'float', 'fk') or index.
+    The key argument decides what is keyed: None keys only the channels
+    that already have animation, True keys every channel written, and False
+    keys nothing.
+
+HOW A MATCH RUNS
+
+    match_and_switch does this in one undo step:
+
+    1. It finds the tails that share the switch. Every tail has its own, so
+       this is one tail, except on an old rig (see THINGS TO WATCH FOR).
+       can_match checks each one, and an unsupported direction raises
+       NotImplementedError before anything changes.
+    2. _capture reads the pose: the BN joints, the cluster pivots and the
+       up-vector controls.
+    3. For a switch into FK, _fit_lengths sets the stretch dial so that the
+       FK chain is as long as the pose.
+    4. The new mode's controls are placed, and write_switch changes the
+       mode. Directions that are fitted run after the switch, so that each
+       trial moves the BN joints.
+    5. key_written sets the keys once, after every channel has its final
+       value. The trial values of a fit never get into a curve.
 
 HOW EACH DIRECTION IS SOLVED
 
-    Within the IK family (SplineIK, IK, Float).
-        The three modes drive the same five clusters, each through its own
-        weight of one parentConstraint, and the clusters are all that shape
-        the curve. Every cluster's own CVs sit at its pivot, so only the
-        pivot's POSITION reaches the curve: a control's rotation moves the
-        controls nested under it, never its own cluster's CVs. Matching is
-        therefore placing each target control on its cluster's current
-        pivot, base to tip, then putting the two up-vector controls back
-        where they were, since their groups follow the first and last
-        control of whichever mode is active. Exact.
+    Between SplineIK, IK and Float (_pose_ik_family)
 
-        Into SplineIK at a NUM_CTRL_IK other than 5 some spline controls
-        drive several clusters; each is put at the mean of its clusters,
-        which is a fit, not a solve.
+        The three modes drive the same clusters, and only the clusters
+        shape the curve. The CVs of a cluster sit at its pivot, so only the
+        position of the pivot matters. Each new control goes on the pivot
+        of its cluster, base to tip. The up-vector controls are then put
+        back, because their groups follow the end controls of the active
+        mode. This is exact.
 
-    Into FK, with Indiv FK built.
-        Every FK joint has an individual control that adds onto the
-        rotation of the SDK layer directly above it. Base to tip, the
-        layer's rotation is solved so the FK joint's world orientation
-        equals the BN joint's, and the difference is written to the
-        control. Positions then follow from the orientations and the bone
-        lengths: exact while the tail is at rest length and its first
-        joint is where FK's is, close otherwise.
+        If there are more clusters than main SplineIK controls, some
+        controls drive several clusters. Each one goes to the mean of its
+        clusters, and the match is close instead of exact.
 
-    Out of FK into the IK family. A fit.
-        Ten joints bent freely cannot all lie on a curve shaped by five
-        points, so the target holds the pose as closely as it can. The
-        control positions and up-vector tilts are fitted by damped least
-        squares (Levenberg-Marquardt) on each joint's world orientation and
-        position against the FK pose's, with the switch already flipped so
-        the rig itself evaluates every trial. The fit starts from the rig's
-        own rest pose, every target control at zero, and walks the target
-        from there to the FK pose in a few steps, so it follows the answer
-        joined to rest rather than whichever one a start leans towards. The
-        manifest records where every IK-family control sits relative to its
-        nearest joint at rest (rig_tail_meta restFit), which gives the
-        controls their orientations and the joints they move with between
-        steps. A rig whose manifest predates restFit is refused: rebuild it.
+    Into FK with Indiv FK (_pose_fk)
 
-    Into FK without Indiv FK. A fit.
-        Only the variable FK controls can hold the pose: a few bends, each
-        shared out over the joints under its falloff as Euler rotations.
-        There is no closed-form inverse, so the same solver fits them after
-        the switch, in two stages: the chain's shape first, each joint's
-        turn from its parent, which converges from far off even on a long
-        tail; then the joints' world orientations and positions. With
-        fit_layout the controls also slide and change their falloff, fitted
-        from several starting layouts with the closest kept; off by
-        default, since those are the animator's layout. The trials run on
-        a Python model of the chain compiled from the rig (_VariableFk),
-        not on the rig, and the answer is written once.
+        Every joint has its own control, which adds to the rotation of the
+        SDK group above it. Each control is given the rotation that turns
+        its FK joint like the BN joint, base to tip. This is exact while
+        the bones have their FK length and the first joint hasn't moved.
 
-    FK length, into either FK.
-        FK lengthens only through a stretch dial, so a Float or IK pose
-        whose curve grew would land short at the tip by the stretch. The
-        dial FK reads (the tail's own, or the cog's ALL TAILS one when the
-        tail inherits it) is set first so the FK chain is as long as the
-        pose, within the stretch clamp. Bones stretch evenly in FK, so an
-        unevenly stretched pose is matched in shape at those bones. A dial
-        several tails share is set only when they all agree on its value;
-        otherwise each tail needing another length is switched to its own
-        dials (Inherit: Base, nothing moving) and given its length there.
-        FK never moves the root joint, so a pose whose base was moved lands
-        only as close as that allows.
+    Out of FK (_fit_from_fk)
 
-    Refused with NotImplementedError: out of FK on a manifest without rest
-    frames, and into FK on a rig with no FK controls.
+        FK can bend each joint on its own, and a curve with fewer points
+        can't follow every bend, so this is a fit. A least-squares solver
+        (Levenberg-Marquardt) moves the controls and tilts the up-vector
+        controls until each BN joint is close to the pose.
 
-SWITCHES SHARED BY SEVERAL TAILS
+        A curled pose has several good answers, and a search that starts at
+        the pose can find a different one on each side of a mirrored pair.
+        The fit starts at the rest pose instead, where the answer is known:
+        every control at zero. It then walks to the FK pose in
+        FIT_FROM_FK_STAGES steps, and each step starts from the answer of
+        the one before.
 
-    Every tail has its own switch. On a rig built before v1.1 under the
-    Main Controller and not rebuilt since, a tail inheriting from the cog
-    is switched by writing ALL IKFK, which switches every tail following
-    it. All of them are matched together, so none pops.
+        The manifest stores where each control sits at rest, relative to
+        its nearest joint (restFit). That gives the controls their
+        orientation, and moves them along with the joints between steps.
 
-KEYS
+    Into FK without Indiv FK (_fit_variable_fk)
 
-    key=None (default) keys only channels that already carry animation,
-    and the switch if it does, so a matched frame in an animated shot
-    survives a time change. key=True keys every channel written; key=False
-    keys nothing. Keys are set once, after every channel holds its final
-    value, so a fit's trial values never reach a curve. Channels driven by
-    anything but an animCurve are left alone and reported.
+        Each variable FK control shares its rotation out over the joints
+        under its falloff, so this is a fit too. It runs in two stages:
 
-Usage:
-    import rig_tail_matchpose as rt_matchpose
-    import rig_tail_meta as rt_meta
-    rig = rt_meta.find_rig('C_tail')
-    rt_matchpose.match_and_switch(rig, 'FK')      # by name, kind or index
-    rt_matchpose.match_and_switch(rig, 'float')
-    rt_matchpose.match_selected('IK')             # rigs of the selected controls
+        a. Shape: how much each joint turns from its parent. This gets
+           close even from far away.
+        b. Placement: the world orientation and position of each joint, so
+           that small errors at the base don't add up at the tip.
+
+        The trials run on a model of the chain in Python (_VariableFk), and
+        the answer is written to the rig once. If the model can't reproduce
+        the rig, the trials run on the rig, and _VariableFk.refused has the
+        reason. The up-vector base control isn't fitted. _turn_root solves
+        it after every trial, so the first joint always matches.
+
+        fit_layout=True also moves the controls along the tail and changes
+        their falloff. It tries several starting layouts and keeps the
+        closest. It is off by default because the layout is the animator's.
+
+    The length of FK (_fit_lengths)
+
+        FK gets longer only through a stretch dial, and stretches every
+        bone alike. The target is the pose rebuilt with those bone lengths
+        (_unstretched), so an unevenly stretched pose keeps its shape and
+        may end short or long at the tip.
+
+        Tails on Inherit: Cog share the ALL TAILS dial. It is set only if
+        they all need the same value. Otherwise each tail that needs
+        another length is switched to Base and gets it on its own dial.
+
+ADDING TO IT
+
+    A new mode in the IK family: add its kind to IK_FAMILY, and the list of
+    its controls to _cluster_targets and _fit_from_fk. The manifest has to
+    record the controls and their rest frames (rig_tail_meta).
+
+    A new node type between the variable FK controls and the joints: teach
+    it to _VariableFk._compile_math. Without that, the fit still works but
+    runs on the rig, which is slow.
+
+    rig_tail_matchpose_test measures every direction on a built rig.
+
+THINGS TO WATCH FOR
+
+    The module runs in an animator's scene, where the rig may be referenced
+    and the build modules may not be loaded. It reads the rig through its
+    manifest, and never reads rig_tail_constants.
+
+    Score orientation as well as position. A fit on positions alone, or on
+    points held at a distance from each joint, trades twist for position.
+
+    Tilt an up-vector control only about the two axes square to its up
+    axis. Turning it about the up axis changes nothing, so the solver
+    drifts along it until the twist flips.
+
+    Fit the running sums of the variable FK rotations, not the values of
+    the controls. A control turns every joint after it, and neighbouring
+    controls would drift to large opposite rotations.
+
+    Locked channels, and channels driven by anything but keys, are left
+    alone and named in a warning.
+
+    A rig built before v1.1 under the Main Controller, and not rebuilt
+    since, switches its tails with ALL IKFK on the cog. Every tail that
+    inherits it is matched together. A manifest from before restFit can't
+    match out of FK until the rig is rebuilt.
+
+    The solver is written out here because Maya may not ship numpy.
 
 Functions:
-    match_and_switch: match one tail (and any sharing its switch), switch
-    match_selected: match_and_switch for the rigs of the selection
+    match_and_switch: match one tail, and any that share its switch
+    match_selected: match_and_switch for the tails of the selection
     can_match: whether a direction is supported, and whether it is exact
-    Shared with rig_tail_space, which holds a control in place the same way:
+    Used by rig_tail_space too:
         set_world: put a control at a world matrix through its free channels
         write_switch: write an enum switch, keyed if it is animated
-        key_written: key the channels a match wrote
-        undo_chunk, cached: one undo step; plug lookups held for its length
+        key_written: key the channels that a match wrote
+        undo_chunk: make everything inside it one undo step
+        cached: look up plugs once while it is open
 '''
 
 import math
@@ -133,8 +181,7 @@ ROTATE = ('rotateX', 'rotateY', 'rotateZ')
 
 # The fits' solver: its default iteration count, and the finite-difference
 # step as a fraction of a bone. Each iteration evaluates the rig once per
-# unknown (21 out of FK: five controls and two up-vectors) plus once per
-# damping trial.
+# unknown plus once per damping trial.
 FIT_ITERATIONS = 8
 # Out of FK: iterations, most of which the solver's stall test cuts short,
 # and how far one may move a control, in bones (turns use FIT_REACH_DEGREES)
@@ -371,21 +418,15 @@ def _pose_ik_family(rig, cap, dst, written, skipped):
 
 def _fit_from_fk(rig, cap, dst, written, skipped):
     '''
-    Fit the IK-family target to an FK pose by damped least squares on the
-    joints' world orientations and positions, tracked from rest.
-    Runs after the switch, so every trial is the rig's own evaluation.
+    Fit the IK-family target to an FK pose, walking there from rest. Runs
+    after the switch, so every trial is the rig's own evaluation.
 
-    A curled pose leaves that fit more than one answer to settle into, and
-    a search started straight at the pose finds whichever its start leans
-    towards: a tail and its mirror image have landed 18 and 4 degrees off.
-    So the fit does not start at the pose. With every target control and
-    up-vector at zero the rig holds its own rest pose, and that pose's
-    answer is known exactly: those controls as they stand. The target is
-    then walked from that pose to the FK pose in FIT_FROM_FK_STAGES steps
-    (_chain_path), each step's answer carried along with the tail to start
-    the next, so each search starts beside the answer it is after and the
-    fit follows the one answer joined to rest. Mirrored poses stay mirrored
-    all the way, and there is no starting placement to choose.
+    With every target control and up-vector at zero, the rig holds its rest
+    pose, and those zeros are the exact answer for it. The target then
+    moves from rest to the FK pose in FIT_FROM_FK_STAGES steps
+    (_chain_path). Each step starts from the last answer, moved along with
+    the joints. Mirrored poses stay mirrored all the way. The header says
+    why the fit doesn't start at the pose.
     '''
     fit = rig.rest_fit
     frames = [_unscaled(m) for m in cap['bn']]
@@ -533,20 +574,16 @@ def _up_axes(rig):
 
 def _fit_lengths(rigs, captured, written, skipped):
     '''
-    Give each tail going into FK the length of the pose it holds. FK
-    lengthens only through a stretch dial, never from where its joints are
-    asked to be, so a Float or IK pose whose curve grew lands short at the
-    tip by the stretch, whatever the rotations do. FK length follows the
-    dial linearly up to the stretch clamp, so a few secant steps find it.
+    Give each tail going into FK the length of its pose, through the
+    stretch dial. FK length follows the dial linearly up to the stretch
+    clamp, so a few steps find it.
 
-    A dial can be shared: every tail inheriting the Main Controller's ALL
-    TAILS takes its length from the cog's. It is set only when the tails
-    it lengthens agree on a value, since a compromise would move tails
-    already holding their pose. Otherwise each tail that needs another
-    length is switched to Base (RigPart.set_inherit, which copies the ALL
-    TAILS values onto its own dials so nothing moves) and given its length
-    on its own dial; one whose Inherit flag is keyed or locked is left,
-    with a warning.
+    Every tail that inherits ALL TAILS shares the cog's dial. It is set
+    only when those tails agree on a value, since a compromise would move
+    tails already holding their pose. Otherwise each tail that needs
+    another length is switched to Base and gets it on its own dial.
+    set_inherit copies the ALL TAILS values first, so nothing moves. A tail
+    whose Inherit flag is keyed or locked is left, with a warning.
     '''
     groups = {}
     for r in rigs:
@@ -667,38 +704,29 @@ def _chain_length(frames):
 def _fit_variable_fk(rig, cap, written, skipped, fit_layout):
     '''
     Fit the variable FK controls to the captured pose, after the switch.
-    Each control's rotation, summed with the controls before it, is shared
-    out over the joints under its falloff as Euler rotations on its own SDK
-    layer; there is no closed-form inverse, so it is fitted, each trial
-    evaluated by _VariableFk where that model reproduces the rig, else by
-    the rig itself.
+    Each trial is evaluated by _VariableFk if that model reproduces the
+    rig, and by the rig itself otherwise.
 
-    The unknowns are what each layer receives, the running sum of the
-    controls' rotations up to it, not the controls' own values: a layer's
-    sum turns only that layer, whereas a control's value turns every layer
-    after it, so the controls trade large opposite rotations at almost no
-    cost and the fit runs off to thousands of degrees. Values are written
-    back as differences of consecutive sums.
+    The unknowns are the running sums of the controls' rotations, which is
+    what each SDK layer receives. The controls' own values are written back
+    as the differences between consecutive sums. The header says why the
+    values themselves aren't fitted.
 
     The target is the captured pose at the FK chain's bone lengths (see
-    _unstretched), and the fit starts from whichever is closer, the
-    controls as they are or zeroed, with steps capped at FIT_REACH_DEGREES.
+    _unstretched). The fit starts from the controls as they are or from
+    zero, whichever is closer, with steps capped at FIT_REACH_DEGREES.
 
-    With fit_layout, position and falloff are freed too, kept inside their
-    attribute limits. A control's bend fades to nothing at the edge of its
-    falloff, so a layout leaves the joints outside every falloff unable to
-    bend at all, and which layout the fit starts from decides where it
-    settles: from one start the same pose lands ten times closer than from
-    another. So rotations are fitted at each of _layouts (the animator's,
-    an even spread reaching both ends, a wider falloff), the full fit runs
-    from the FIT_LAYOUT_STARTS best of them, and the closest result is
-    kept. Fitted together from rest they converge slower and can settle
-    worse than starting from a rotation fit.
+    With fit_layout, position and falloff are freed too, inside their
+    attribute limits. Joints outside every falloff can't bend at all, so
+    the starting layout decides where the fit settles. Rotations are
+    fitted at each of _layouts first. The full fit runs from the
+    FIT_LAYOUT_STARTS best of them, and the closest result is kept.
+    Freeing everything from rest at once converges slower and can settle
+    worse.
 
-    The root joint is not among the unknowns: after every trial the
-    up-vector base control turns it to the target exactly (_turn_root), so
-    a twist the IK family left on that control, which FK's root follows,
-    cannot cost the fit its first joint.
+    The root joint is not among the unknowns. After every trial the
+    up-vector base control turns it to the target exactly (_turn_root). The
+    IK family can leave a twist on that control, and FK's root follows it.
     '''
     joints = rig.bn_joints
     goal = _unstretched([_unscaled(m) for m in cap['bn']], joints)
@@ -861,26 +889,23 @@ class _Unmodelled(Exception):
 class _VariableFk:
     '''
     The variable FK chain as arithmetic in Python, so the fit's trials never
-    touch the rig. Evaluating the rig is what a trial costs: every setAttr
-    dirties the chain and everything under it, and reading 50 joints pulls
-    it all again, about 10 ms a trial in mayapy and far more in a dressed
-    scene, over the 1500 or so trials a layout fit takes.
+    touch the rig. On the rig, every setAttr dirties the chain and
+    everything under it, and a layout fit takes many hundreds of trials.
 
     Only the variable FK controls' rotate, position and falloff change
-    during the fit. They reach the joints through a small network of math
-    nodes (rotation sums, mirror signs, the weight ramps) on the SDK
-    groups' rotate channels, and every other transform in the chain is
-    constant. So the network is read once, by following connections back
-    from each SDK group, and compiled into closures; the chain then follows
-    from constant local matrices and those rotations. The root joint is
-    placed by the root turn (_turn_root), which leaves its BN joint at the
-    target's orientation exactly, and each BN joint stands at a constant
-    offset from its FK joint while the switch holds FK.
+    during the fit. They drive the SDK groups' rotate channels through a
+    small network of math nodes: rotation sums, mirror signs and the weight
+    ramps. The network is read once, by following connections back from
+    each SDK group, and compiled into closures. Every other transform in
+    the chain is constant.
 
-    build returns None on a rig the model does not fit (a node type it does
-    not evaluate, an SDK group with pivots, a chain it cannot walk), or one
-    whose current pose it does not reproduce, and the fit falls back to
-    evaluating the rig.
+    _turn_root places the root joint, which leaves its BN joint at the
+    target's orientation exactly. Each BN joint is at a constant offset
+    from its FK joint while the switch is on FK.
+
+    build returns None on a rig the model does not fit: a node type it does
+    not evaluate, an SDK group with pivots, a chain it cannot walk, or a
+    current pose it does not reproduce. The fit then runs on the rig.
     '''
 
     TOLERANCE = 1e-5
@@ -1279,9 +1304,9 @@ def _distance(a, b):
 def _layouts(plugs, limits):
     '''
     Layouts to start the layout fit from, as values for plugs (position
-    and falloff per control, in order): the animator's; the controls spread
-    evenly with a falloff overlapping its neighbours' and reaching both
-    ends; and the animator's with the falloff half as wide again.
+    and falloff per control, in order). They are the animator's, an even
+    spread whose falloffs overlap and reach both ends, and the animator's
+    with the falloff half as wide again.
     '''
     def clamp(v, lo_hi):
         lo, hi = lo_hi
@@ -1379,11 +1404,9 @@ def _world_error(joints, frames, read=None):
     so a radian of turn and a bone of drift cost alike. Every fit polishes
     on it. read as in _local_error.
 
-    Scored instead through points a bone along each joint's Y and Z axes,
-    orientation and position blur together: where the controls cannot
-    spread twist the way the pose has it (variable FK's falloffs, the
-    spline's two up-vectors), the fit buys twist with bend, tens of
-    degrees of it.
+    Points a bone along each joint's Y and Z axes would mix orientation
+    and position. Where the controls cannot spread twist the way the pose
+    has it, the fit then trades bend for twist.
     '''
     want = [(_rotation_only(f), om.MVector(f[12], f[13], f[14])) for f in frames]
     bones = [(b[1] - a[1]).length() for a, b in zip(want, want[1:])]

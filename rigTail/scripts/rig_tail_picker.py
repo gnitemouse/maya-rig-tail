@@ -2,78 +2,80 @@
 # rig_tail_picker.py
 author: Daisy Jane @gnitemouse
 
-Tail Picker: the animator's window. A thin layer over the runtime APIs,
-which do all the work and keep all the rules:
+The Tail Picker window, for animating built tails.
 
-    Selecting, resetting, mirroring, keying      rig_tail_pose
-    Switching modes, matched or raw              rig_tail_matchpose
-    Switching spaces                             rig_tail_space
+This header is a guide to how the window works and how to change it. For what
+each panel and button does, see Tail Picker in rig_tail_documentation.md.
 
-It reads tails through their manifests (rig_tail_meta) only, so it works on
-referenced rigs under any namespace, and like the modules it drives it
-imports nothing from the build (rig_tail_picker_test.test_containment).
+USING IT
 
-THE PICKED TAILS
+        import rig_tail_picker
+        rig_tail_picker.show_ui()
 
-    Everything the window does acts on the tails picked under Tails, and
-    on nothing else: a control selected in the viewport that belongs to
-    another tail is ignored. Get from Selected picks the tails of the
-    selected controls, which is how an animator working in the viewport
-    brings the window to the tails in hand.
+HOW THE WINDOW WORKS
 
-THE WINDOW, TOP TO BOTTOM
+    The window holds no rig logic. It finds the tails through their
+    manifests and calls the modules that do the work:
 
-    Tails: every tail in the scene, with Refresh, Select All, Select None
-    and Get from Selected. The first tail picked fills the panels below,
-    which hide while no tail is picked.
+        Selecting, resetting, mirroring, keying   rig_tail_pose
+        Switching and matching modes              rig_tail_matchpose
+        Switching spaces                          rig_tail_space
+        Inherit                                   RigPart in rig_tail_meta
 
-    Controls: a button per control of the first picked tail, a row per
-    kind. A click selects, Shift toggles, Ctrl deselects, as in the
-    viewport; a row's label picks the whole row. Buttons light up with the
-    scene's selection, and the rows the current mode poses are marked.
-    All Controls, Base Control and Active Mode are toggles, one on at a time,
-    that keep those controls of every picked tail selected: across a mode
-    switch (Active Mode selects the new mode's) and a change of the tails
-    picked. Selecting anything else turns the toggle off; turning it off
-    deselects its controls.
+    1. _build makes the panels once. refresh lists the tails.
+    2. _fill rebuilds the buttons for the first picked tail, self.rig, and
+       hides the panels it has no use for. It runs when another tail is
+       picked.
+    3. sync updates the marks: the selection, the mode, Inherit and the
+       spaces. Script jobs run it when the time changes and on undo and
+       redo. It restyles the buttons only when something changed, because
+       playback calls it on every frame.
+    4. An action takes the picked tails from tails(). The Pose buttons use
+       the selected controls of those tails, or the whole tails if none is
+       selected (_pose_target).
+    5. _run makes the call. It shows a refusal in the status line instead
+       of raising it, and names the tails that were switched to Base.
 
-    Modes: Switch Mode to, a button per mode, the current one marked; the
-    raw switch the channel box makes, or with 'Match pose when switching'
-    on (off by default, since a match takes time) match_and_switch, which
-    poses the new mode to hold the pose. Match Pose to goes the other
-    way and does not switch: it poses the current mode's controls to the
-    pose another mode's controls hold (switching raw to that mode, then
-    matching back). A button is off where there is nothing to match: every
-    picked tail already in that mode, or the direction not supported. Its
-    tooltips say when a direction is fitted, not exact. While a match runs
-    the status line says so.
+    Match Pose to has no function of its own in rig_tail_matchpose.
+    match_pose switches to the other mode without matching, then matches
+    back into the mode the tail was in.
 
-    Inherit (Main Controller only): where the picked tails' stretch, twist
-    and animation dials come from, the shown tail's marked. Cog takes the
-    cog's ALL TAILS values, shared with every tail on Cog; Base the tail's
-    own base control, starting from the ALL TAILS values and keys so
-    nothing moves (RigPart.set_inherit). The mode is never inherited:
-    each tail switches alone.
+    All Controls, Base Control and Active Mode stay on until something else
+    is selected. The window remembers what it selected (_toggle_sel) and
+    turns the button off when the scene's selection is different.
 
-    Pose: Reset, Mirror, Flip, Key, on the selected controls of the picked
-    tails; with none of theirs selected, on the picked tails whole. A Reset,
-    Mirror or Flip that changes a dial a tail inherits switches that tail
-    to Base first, so the other tails on Cog stay as they are; Key leaves
-    inherited dials to the cog (rig_tail_pose, DIALS A TAIL INHERITS). So
-    can a match into FK that needs a tail's own stretch. The status line
-    names every tail an action switched to Base.
+ADDING TO IT
 
-    Spaces: what each space control follows. Picking a space switches it
-    holding the control where it stands.
+    A button for a pose tool: write the tool in rig_tail_pose, so that
+    scripts can use it too, then add the button in _build and a method that
+    calls _pose.
 
-Every action is one undo step, and keys what is already animated (key=None
-in the APIs). An action the API refuses shows its reason as a warning.
-The window follows the scene through script jobs (selection, time, undo,
-scene changes) that it kills when it closes.
+    A new kind of control: add a row to _control_rows. For a control with a
+    space switch, add its label to _space_label.
 
-Usage:
-    import rig_tail_picker
-    rig_tail_picker.show_ui()
+    rig_tail_picker_test presses the buttons on a built pair of tails.
+
+THINGS TO WATCH FOR
+
+    The window runs in an animator's scene, so nothing here imports a build
+    module. rig_tail_picker_test.test_containment checks that.
+
+    show_ui closes the window that is already open. It finds it by object
+    name, through open_pickers. A module global wouldn't work: the shelf
+    button loads the module again, and the old window would stay open with
+    its script jobs running.
+
+    Set _toggle_sel before selecting. Maya can report the new selection
+    while the select command is still running.
+
+    The installer treats this module as optional. The modules it calls are
+    always installed, because the build uses them.
+
+Functions:
+    show_ui: open the window, closing the one that is open
+    open_pickers: every Tail Picker window
+    get_maya_window: Maya's main window, or None without one
+    TailPicker: the window
 '''
 
 from contextlib import contextmanager
@@ -818,7 +820,7 @@ class TailPicker(QtWidgets.QDialog):
                         handled.update(ok)
                 if ok is not None:
                     done.append(rig.rigname)
-            # Active Mode now selects the new mode's controls
+            # Keep the toggle's selection. Active Mode follows the new mode
             if done and self._toggle:
                 self._select_toggle(self._toggle)
         self.sync()
@@ -830,12 +832,11 @@ class TailPicker(QtWidgets.QDialog):
         Pose each picked tail's current mode to the pose mode's controls
         hold, staying in the current mode, as one undo step.
 
-        The tail is switched raw to mode, so the joints take mode's pose,
-        then matched back into its own mode (match_and_switch), which poses
-        the current mode's controls to hold that pose. mode's own controls
-        are not written; controls the two modes share (the up-vectors
-        within the IK modes, the up-vector base and the stretch dial into
-        FK) are, as any match writes them.
+        The tail is switched to mode without matching, so the joints take
+        mode's pose. match_and_switch then takes it back to its own mode,
+        holding that pose. Only controls that the two modes share are
+        written on mode's side: the up-vectors within the IK modes, and
+        the up-vector base and the stretch dial into FK.
         '''
         tails = self._picked(f'Match Pose to {mode}')
         done, handled = [], set()

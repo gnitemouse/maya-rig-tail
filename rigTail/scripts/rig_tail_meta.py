@@ -2,51 +2,105 @@
 # rig_tail_meta.py
 author: Daisy Jane @gnitemouse
 
-The rig manifest: what a built tail is made of, stored in the scene.
+The rig manifest: a node in the scene that says what a built tail is made
+of.
 
-The build knows its rig through rig_tail_constants - RIGPARTS, the joint
-caches, the control counts, the mode list - and all of that lives in the
-builder's Python session and its JSON config. An animator has neither.
-Their shot file references the rig, usually under a namespace, and their
-session never ran a build. Every tool that runs there (pose matching,
-space switching, the picker) needs another way to find the controls.
+This header is a guide to the module. It starts with reading a tail, then
+says what the manifest holds and when it is written, and ends with how to
+add to it.
 
-So the build leaves one `network` node per rig part that answers the
-question from inside the scene. Nodes are recorded by message connection
-rather than by name, which is what makes the manifest survive a namespace,
-a reference and a rename. Facts that are not nodes (the mode list, the
-switch attribute names, the control counts) are plain attributes.
+USING IT
 
-Two halves with different rules:
+        import rig_tail_meta as rt_meta
+        rig = rt_meta.find_rig('C_tail')
+        rig.controls()                      # every control, base first
+        rig.mode_controls('fk')             # the ones that pose FK
+        rig.modes[rig.mode()]               # the name of the current mode
 
-    Writer (build side): write_manifest, remove_manifest. Reads the
-        build session, so it imports the build modules - lazily, inside
-        the functions.
-    Reader (animator side): find_rigs, find_rig, rig_from_node and
-        RigPart. Reads the scene only. Nothing at module level imports a
-        rig_tail module, and nothing in the reader consults
-        rig_tail_constants, whose values in an animator's session describe
-        whatever their last config held rather than the rig in front of
-        them. rig_tail_meta_test.test_reader_containment enforces this.
+    find_rigs() returns every tail in the scene, and rig_from_node(node)
+    returns the tail a control or joint belongs to. Each one is a RigPart.
+    A RigPart reads the scene every time, so one that you keep across a
+    rebuild describes the rebuilt rig.
 
-The manifest is rewritten at the end of every build and deleted by a full
-teardown, so it always describes the rig as last built. MANIFEST_VERSION
-goes up whenever the layout changes; a reader meeting a newer version
-refuses rather than guessing.
+WHY THERE IS A MANIFEST
+
+    The build knows its rig through rig_tail_constants and what the session
+    remembers. An animator's session has neither. The scene usually
+    references the rig under a namespace, and may have been opened without
+    ever loading the build. The manifest answers from inside the scene.
+
+HOW IT IS WRITTEN
+
+    1. Every build writes one network node per tail, at the end of the
+       connect phase (write_manifest). A full teardown deletes it.
+    2. The nodes of the rig are recorded as message connections, one list
+       for each kind (NODE_LISTS), base to tip. Connections still work
+       under a namespace, in a reference and after a rename.
+    3. Everything else is a plain attribute: the modes, the names of the
+       switches, the control counts.
+    4. _rest_fit stores where each control and cluster of the IK modes sits
+       at rest, relative to its nearest joint. rig_tail_matchpose needs it
+       to match out of FK. It is measured only when those controls are at
+       rest. A rebuild of a posed rig keeps the values it had.
+
+HOW MODES AND DIALS ARE READ
+
+    A mode has a name and a kind. The build gives each mode its behavior by
+    its place in the list, so the kind stays right when a mode is renamed.
+    mode_index accepts a name, a kind or an index.
+
+    Under the Main Controller, inherits() says whether the tail takes its
+    dials from ALL TAILS. inherited_dials() pairs each dial of the base
+    control with the ALL TAILS dial that replaces it. It reads the pairs
+    off the condition nodes, so it holds for any set of dials.
+
+    set_inherit(False) copies the ALL TAILS values and keys to the tail's
+    own dials and then switches the flag, so nothing moves.
+    set_inherit(True) only switches the flag. A keyed, driven or locked
+    flag raises ValueError.
+
+ADDING TO IT
+
+    A new list of nodes: add it to NODE_LISTS, record it in write_manifest,
+    and give RigPart a property. nodes() returns an empty list for a
+    manifest that was written without it.
+
+    Raise MANIFEST_VERSION when the layout changes, and say in the comment
+    next to it what the version added. A reader refuses a manifest with a
+    higher version than it knows. rig_tail_meta_test checks both halves.
+
+THINGS TO WATCH FOR
+
+    The functions under Reader run in an animator's scene. They import only
+    Maya and the standard library, and never read rig_tail_constants, whose
+    values there may describe another rig. The functions under Writer
+    import the build modules when they are called.
+    rig_tail_meta_test.test_reader_containment checks both rules.
+
+    Don't look for a manifest by name. find_rigs looks for the MARKER
+    attribute, which also finds a renamed one.
+
+    A rig built before v1.1 under the Main Controller, and not rebuilt
+    since, takes its mode from ALL IKFK on the cog while it inherits.
+    mode_plug() returns that plug, and writing to it switches every tail
+    that follows it.
+
+    Older manifests have no restFit (before version 2) or spaceCtrls
+    (before version 3).
 
 Functions:
     Writer:
-        write_manifest: create or refresh one rig part's manifest
-        remove_manifest: delete one rig part's manifest
-        rename_manifest: follow a rig part rename
-        manifest_name: node name of a rig part's manifest
+        write_manifest: create or refresh one tail's manifest
+        remove_manifest: delete one tail's manifest
+        rename_manifest: follow the renaming of a rig part
+        manifest_name: the node name of a tail's manifest
     Reader:
-        find_rigs: every manifest in the scene, optionally per namespace
-        find_rig: one rig part by name
-        rig_from_node: the rig part a control (or joint) belongs to
-        RigPart: typed access to one manifest
-        copy_channel, clear_channel: move a channel's value or keys,
-            as RigPart.set_inherit does
+        find_rigs: every tail in the scene, or in one namespace
+        find_rig: one tail by name
+        rig_from_node: the tail a control or joint belongs to
+        RigPart: what one manifest says
+        rig_scale: the scale a tail is under
+        copy_channel, clear_channel: copy a channel with its keys, or free it
 '''
 
 import json
@@ -446,7 +500,8 @@ def find_rig(rigname, namespace=None):
 
     Raises
         ValueError: the rig part exists in more than one namespace and none
-            was named - two referenced characters each with a 'C_tail'
+            was named, as with two referenced characters that each have a
+            'C_tail'
     '''
     matches = [r for r in find_rigs(namespace) if r.rigname == rigname]
     if len(matches) > 1:

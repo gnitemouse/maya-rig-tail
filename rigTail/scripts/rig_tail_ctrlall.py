@@ -1,58 +1,90 @@
 '''
-rig_tail_ctrlall.py
+# rig_tail_ctrlall.py
 author: Daisy Jane @gnitemouse
 
-Main Controller dashboard for rigs with multiple tails.
+The Main Controller: dials on the cog that drive every tail.
 
-Built during the connect phase of the build when MAIN_CONTROLLER is on
-and RIGPARTS has two or more parts. The cog control becomes a dashboard:
+This header is a guide to the module. It says how to read a dial from the
+build, how the dials are built and routed, and how to add one. For the dials
+and Inherit as an animator sees them, see Main Controller in
+rig_tail_documentation.md.
 
-  ALL TAILS section: one 'all_*' copy on the cog of every routed dial
-    (STRETCH, TWIST, ANIMATION). JNT SCALE stays per-tail.
-  INHERIT section: one '{rigname}_override' flag per tail, shown as
-    '{Rigname} Inherit' and naming the control whose dials count. Cog
-    (default) makes the tail take the ALL TAILS values; Base makes it use
-    its own base control's. Every control carrying the routed dials shows
-    the flag as an 'Inherit' proxy of the cog master, under an ALL TAILS
-    divider, matching the convention that global truth lives on the cog
-    (like the per-tail IKFK switches).
+USING IT
 
-The flag routes dials only, never the mode: each tail's mode is its own
-switch, so switching one tail never switches another. Builds before v1.1
-also routed the mode through the flag (an ALL IKFK switch on the cog and a
-hidden '{rigname}_ikfk_resolved' driver); retire_all_ikfk takes that out
-of an older scene on its next build, carrying each tail's mode, keys
-included, onto its own switch.
+    The build calls this module. It is active when MAIN_CONTROLLER is on
+    and RIGPARTS has two or more parts.
 
-Routing is one condition node per tail per dial
-('{rigname}_{attr}_override_condition'): firstTerm reads the flag,
-colorIfTrueR the tail's own value, colorIfFalseR the ALL TAILS value, and
-outColorR feeds whatever consumed the basectrl attribute before (remap
-nodes, spline handle, FX expressions).
+    Code that uses one of the shared dials must ask for its plug:
 
-Consumers read resolved_plug(), which returns the plain basectrl plug when
-the dashboard is off, so a single-tail build wires as though this module
-did not exist. cleanup_ctrlall (from cleanup_rig) removes stale pieces
-every build and strips all dashboard attributes when the option is off,
-while keeping ALL TAILS values and Inherit choices across rebuilds.
+        import rig_tail_ctrlall as rt_ctrlall
+        plug = rt_ctrlall.resolved_plug(rigname, 'stretch')
 
-The sections list in cog_layout order, tails in RIGPARTS order. Maya lists
-dynamic attributes in the order they were made and cannot move one, so a
-cog built up over several builds is laid down again at the end of the
-build (rig_tail_layout), with every control proxying it.
+    Don't connect the base control's attribute directly. The tail would
+    ignore its Inherit flag for that dial alone, and nothing would warn
+    you. Without the Main Controller, resolved_plug returns the base
+    control's attribute, so the same code works in both cases.
+
+HOW IT IS BUILT
+
+    1. add_dashboard_to_cog adds two sections to the cog. ALL TAILS has one
+       dial for each routed dial, named all_*. INHERIT has one flag for
+       each tail, {rigname}_override, with the values Cog and Base.
+    2. add_override_to_control shows the flag on every control of the tail
+       that has the dials, as a proxy named Inherit.
+    3. build_override_conditions makes one condition node per tail and
+       dial. It passes on the base control's value when the flag is on
+       Base, and the ALL TAILS value when it is on Cog.
+    4. The connect phase reads the output of the condition node through
+       resolved_plug.
+
+    routed_attr_specs lists the routed dials: stretch, twist and the
+    animation effects that are on. Jnt Scale isn't one of them. The mode
+    isn't either, so switching one tail never switches another.
+
+    cleanup_ctrlall runs at the start of every build. It removes what the
+    settings no longer need, and everything when the Main Controller is
+    off. The ALL TAILS values and Inherit choices stay across rebuilds, and
+    so does whatever a tail outside the build still reads.
+
+    cog_layout gives the order of the sections, with the tails in RIGPARTS
+    order. Maya can't move an attribute, so rig_tail_layout makes them
+    again at the end of the build when the order is wrong.
+
+ADDING TO IT
+
+    A new shared dial: add it to routed_attr_specs, with the same range and
+    default as on the base control, and connect whatever uses it through
+    resolved_plug.
+
+THINGS TO WATCH FOR
+
+    Builds before v1.1 also routed the mode through the flag, with an ALL
+    IKFK switch on the cog and a hidden {rigname}_ikfk_resolved attribute.
+    retire_all_ikfk takes that out at the next build:
+
+    - A tail that followed ALL IKFK gets its value or keys on its own
+      switch.
+    - A tail whose flag is keyed gets its mode baked, with stepped keys, at
+      every frame where one of them was keyed.
+    - An excluded part keeps its resolved attribute, driven by its own
+      switch, until it is rebuilt.
+
+    A proxy keeps the name and labels it was made with.
+    add_override_to_control sets them again on older rigs.
 
 Functions:
-    active: is the dashboard enabled for the current settings
-    routed_attr_specs: the attributes routed through the dashboard
+    active: whether the Main Controller is built with these settings
+    routed_attr_specs: the dials that the cog shares
     add_dashboard_to_cog: add the ALL TAILS and INHERIT sections to the cog
+    inherit_nice_name: the label of a tail's Inherit flag on the cog
     cog_layout: the cog's Rig Tail attributes, in channel-box order
-    add_override_to_control: proxy a tail's Inherit flag onto a control
-    build_override_conditions: create/rewire a tail's override conditions
-    resolved_plug: source plug a consumer reads for a routed attribute
-    ikfk_driver: driver plug for a tail's IKFK mode SDKs
+    add_override_to_control: show a tail's Inherit flag on a control
+    build_override_conditions: create or rewire a tail's condition nodes
+    resolved_plug: the plug to read for a shared dial
+    ikfk_driver: the plug to read for a tail's mode
     retire_all_ikfk: take the pre-v1.1 mode routing out of a scene
-    cleanup_ctrlall: remove stale or all dashboard nodes and attributes
-    all_attr, condition_node: attribute and node name helpers
+    cleanup_ctrlall: remove what the settings no longer need
+    all_attr, condition_node: the names of the attributes and nodes
 '''
 
 import maya.cmds as cmds
@@ -112,11 +144,9 @@ def routed_attr_specs(fk, ik):
             ('squash', dict(at='float', dv=0, min=-10, max=10)),
             ('preserveVolume', dict(at='float', dv=1, min=0, max=1)),
         ]
-    # twist/roll/offset drive the IK spline handle AND the FK SDK network
+    # twist/roll/offset drive the IK spline handle and the FK SDK network
     # (rig_tail_fk.connect_twist_roll), so they are routed whenever either
-    # mode is built - gating them on ik alone left an FK-only rig with
-    # basectrl attributes the ALL section could not reach, and left a
-    # dual-mode rig's ALL values doing nothing while it sat in FK mode.
+    # mode is built, not only with IK.
     if fk or ik:
         specs += [(atr, dict(at='float', dv=0))
                   for atr in ('twist', 'roll', 'offset')]
@@ -444,9 +474,8 @@ def cleanup_ctrlall(fk, ik):
 
     # Control Inherit attrs (before their cog masters, so a proxy is
     # not left pointing at a deleted master). When the dashboard is off
-    # everything goes; when it is on, only the stale divider from the
-    # old naming goes ('override_divider' now labels the cog section,
-    # controls carry 'override_all_divider').
+    # everything goes. When it is on, only an 'override_divider' goes: it
+    # labels the cog's section, and controls use 'override_all_divider'.
     # Every control carries the flag, not just the basectrl, so the
     # controls are found by asking which of them holds the attribute rather
     # than by rebuilding the name of each set. Only the parts being rebuilt:
