@@ -2,31 +2,30 @@
 # rig_tail_test_fixture.py
 author: Daisy Jane @gnitemouse
 
-A known rig to test against: builds synthetic tails in a fresh scene.
+Builds the same small rig every time, in a new scene, for the tests to use.
 
-The other test modules check whatever rig is open, which is the right
-thing for a rigger's scene and the wrong thing for a test that has to
-mean the same on every machine. This module builds the same rig every
-time, from joint positions computed here, so a result can be compared
-across runs and a test can run headless in mayapy:
+USING IT
 
-    mayapy -c "import rig_tail_meta_test as t; t.run_all(build=True)"
+        import rig_tail_test_fixture as rt_fixture
+        with rt_fixture.isolated_constants():
+            rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'))
+            rig = rigs['L_tail']            # a rig_tail_meta.RigPart
 
-Building OPENS A NEW SCENE. In the GUI, build_fixture refuses while the
-open scene has unsaved changes unless force=True is passed.
+    build_fixture OPENS A NEW SCENE. If the open scene in Maya has unsaved
+    changes, it stops, unless you pass force=True.
 
-The build reads its settings from rig_tail_constants, which also holds the
-session's roster and caches. isolated_constants saves those values first
-and puts them back afterwards, so running a test does not leave the
-builder's settings pointing at the fixture.
+    A build writes to rig_tail_constants. isolated_constants puts the
+    settings back afterwards, so a test doesn't change yours.
 
 Functions:
-    build_fixture: new scene, synthetic chains, build; returns RigParts
-    guard_unsaved: refuse to replace a GUI scene with unsaved changes
-    isolated_constants: context manager restoring rig_tail_constants
-    evaluate: force the scene to evaluate after a batch of setAttrs
-    bn_matrices / compare_matrices: BN pose capture and comparison
-    reset_pose: every control channel back to its default
+    build_fixture: open a new scene, make joint chains and build them
+    isolated_constants: put the settings back after a block
+    guard_unsaved: stop if the open scene has unsaved changes
+    evaluate: make Maya evaluate the scene
+    bn_matrices: the world matrices of a tail's BN joints
+    bn_matrices_at: the same at one frame
+    compare_matrices: how far two sets of matrices differ
+    reset_pose: set every control to its defaults
 '''
 
 import contextlib

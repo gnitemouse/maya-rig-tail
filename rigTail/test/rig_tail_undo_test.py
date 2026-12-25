@@ -2,24 +2,25 @@
 # rig_tail_undo_test.py
 author: Daisy Jane @gnitemouse
 
-Tests that one undo takes back a whole click in the Joint Chain Builder,
-Tail Setup and Tail Builder windows.
+Tests that one undo takes back a whole click in Joint Chain Builder, Tail
+Setup and Tail Builder.
 
-Each test presses the window's own button, undoes once and compares the
-scene with an export made before the click. Counting undo steps is not
-enough: a build can be one step whose undo stops partway and leaves the
-rig in pieces. Every test opens a NEW SCENE.
+USING IT
 
-Usage:
-    import rig_tail_undo_test as rt_undo_test
-    rt_undo_test.main()        # headless: makes the QApplication first
-    rt_undo_test.run_all()     # inside Maya
+        import rig_tail_undo_test as rt_undo_test
+        rt_undo_test.run_all()     # in Maya
+        rt_undo_test.main()        # with mayapy, without the Maya window
+
+    Every test opens a NEW SCENE, presses the window's own button, undoes
+    once, and compares the scene with an export from before the click.
+    Counting undo steps isn't enough. A build can be one step and its undo
+    can still stop partway.
 
 Functions:
-    main: start Maya standalone with an offscreen QApplication and run_all
-    run_all: every test below
+    run_all: every test, with a summary
+    main: start Maya without its window, and run every test
     test_chain: Build Joints on several chains
-    test_setup: Run Setup and Roll Chain on skinned tails
+    test_setup: Run Setup and Roll Chain on tails with skinned meshes
     test_build: a first build, a rebuild, Force Rebuild and Remove Rig
 '''
 

@@ -2,43 +2,76 @@
 # rig_tail_build_test.py
 author: Daisy Jane @gnitemouse
 
-Diagnostics for the matrix-based FX rig (per-FX composeMatrix + OPM
-architecture). Read-only test_*/check_* functions validate a built rig;
-fix_* helpers mutate and are opt-in.
+Checks and measurements for a rig that is already built in the open scene.
 
-Lives in rigTail/test with the other tests, beside the rig_tail_* scripts
-it diagnoses, and is on the path only when Rig Tail runs in place from a
-checkout: an install to a folder copies no tests. Keep it out of
-~/Documents/maya/scripts: Maya puts the user script folders ahead of a
-module's, so a copy there would shadow this one.
+USING IT
 
-Usage:
-    import rig_tail_build_test as rt_build_test
-    rt_build_test.run_all()               # every read-only check + PASS/FAIL summary
-    rt_build_test.test_matrix()           # FX matrix / OPM node wiring
-    rt_build_test.test_local_trs()        # BN joints have identity local TRS
-    rt_build_test.test_fx_order()         # FX multiplies before baseLocal
-    rt_build_test.test_alignment()        # BN vs IK/FK world-position alignment
-    rt_build_test.test_matrix_opm()       # offsetParentMatrix parent-space math
-    rt_build_test.show_data_flow()        # per-joint data-flow diagram
-    rt_build_test.test_wave() / rt_build_test.test_curl()
-    rt_build_test.test_time_evaluation()  # time-varying FX across frames
-    rt_build_test.test_twist_roll_offset('C_fintail')        # twist/roll/offset in FK and IK (MUTATES)
-    rt_build_test.test_stretch('C_fintail')                  # Stretch lengthens, equally in FK and IK (MUTATES)
-    rt_build_test.test_global_scale('C_fintail')             # root_ctrl scale scales every mode (MUTATES)
-    rt_build_test.test_indiv_fk_gain('L_sidetail')           # Indiv FK controls turn their joints fully (MUTATES)
-    rt_build_test.test_inherit_routing('C_fintail')          # own switch drives the mode, Inherit or not (MUTATES)
-    rt_build_test.test_cog_layout()                          # a tail added keeps the cog in order (MUTATES)
-    rt_build_test.test_solver_curve_shape('L_sidetail')      # bending does not S-curve the solver curve (MUTATES)
-    rt_build_test.report_bend('C_fintail')                   # current bend, read-only (manual before/after)
-    rt_build_test.measure_rebuild_degradation('C_fintail')   # curvature loss across rebuilds (MUTATES)
-    rt_build_test.test_build_exclusion('C_tail')             # Excluded part survives a rebuild (MUTATES)
-    rt_build_test.test_remove_rig()                          # Remove Rig leaves a clean scene (MUTATES)
-    rt_build_test.profile_build()                            # which Maya command the build time goes to (MUTATES)
-    rt_build_test.test_sin_curve('C_fintail')                # wave's sin curve, shape and cycling
-    rt_build_test.test_wave_values('C_fintail')              # wave network vs the formula
-    rt_build_test.fx_census()                                # FX node counts, and which checkout is loaded
-    rt_build_test.bench_playback()                           # ms/frame of playback
+        import rig_tail_build_test as rt_build_test
+        rt_build_test.run_all('L_tail')               # changes nothing
+        rt_build_test.test_stretch('L_tail')          # moves the rig
+        rt_build_test.fx_census()
+
+    run_all runs only the checks that change nothing. Call the others one at
+    a time, with the name of a rig part. Reload the scene after a test under
+    Builds or Repairs, and after test_wave and test_curl.
+
+    The tests are on the path only when Rig Tail runs from a checkout. Don't
+    copy this file to ~/Documents/maya/scripts. Maya looks there first and
+    would load the copy.
+
+Functions:
+    Run:
+        run_all: every check that changes nothing, with a summary
+    The matrix network:
+        test_matrix: the nodes of each joint and their connections
+        test_local_trs: BN joints have no transform of their own
+        test_fx_order: the effects come before baseLocal
+        test_matrix_opm: offsetParentMatrix against the expected matrix
+        test_alignment: BN joints are where the FK or IK joints are
+        test_joint_orient: joint orientations of the BN and IK chains
+        show_data_flow: what drives one joint, as a diagram
+    Controls and dials (they move the rig and put it back):
+        test_ikfk_drive: the switch moves the joints
+        test_inherit_routing: a tail's own switch sets its mode
+        test_twist_roll_offset: the three dials work in every mode
+        test_stretch: Stretch lengthens every mode by the same amount
+        test_global_scale: scaling the root scales every mode
+        test_indiv_fk_gain: Indiv FK controls turn their joints fully
+        test_spline_mid_rot: the tail's tip follows mid_rot
+        test_solver_curve_shape: a bend puts no S in the solver curve
+    Effects:
+        test_wave: turn wave on, and print whether it reaches the joints
+        test_curl: the same for curl
+        test_sin_curve: the sine curve against a real sine
+        test_wave_values: the wave network against its formula
+        test_time_evaluation: the effects change over time
+        check_expression_flags: the expressions follow time
+        fx_census: how many effect nodes there are
+    Builds (MUTATING):
+        test_build_exclusion: an excluded part survives a rebuild
+        test_cog_layout: a new tail keeps the cog's attributes in order
+        test_remove_rig: Remove Rig leaves a clean scene
+        measure_rebuild_degradation: the shape lost over several rebuilds
+    Speed:
+        profile_build: the Maya commands a build spends its time on
+        profile_cmds: the same for any block of code
+        report_cmds: print such a profile
+        bench_playback: milliseconds per frame of playback
+        cached_playback_off: turn Cached Playback off for a block
+    Printing:
+        report_bend: how much each chain bends
+        chain_bend: the bend of a list of joints
+        probe: the shape of every chain at one stage of a build
+        probe_joint: where one joint holds its transform
+        print_chain: the matrices of a chain
+        print_chain_ends: those of its first and last joints
+        dump_chain: every value of a chain
+        print_matrix: one matrix
+        decompose_mtx: the parts of a matrix
+        bn_joints: the BN joints of a tail
+    Repairs (they change the rig):
+        fix_bn_local_trs: clear the transforms of BN joints
+        fix_expression_time_dependency: make expressions follow time
 '''
 import contextlib
 import math
@@ -61,15 +94,12 @@ import rig_tail_mirror as rt_mirror
 #
 # Find the build stage where a joint chain loses its shape.
 #
-# 'bend' is the total angle the chain turns through, summed over every
-# pair of consecutive bones. A chain that follows a curve has a bend of
-# tens of degrees; a chain that has been flattened into a straight line
-# reads 0. Print it at each stage of a build and the stage where the
-# number collapses is the stage that broke it.
+# 'bend' is the total angle the chain turns through, summed over every pair
+# of consecutive bones. A straight chain reads 0. Print it at each stage of
+# a build, and the stage where it drops is the one that broke the chain.
 #
-# The per-joint lines then say WHERE the shape is currently held -
-# jointOrient, rotate, or offsetParentMatrix - so a stage that zeroes one
-# without baking it into another is visible directly.
+# The per-joint lines say WHERE the shape is held: jointOrient, rotate, or
+# offsetParentMatrix.
 #
 # Read-only, and every call is wrapped so a probe can never break a build.
 
@@ -188,10 +218,8 @@ def _chain_from_scene(rigname, typ):
     Locate a rig part's joint chain in the scene by naming convention, base to
     tip, excluding the _ee_ tip.
 
-    Reads the scene directly (cmds.ls) instead of the rt_constants.JOINTS_* session
-    cache, so it works on a freshly loaded build: the cache is empty until a
-    build runs in the current Python session, which is why the first version of
-    this test reported "nothing measured" on a just-opened scene.
+    Reads the scene directly (cmds.ls) instead of the rt_constants.JOINTS_*
+    session cache, which is empty until a build runs in this Python session.
 
     Arguments:
         rigname (str): Rig part name
@@ -242,9 +270,7 @@ def measure_rebuild_degradation(rignames, rebuilds=2, tol=1.0,
     BEFORE any rebuild, then AFTER each of `rebuilds` consecutive rebuilds, and
     prints the per-chain sequence with its drift from the baseline. A rig that
     reproduces its shape holds each number steady; a degrading rig shows the
-    bend fall on every rebuild. BN is the one that matters most -- it is the
-    source pose; if BN drops, the rig cannot be reproduced (see the memory note
-    'ikfk-rebuild-degradation').
+    bend fall on every rebuild. BN matters most, since it is the source pose.
 
     Works on a freshly loaded build: chains are read from the scene, not the
     session cache. MUTATES the scene: rebuilds the rig via
@@ -262,8 +288,8 @@ def measure_rebuild_degradation(rignames, rebuilds=2, tol=1.0,
       invalidate_cache=True -- clear the in-memory joint caches for these parts
           before each rebuild. Clearing them does not on its own force a
           re-duplication: set_joints recovers the FK/IK chains from the scene
-          and reuses them where they still sit on BN. force_full is what sends
-          the rebuild down the re-duplication path the memory note identifies.
+          and reuses them where they still sit on BN. force_full makes the
+          rebuild copy them again.
 
     FORCE_REBUILD, RIGPARTS and ROOT are saved and restored on exit.
 
@@ -601,10 +627,8 @@ def test_remove_rig(tolerance=0.001):
     '''
     Remove Rig strips the rig and leaves the scene clean.
 
-    MUTATING, and not undoable in any reliable way: it removes the rig in
-    the current scene, so run it on a scene you can reload. It is the only
-    way to check the teardown - the thing being verified is what the scene
-    looks like afterwards.
+    MUTATING: it removes the rig in the current scene, so run it on a scene
+    you can reload.
 
     Checks, in the order they matter:
       1. the rig root group is gone
@@ -763,22 +787,13 @@ def test_remove_rig(tolerance=0.001):
 
 # BUILD PROFILING ============================================
 #
-# Where the build's time actually goes, by Maya command.
+# Which Maya commands a build spends its time on.
 #
-# The phase timer (rt_maya.build_timer) says which phase is slow and the
-# step timings say which step, but neither settles the question the numbers
-# raise: is the build slow because it issues too many commands, or because
-# a handful of commands are individually expensive? Those have opposite
-# fixes - batching versus not calling the command at all - and the answer
-# is different for cleanup, build and connect.
-#
-# So measure it. profile_cmds wraps maya.cmds for the duration of a call
-# and reports, per command name: how many times it was called, how long
-# those calls took in total, and the mean. The summary line compares the
-# total time spent inside commands against wall-clock time, which is the
-# actual test of the 'command overhead is the ceiling' hypothesis: if
-# commands account for most of the wall time, batching is the only lever
-# left; if they do not, the time is in the Python around them.
+# rt_maya.build_timer says which phase and step are slow. This says whether
+# that is because of many commands or a few expensive ones. profile_cmds
+# wraps maya.cmds during a call and reports, for each command, the number of
+# calls, their total time and the mean. The summary line compares the time
+# inside commands with the whole. What is left is the Python around them.
 
 
 @contextlib.contextmanager
@@ -791,15 +806,10 @@ def profile_cmds(top=25, threshold=0.05, callers_for=()):
     up on the module object at call time, so they get the wrapper too
     without being reloaded. Everything is restored in a finally block.
 
-    The wrapper itself costs roughly a microsecond per call - visible in the
-    mean for trivial commands like objExists, negligible for the ones that
-    matter. Do not read the totals as absolute build cost; read them
-    against each other.
+    The wrapper adds a little time to every call, so compare the totals with
+    each other and don't read them as the cost of a build.
 
-    A command's total says WHAT is expensive, never WHERE it is issued from,
-    and the answer is rarely the obvious call site: 'ls' turned out to be
-    one line inside break_connection, not the pattern scans in cleanup. Name
-    commands in callers_for to get a per-call-site breakdown for them:
+    To see WHERE a command is called from, name it in callers_for:
 
         rt_build_test.profile_build(callers_for=['ls', 'delete', 'setAttr'])
 
@@ -983,15 +993,9 @@ def cached_playback_off():
     '''
     Turn Cached Playback off for the block, and put it back after.
 
-    Without this there is nothing to measure. Cached Playback stores each
-    frame's result the first time it is evaluated, so a second pass over
-    the same frames reports the cost of reading the cache - the number
-    falls, the rig has not got faster, and the effect is strongest for the
-    heavy rig that most needs measuring. The evaluator does not exist in
-    DG mode, where the RuntimeError is the answer.
-
-    Restored on the way out because it is a scene-wide setting the
-    animator has to live with afterwards, not a knob local to the bench.
+    Cached Playback stores each frame's result, so a second pass over the
+    same frames would measure reading the cache and not the rig. The
+    evaluator does not exist in DG mode, which raises a RuntimeError.
     '''
     try:
         was_on = cmds.evaluator(name='cache', query=True, enable=True)
@@ -1010,18 +1014,12 @@ def bench_playback(start=None, end=None, runs=3, refresh=True):
     '''
     Milliseconds per frame of timeline playback, as a repeatable number.
 
-    BEST of N runs, not the mean of one. Wall time on this machine drifts
-    by tens of percent between sessions and jitters within them, and the
-    noise is one-sided - nothing makes a frame evaluate faster than it
-    can, so the fastest run is the closest to the rig's own cost. Run the
-    baseline and the change back to back in ONE session even so, and read
-    fx_census alongside to confirm the tree under test is the one edited.
+    The BEST of N runs, since other programs can only make a run slower. To
+    compare two versions, run both in ONE session, and check with fx_census
+    that the right one is loaded.
 
-    Frames are stepped by hand rather than played, because cmds.play is
-    asynchronous and drops frames to keep real time - it would report the
-    frame rate the viewport settled for, not the cost of evaluating one.
-    The refresh is what forces that evaluation; without it currentTime
-    only dirties the graph and the work lands on whatever pulls next.
+    Frames are stepped by hand, because cmds.play drops frames to keep real
+    time. The refresh forces each frame to evaluate.
 
     Usage:
         import rig_tail_build_test as rt_build_test
@@ -1140,9 +1138,9 @@ def test_matrix(rigname='tail'):
         Without FX: baseLocal_multMatrix.matrixSum
 
     Joint 00 differs from 01+ only in baseLocal_multMatrix wiring:
-        Joint 00:  blendMatrix.outputMatrix → matrixIn[0]  (no parent inverse)
-        Joint 01+: bn_parent.worldInverseMatrix → matrixIn[0]
-                   blendMatrix.outputMatrix     → matrixIn[1]
+        Joint 00:  matrixIn[0] from blendMatrix.outputMatrix
+        Joint 01+: matrixIn[0] from blendMatrix.outputMatrix
+                   matrixIn[1] from the parent's worldInverseMatrix
     '''
     header = '''
 ================================================================================
@@ -1249,14 +1247,14 @@ def test_matrix(rigname='tail'):
                 # Non-root: matrixIn[0] = blendMatrix (driver), matrixIn[1] = parent worldInverseMatrix
                 if not m0:
                     issues.append(f'Joint {NN:02d}: baseLocal_multMatrix.matrixIn[0] not connected')
-                elif 'blendMatrix' not in m0[0]: # [0] is driver now
+                elif 'blendMatrix' not in m0[0]: # [0] is the driver
                     issues.append(
                         f'Joint {NN:02d}: baseLocal.matrixIn[0] should be '
                         f'blendMatrix, got {m0[0]}'
                     )
                 if not m1:
                     issues.append(f'Joint {NN:02d}: baseLocal_multMatrix.matrixIn[1] not connected')
-                elif 'worldInverseMatrix' not in m1[0]: # [1] is parent inverse now
+                elif 'worldInverseMatrix' not in m1[0]: # [1] is the parent inverse
                     issues.append(
                         f'Joint {NN:02d}: baseLocal.matrixIn[1] should be '
                         f'worldInverseMatrix, got {m1[0]}'
@@ -1674,13 +1672,9 @@ def test_inherit_routing(rigname='tail', tolerance=1e-3):
     reads, and that every control shows the same two switches (MUTATES,
     restores).
 
-    The flag routes dials only. A build before v1.1 also routed the mode
-    through it, so a tail on Cog ignored its own switch and followed ALL
-    IKFK, and switching one tail switched every tail on Cog. A consumer
-    left reading that old route - the BN blend weight's remap condition
-    in rig_tail_matrix is the one furthest from the dashboard - would put
-    the joints in another mode than the controls, so the sweep watches the
-    joints:
+    The flag routes dials only. In rigs built before v1.1 it also routed the
+    mode. A node that still reads that old route would put the joints in
+    another mode than the controls, so the sweep watches the joints:
 
       Cog   the per-tail switch is swept and the chain MUST move.
       Base  the same.
@@ -1834,12 +1828,10 @@ def test_twist_roll_offset(rigname='tail', amount=45.0, offset_amount=1.0):
       local   the tail's basectrl attribute, tested with its override flag
               On. With the dashboard active and the flag Off (the default)
               the override condition ignores the basectrl input by design,
-              so driving it proves nothing - an earlier version of this
-              test set it with the flag Off and reported a false NOT WIRED
-              on a rig that was working.
-      ALL     the cog's all_* attribute, tested with the flag Off. This is
-              the route that really did break once, when a consumer read
-              the basectrl directly instead of rt_ctrlall.resolved_plug.
+              so driving it proves nothing.
+      ALL     the cog's all_* attribute, tested with the flag Off. This
+              fails when something reads the basectrl directly instead of
+              rt_ctrlall.resolved_plug.
 
     offset is driven SIGNED, by rt_mirror.translation_signs. The chain
     spans its whole curve, so the dial can only slide it back along that
@@ -1887,11 +1879,8 @@ def test_twist_roll_offset(rigname='tail', amount=45.0, offset_amount=1.0):
 
     def _compare(a, b):
         '''
-        Three independent measures. Position change alone is NOT enough to
-        tell whether an attribute did anything: spline-IK twist rolls the
-        joints about the curve they are constrained to, so it rotates every
-        joint while moving none of them. Reporting only displacement made a
-        working IK twist read as NOT WIRED.
+        Three independent measures. Position change alone is NOT enough:
+        spline-IK twist rotates every joint while moving none of them.
 
           moved    sum of per-joint world translation change
           rotated  sum of per-joint world ORIENTATION change (max angle
@@ -2174,28 +2163,17 @@ def test_solver_curve_shape(rigname='tail', amount=-45.0, axis='Z',
     looks between them, so it passes on an S-curved tail. This looks at
     the shape.
 
-    Two measurements suggest themselves here and neither works. Deviation
-    from the curve's own chord grows with the bend whichever way the shape
-    came out, because a bent tail is supposed to leave its chord. The angle
-    between a CV's correction and the tangent there cannot fail at all:
-    the aimMatrix aligns its primary axis TO the tangent, so the bake fixes
-    that angle and any frame built this way preserves it - 0.00 drift on
-    every CV of a tail that still has the S.
+    It measures each solver CV's distance to the driver curve. The
+    correction at a CV is a rigid offset, so a frame that turns with the
+    curve keeps that distance through a bend. A frame that doesn't turn
+    changes it, most of all toward the tip.
 
-    What the aim leaves unconstrained, and what this measures, is the
-    correction's position ACROSS the curve: each solver CV's distance to
-    the driver curve. The correction is a rigid offset, so a frame that
-    really turns with the curve holds that distance through a bend, while
-    a stale one swings the offset relative to the curve and carries the
-    distance with it - worst toward the tip, where the shape has turned
-    furthest. The roll about the tangent is the half still taken from the
-    base control, which is the half this is aimed at.
+    Two simpler measures don't work. The distance from the chord grows with
+    any bend, and the angle between the correction and the tangent can't
+    change, since the aimMatrix aims along the tangent.
 
-    Curvature flips are the plainer of the two, and on a tail whose
-    corrections are small they carry most of the signal: any flip the
-    solver curve has and the driver curve does not IS the S. Reported
-    rather than failed on, since a pose that genuinely S-curves the driver
-    curve would flip both.
+    Curvature flips are reported too, but not failed on. A flip that the
+    solver curve has and the driver curve doesn't IS the S.
 
     Arguments
         rigname (str): Rig part to test
@@ -2347,13 +2325,9 @@ def bn_joints(rigname):
     '''
     The tail's BN chain, read from the scene when the cache is empty.
 
-    JOINTS_BN is build-time state, not something the scene carries, so any
-    module reload leaves it empty - and the worktree Reload button purges
-    rig_tail_constants outright, by design, so a branch's own templates are
-    the ones that answer. A test that trusted the cache would then report a
-    rig with no joints, which reads as a broken rig rather than an empty
-    dict. detect_joints_bn is the same non-destructive scan Setup and the
-    build both start from: no renaming, no FK/IK duplication.
+    JOINTS_BN is empty in a new session and after Tail Reload.
+    detect_joints_bn is the scan that Setup and the build start from. It
+    changes nothing in the scene.
 
     Arguments
         rigname (str): Rig part
@@ -2925,17 +2899,10 @@ def test_sin_curve(rigname='tail', points_per_cycle=41, tolerance=0.002):
     '''
     Check one of wave's sin curves against sin across its whole keyed span.
 
-    The curve is the one part of the wave graph carrying an approximation
-    rather than arithmetic, so a bad tangent or a mis-set key shows up as
-    a number here rather than as a rig that looks vaguely off. wave keys a
-    FIXED span wide enough for any phase the attributes can produce once
-    the time term is wrapped (see rig_tail_anim.wrapped_time_expression),
-    rather than relying on the curve repeating itself - animCurveUU in
-    this Maya does not honor preInfinity/postInfinity, so this checks the
-    span actually keyed rather than an infinity setting nothing enforces.
-    Whether a phase can ever reach outside that span is a property of
-    wrapped_time_expression's own math, not of the curve; see
-    test_wave_values for that.
+    The curve is the one approximation in the wave graph, so this finds a
+    bad tangent or key. It covers a fixed span and doesn't repeat (see
+    rig_tail_anim.sin_span_curve). test_wave_values checks that the phase
+    stays inside that span.
 
     MUTATING nothing: a duplicate is driven and deleted, so the curve in
     the rig is never touched and its input connection is left alone.
@@ -3042,40 +3009,23 @@ def test_wave_values(rigname='tail', frames=(1, 7, 23, 61, 5_000_000),
     Check the wave network against the formula it is supposed to compute,
     at several frames.
 
-    A web of connections can only be checked by evaluating it, so this
-    recomputes the wave in Python and compares. A mis-wired plug, a time
-    unit read as seconds instead of frames, or a sin curve whose tangents
-    came out wrong all show up as a number rather than as a rig that looks
-    vaguely off.
+    Recomputes the wave in Python and compares. This finds a wrong
+    connection, a wrong time unit, or a bad sine curve.
 
-    MUTATING, and restoring: it drives the wave attributes to an amplitude
-    and a frequency of its own first. Their default is zero, and against a
-    zero amplitude every expected value is zero and so is every plug - the
-    comparison agrees perfectly and has tested nothing. The frequency is
-    high enough that the phase at the tip runs well past a single cycle,
-    which is where a sin curve not set to repeat stops answering.
+    MUTATING, and restoring: it sets an amplitude and a frequency of its own
+    first. With the default amplitude of zero every value would be zero, and
+    nothing would be tested. The frequency takes the phase at the tip past a
+    single cycle.
 
-    When the Main Controller dashboard is active, resolved_plug reads the
-    override condition rather than basectrl, and the condition follows
-    basectrl only while this part's own override flag is on - otherwise it
-    follows the cog's ALL value instead. Setting basectrl alone would then
-    write a plug nothing downstream reads. So the override flag is forced
-    on for the duration, which routes the condition to basectrl WITHOUT
-    touching the ALL value other parts share.
+    With the Main Controller, the part's override flag is switched to its
+    own base control for the test, so that the ALL value of the other parts
+    isn't touched.
 
-    The default frames include one far into the future, specifically to
-    exercise rig_tail_anim.wrapped_time_expression: the phase the sin
-    curve reads is bounded by attribute limits alone EXCEPT for the time
-    term, which grows for as long as the timeline runs, while the curve
-    only covers a fixed span. wrapped_time_expression is what keeps that
-    growing term from ever reaching the curve unwrapped - see its
-    docstring for why the multiply has to live inside the expression
-    rather than in a node feeding it.
+    One of the default frames is far into the future, to test
+    rig_tail_anim.wrapped_time_expression.
 
-    A large error at EVERY frame including the first points at the
-    per-joint chain. An error confined to the far frame points at
-    wrapped_time_expression, or at whatever now sits between it and the
-    curve.
+    An error at EVERY frame points at the nodes of each joint. An error at
+    the far frame only points at wrapped_time_expression.
 
     Arguments:
         rigname (str): Name of rig component
@@ -3159,7 +3109,8 @@ def test_wave_values(rigname='tail', frames=(1, 7, 23, 61, 5_000_000),
 
 def test_wave(rigname='tail'):
     '''
-    Quick test: Set wave attributes and check if values propagate.
+    Turn wave on and print whether it reaches the joints. The dials are not
+    put back.
     '''
     basectrl = rt_naming.fstr(rigname, rt_constants.BASECTRL)
 
@@ -3217,7 +3168,8 @@ def test_wave(rigname='tail'):
 
 def test_curl(rigname='tail'):
     '''
-    Quick test: Set curl attributes and check if values propagate.
+    Turn curl on and print whether it reaches the joints. The dials are not
+    put back.
     '''
     basectrl = rt_naming.fstr(rigname, rt_constants.BASECTRL)
 
@@ -3260,6 +3212,7 @@ def test_curl(rigname='tail'):
     print()
 
 def decompose_mtx(m):
+    '''Translate, rotate, scale and shear of a matrix.'''
     if not isinstance(m, om.MMatrix):
         m = om.MMatrix(m)
 
@@ -3268,7 +3221,7 @@ def decompose_mtx(m):
     euler = tm.rotation()
     rot = [math.degrees(euler.x), math.degrees(euler.y), math.degrees(euler.z)]
     scale = tm.scale(om.MSpace.kWorld)
-    shear = tm.shear(om.MSpace.kWorld) # Edited: Added shear retrieval
+    shear = tm.shear(om.MSpace.kWorld)
     return [
         [round(v, 4) for v in (t.x, t.y, t.z)],
         [round(v, 4) for v in rot],
@@ -3277,6 +3230,7 @@ def decompose_mtx(m):
     ]
 
 def print_matrix(data, name=''):
+    '''Print one matrix.'''
     print(f"-- {name} --")
     rows = []
 
@@ -3284,15 +3238,13 @@ def print_matrix(data, name=''):
     if isinstance(data, om.MMatrix) or (isinstance(data, list) and len(data) == 16):
         m = om.MMatrix(data)
         for r in range(4):
-            # Edited: Extract rows from 4x4 matrix
             rows.append([round(m[r*4 + c], 4) for c in range(4)])
 
     # Check if input is decomposed result (list of 3 or 4 components)
     elif isinstance(data, list) and len(data) in (3, 4):
-        rows = data # Edited: Use the sub-lists (T, R, S, Sh) directly
+        rows = data  # translate, rotate, scale, shear
 
     for row in rows:
-        # Edited: Alignment for 4 decimal places
         formatted_row = '  '.join([f"{v:10.4f}" for v in row])
         print(f"[ {formatted_row} ]")
 
@@ -3857,6 +3809,7 @@ def check_expression_flags(rigname='tail'):
         print()
 
 def test_joint_orient(rigname='tail', joints_bn=None, joints_ik=None, count=10):
+    '''Print the joint orientations of the BN and IK chains.'''
     if joints_bn is None:
         joints_bn = rt_constants.JOINTS_BN.get(rigname, [])
     if joints_ik is None:

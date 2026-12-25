@@ -1,79 +1,33 @@
 '''
-rig_tail_setup_test.py
+# rig_tail_setup_test.py
 author: Daisy Jane @gnitemouse
 
-Tests for the Setup phase (rig_tail_setup): the skeleton-prep step that
-orients, mirrors and rolls the BN skeleton before a build.
+Tests for Tail Setup (rig_tail_setup): orienting, mirroring and rolling the
+skeleton before a build.
 
-Two kinds of test:
+USING IT
 
-  MATH tests - deterministic, no scene needed. They exercise the geometry
-    helpers directly (reflect, roll, aim/mirror frame assembly, pairing).
-    This is where "is the mirror math correct?" is answered in isolation.
-        run_math()
+        import rig_tail_setup_test as rt_setup_test
+        rt_setup_test.run_math()               # changes nothing
+        rt_setup_test.check_skin('C_tail')     # changes nothing
+        rt_setup_test.run_scene()              # changes the skeleton
+        rt_setup_test.test_roll('C_tail', 90)  # one scene test
 
-  SCENE tests - run on the loaded skeleton and are MUTATING: they re-orient
-    / mirror / roll real joints through the same entry points the UI uses,
-    then verify the result. Like a real Setup run they detach the build's
-    offsetParentMatrix drivers, re-baseline (or unbind) geometry and clear
-    the rest pose, so RELOAD THE SCENE afterwards. Each scene test saves and
-    restores RIGPARTS and the Setup flags so your config is left untouched.
-        run_scene()
+    The math tests check the geometry functions by themselves.
 
-Designed for the sample scene squid_rig.0013.autorigger.ma (a full squid
-build). Its L/R pairs (fintail, sidetail, tail1..3) and center chains
-(C_tail, C_fintail) are the defaults below; pass your own names on another
-rig.
-
-Usage:
-    import rig_tail_setup_test as rt_setup_test
-    rt_setup_test.run_math()                 # safe: geometry-helper unit tests
-    rt_setup_test.check_mirror('fintail')    # mirror math + one real L/R pair
-    rt_setup_test.run_scene()                # MUTATING: every feature on the scene
-    rt_setup_test.run_all()                  # run_math() + guidance for run_scene()
-
-    # individual (scene tests mutate; reload after):
-    rt_setup_test.test_mirror_orient('fintail')
-    rt_setup_test.test_mirror_joints('fintail')
-    rt_setup_test.test_orient('C_tail')
-    rt_setup_test.test_roll('C_tail', 90)
-    rt_setup_test.test_rigname_from_selection('C_tail')
-
-    rt_setup_test.check_skin('C_tail')       # safe: what is bound, and drift
+    The scene tests orient, mirror and roll real joints in the way the
+    window does, then check the result. RELOAD THE SCENE afterwards. They
+    put the settings back themselves. They use DEFAULT_CHAIN and
+    DEFAULT_PAIR_BASE, tails of the sample squid scene. Pass your own names
+    to use another rig.
 
 Functions:
-  Runners
-    run_math: every math test (safe), with a PASS/FAIL summary
-    run_scene: every scene test (MUTATING), with a PASS/FAIL summary
-    check_mirror: focused mirror check, math plus one real L/R pair
-        under every MIRROR_BEHAVIOR
-    run_all: run_math plus a pointer to the mutating scene tests
-  Math tests (safe, no scene)
-    test_reflect: _reflect negates only the plane-normal component
-    test_assign_rows: frame assembly is orthonormal and right-handed
-    test_roll_about: roll rotates about the aim by the given angle
-    test_aim_frames: orient frames aim down-chain and are twist-free
-    test_up_mode: cascade keeps the chain's roll, best-fit rebuilds it,
-        and both still remove twist (ORIENT_UP_MODE)
-    test_mirror_frames: every MIRROR_BEHAVIOR signs the reflected aim and
-        up its own way, and symmetric/parallel are a 180 deg roll apart
-    test_find_mirror_pairs: L/R pairing honours the source side
-    test_implied_mirror_pairs: a lone source side names its own target
-    test_mirror_index: a created joint carries the source's index, or its
-        absence, so the two sides differ only by the side token
-    test_swap_side: side-token swap picks the mirrored parent's name
-  Scene tests (MUTATING)
-    test_orient: ORIENT_JOINTS leaves valid frames aimed down the chain
-    test_end_joint: the '_ee_' joint keeps its position, stays down-chain
-    test_mirror_orient: MIRROR_ORIENT makes the sides mirror orientations,
-        for any MIRROR_BEHAVIOR
-    test_mirror_joints: MIRROR_JOINTS makes the sides mirror positions
-    test_roll: roll_chain keeps positions and aim, rotates up by the angle
-    test_skin_rebaseline: KEEP_WEIGHTS keeps a bound mesh and its weights
-        exactly where they were through a re-orient
-    test_rigname_from_selection: a selected joint resolves to its RIGPART
-  Reports (read-only)
-    check_skin: what is bound to a rig part, and its rest-pose drift
+    run_math: every math test, with a summary
+    run_scene: every scene test, with a summary
+    run_all: the math tests, and how to run the scene tests
+    check_mirror: the mirror math, and one real L/R pair in every behavior
+    check_skin: what is bound to a rig part, and how far it has moved
+    test_*: one test each. The docstring says what it checks.
 '''
 import math
 

@@ -1,22 +1,30 @@
 '''
-rig_tail_layout_test.py
+# rig_tail_layout_test.py
 author: Daisy Jane @gnitemouse
 
-Channel-box order across rebuilds (rig_tail_layout) and roster order
-(rig_tail_cache.add_part and friends). MUTATING: every case opens a new
-scene and builds the fixture.
+Tests that attributes and tails keep their order across rebuilds
+(rig_tail_layout, and add_part and order_parts of rig_tail_cache).
 
-The reference order for a set of build options is the order a build from
-scratch gives. A light rebuild that changes options, adds a tail or moves
-one must end with every control and the cog listing their attributes in
-that order, with values, keys and connections kept.
+USING IT
 
-Usage (headless, or in a GUI session on a scene you can discard):
-    import rig_tail_layout_test as t
-    t.run_all()
-    t.test_option_toggles()   # untick/re-tick Stretchy, effects, Main Controller
-    t.test_roster_order()     # reorder, exclude, remove and re-add a tail
-    t.test_roster_helpers()   # place_index / add_part / order_parts / config
+        import rig_tail_layout_test as t
+        t.run_all()
+
+    Every test opens a NEW SCENE and builds its own rig. A rebuild that
+    changes options, adds a tail or moves one has to end with the attributes
+    in the order that a new rig would have, with their values, keys and
+    connections.
+
+Functions:
+    run_all: every test, with a summary
+    test_option_toggles: turn Stretchy, effects and Main Controller off and on
+    test_roster_order: reorder, exclude, remove and add a tail
+    test_roster_helpers: the functions that place a rig part in the list
+    orders: the attribute order of every control
+    order_diff: where two orders differ
+    pose_at: a tail's joints at one frame
+    Checks: collects the results
+    RelayLog: collects what relay logs
 '''
 
 import os
@@ -34,6 +42,7 @@ COG = 'cog_ctrl'
 
 
 class Checks:
+    '''Collects the results.'''
     def __init__(self, title):
         self.results = []
         print(f'\n=== {title} ===\n')
@@ -91,6 +100,7 @@ class RelayLog:
 
 
 def pose_at(rig, frame):
+    '''A tail's joints at one frame.'''
     return rt_fixture.bn_matrices_at(rig, frame)
 
 
@@ -315,6 +325,7 @@ def test_roster_helpers():
 
 
 def run_all(force=False):
+    '''Run every test and print a summary.'''
     results = [test_roster_helpers(),
                test_option_toggles(force=force),
                test_roster_order(force=True)]

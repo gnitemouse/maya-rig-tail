@@ -1,64 +1,32 @@
 """
-rig_tail_chain_test.py
+# rig_tail_chain_test.py
 author: Daisy Jane @gnitemouse
 
 Tests for Joint Chain Builder (rig_tail_chain_spacing and
-rig_tail_chain_build). Two kinds:
+rig_tail_chain_build).
 
-  MATH tests - deterministic, no scene needed. Exercise the pure-math
-    spacing functions in isolation under plain Python.
-    run_math()
+USING IT
 
-  SCENE tests - MUTATING. Create, rebuild and re-space real joint chains
-    through the same entry points the UI uses, so RELOAD THE SCENE
-    afterwards. Each test restores the chain's names and positions, but a
-    shrink deletes joints and undo does not cover the whole suite.
-    run_scene()
+        import rig_tail_chain_test as rt_chain_test
+        rt_chain_test.run_math()       # any Python, no scene
+        rt_chain_test.run_scene()      # changes the joints in the scene
+        rt_chain_test.test_rebuild_count('C_tail')     # one scene test
 
-Usage:
-    import rig_tail_chain_test as rt_chain_test
-    rt_chain_test.run_math()               # safe: pure-math unit tests
-    rt_chain_test.run_scene()              # MUTATING: every feature on the scene
+    The math tests check the spacing functions, and that no other tool
+    imports Joint Chain Builder.
 
-    # individual (scene tests mutate; reload after):
-    rt_chain_test.test_rebuild_count('C_tail')
-    rt_chain_test.test_guards()            # MUTATING, but on its own scratch chain
+    The scene tests build and re-space real chains in the way the window
+    does. RELOAD THE SCENE afterwards. They use DEFAULT_CHAIN, a chain of
+    the sample squid scene. Pass a rig part, or any joint of a chain, to use
+    another one.
 
-The scene tests default to DEFAULT_CHAIN on the sample squid scene; pass
-a rig part name (or any joint in the chain) on another rig. run_math()
-needs no Maya, so the Maya I/O layer is imported behind a guard.
+    run_math needs no Maya, so the Maya modules are imported behind a guard.
 
 Functions:
-  Runners
-    run_math: every math test (safe), with a PASS/FAIL summary
-    run_scene: every scene test (MUTATING), with a PASS/FAIL summary
-    run_all: run_math plus a pointer to the mutating scene tests
-  Math tests (safe, no scene)
-    test_containment: no core module imports rig_tail_chain
-    test_distribution_endpoints: every mode/param: f(0)=0, f(1)=1
-    test_uniform_equivalence: power k=1 == ratio r=1 == uniform
-    test_invert_symmetry: invert(invert(f)) == f
-    test_taper_direction: Power and Ratio taper base -> tip; Invert flips
-        every mode, Keep included
-    test_pchip_monotone: random monotone data resamples monotonically
-    test_pchip_knot_exact: evaluation at knots returns knot values
-    test_catmullrom_interpolates: curve at knot params == input points
-    test_arclength: monotone; total chord sum for a straight chain
-    test_keep_idempotent: N->N returns s_hat to < 1e-9
-    test_resample_noop: re-applying a mode to its own result never drifts
-    test_respace_same_count: same-count re-spacing does redistribute
-    test_param_defaults: param=None uses K_DEFAULT/R_DEFAULT; clamping holds
-    test_roundtrip_drift: 20->30->20 max deviation < tol
-    test_snap_exact: 21->11 uniform snaps to every other original
-    test_degenerate: N=2, coincident points, r=1.0, k=1.0, n=2
-  Scene tests (MUTATING)
-    test_rebuild_count: count, order, parenting, _ee_ position
-    test_names_preserved: n==N leaves every name untouched
-    test_partial_rebuild: 'from selected joint' leaves the run above alone
-    test_radius_consistent: one joint radius per chain, fitted to the spacing
-    test_guards: skinned/rig-driven/locked/branching chains are refused
-    test_cache_no_compounding: drift same as single pass, not 10x
-    test_undo: one Ctrl+Z restores the pre-click state
+    run_math: every math test, with a summary
+    run_scene: every scene test, with a summary
+    run_all: the math tests, and how to run the scene tests
+    test_*: one test each. The docstring says what it checks.
 """
 
 import math
@@ -1098,9 +1066,8 @@ def test_guards():
             """
             _find_influence_skin, reporting a raise instead of propagating.
 
-            The lookup itself is what broke last time, so a version that
-            throws must come back as a failed verdict here and leave the
-            other hazards to be checked - not take the whole test with it.
+            A lookup that raises counts as a failed check, so that the other
+            hazards are still tested.
             """
             try:
                 return rt_chain_build._find_influence_skin(joint)

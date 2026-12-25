@@ -2,20 +2,32 @@
 # install.py
 author: Daisy Jane @gnitemouse
 
-Install Rig Tail as a Maya module and add shelf launchers.
+Installs Rig Tail as a Maya module, with buttons on the shelf.
 
-Drag this file into Maya, choose an install location, and tick the shelf
-buttons you want. The Tail Builder is always installed; the Joint Chain
-Builder, Tail Setup, Tail Reload and Tail Picker launchers are optional.
-Installing to a folder copies only the files the ticked buttons need -- running in place
-copies nothing at all. The module registration and install manifest are
-written under ~/Documents/maya/modules/. Reinstalling updates files in place.
+USING IT
 
-The tests in rigTail/test are development files. An install to a folder
-leaves them behind, and the launchers import them only when running in
-place from a checkout.
+    Drag this file into Maya's viewport. Choose where to install, and which
+    shelf buttons you want. Tail Builder is always installed. Run it again
+    to update, or to change the buttons.
 
-Requires Maya 2024 to 2027.
+    Requires Maya 2024 to 2027.
+
+WHAT IT DOES
+
+    1. It copies the files that the chosen buttons need. With Current (this
+       folder) it copies nothing, and Maya uses this folder.
+    2. It writes rigTail.mod and an install record to
+       ~/Documents/maya/modules/. uninstall.py reads the record.
+    3. It puts the buttons on the shelf that is open.
+
+    The tests in rigTail/test are never copied. They can be used only with
+    Current (this folder).
+
+ADDING TO IT
+
+    A new module is copied with every install. If only one button needs it,
+    list it in COMPONENT_SCRIPTS. Import it in RELOAD_HEAD as well, so that
+    Tail Reload has it.
 '''
 
 import json
@@ -84,34 +96,24 @@ COMPONENT_ICONS = {
     RELOAD: SHELF_ICON_RELOAD,
 }
 
-# A light matcha badge behind the overlay text, so the shelf reads as part
-# of the tool rather than fading into the shelf background.
-# install_worktree.py uses amber for the same icons, so the two installs
-# stay distinguishable on a shelf carrying both. The two are held at the
-# same lightness - white sits on this at 3.5:1 and on the amber at 3.7:1 -
-# so neither badge shouts over the other.
+# A light matcha badge behind the overlay text, so that the label stands out
+# from the shelf
 OVERLAY_BACK_COLOR = (0.494, 0.569, 0.314, 1.0)
 OVERLAY_TEXT_COLOR = (1.0, 1.0, 1.0)
 
 
-# Scripts each optional button owns. Anything absent from this table is core
-# -- the Builder's own modules and the shared library beneath them -- and
-# always installs.
+# Scripts that only some buttons need. A script that isn't in this table is
+# always installed.
 #
-# rig_tail_setup.py appears under BOTH Setup and Chain. It is the Setup phase
-# proper, but Chain's orient option calls rt_setup.aim_frames
-# (rig_tail_chain_build._orient_chain), so Chain needs the file even when the
-# Setup button is not installed. Its UI and tests stay Setup-only.
+# rig_tail_setup.py is under BOTH Setup and Chain, since Chain's orient
+# option calls it (rig_tail_chain_build._orient_chain).
 #
-# The Picker owns only its window and that window's tests. The runtime
-# modules it drives (meta, matchpose, pose, space) are core: the build writes
-# the manifest and the space switches through them, and they work from the
-# Script Editor without the window.
+# The Picker has only its window here. The modules behind it (meta,
+# matchpose, pose, space) are always installed, since they also work from the
+# Script Editor.
 #
-# The Builder deliberately owns nothing here: rig_tail.py defers its
-# rig_tail_setup import into setup_tails() so the build never needs a Setup
-# file on disk. Keep it that way -- a top-level import there would make every
-# selection below install rig_tail_setup.py.
+# rig_tail.py imports rig_tail_setup inside setup_tails() and main_setup(),
+# so a build works without it. Keep it that way.
 COMPONENT_SCRIPTS = {
     CHAIN: (
         'rig_tail_chain_build.py',
@@ -173,18 +175,12 @@ PREAMBLE_TOKEN = '#@TOOL_DIR@'
 PURGE_TOKEN = '#@PURGE@'
 TESTS_TOKEN = '#@TESTS@\n'
 
-# Every launcher purges the whole rig_tail package, not just its own tool's
-# modules. Each tool sits on the shared core -- rig_tail_maya, _joint,
-# _naming, _cleanup, _math -- so a partial purge leaves that core at
-# whatever version it was first imported at, and the tool then fails on a
-# core function it cannot see. Clicking a tool's own button is what an
-# artist does after an update, so that is where the reload has to be whole.
+# Every launcher purges the whole rig_tail package, not only its own tool's
+# modules. The tools share modules, and after an update a tool would
+# otherwise call new functions in an old copy of them.
 #
-# rig_tail_constants is deliberately kept: it holds the roster and settings
-# for the session, and re-importing it would throw away RIGPARTS edits made
-# in the Setup UI but not yet saved to a config. It is data and config
-# helpers only, with no dependency on the modules being reloaded. Use the
-# Reload button when it changes -- that one purges everything.
+# rig_tail_constants is kept, since it holds settings that may not be saved
+# yet. Tail Reload purges it as well.
 PURGE_MODULES = '''# Reload the package, keeping the session's settings
 # (see PURGE_MODULES in install.py for why rig_tail_constants stays)
 for mod in list(sys.modules):

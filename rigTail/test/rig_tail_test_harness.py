@@ -1,23 +1,33 @@
 '''
-rig_tail_test_harness.py
+# rig_tail_test_harness.py
+author: Daisy Jane @gnitemouse
 
-Headless Maya harness for checking a Rig Tail scene with mayapy: a test
-written against a real scene rather than a fixture. Not for a GUI session.
+Runs a test on a real scene with mayapy, without touching the scene file.
 
-start() puts rigTail/scripts and rigTail/test on the path and starts Maya
-standalone (with an offscreen QApplication first when windows are needed).
-open_scene() opens a file and renames it to a scratch path at once, so no
-save can ever overwrite the user's file. Checks collects results; finish()
-prints them and exits 0 when every check passed.
+USING IT
 
-    import sys
-    sys.path.insert(0, r'<repo>/rigTail/test')
-    import rig_tail_test_harness as mh
-    mh.start()
-    mh.open_scene(r'C:/.../squid_rig.0017.ma')
-    c = mh.Checks('SCENE')
-    ...
-    mh.finish(c)
+    In a script that you run with mayapy, not in an open Maya:
+
+        import sys
+        sys.path.insert(0, r'<repo>/rigTail/test')
+        import rig_tail_test_harness as mh
+        mh.start()                    # start(qt=True) to open windows
+        mh.open_scene(r'C:/.../my_rig.ma')
+        c = mh.Checks('SCENE')
+        c.check('the scene has tails', len(rt_meta.find_rigs()) > 0)
+        mh.finish(c)
+
+    open_scene gives the open scene another file name at once, so a save
+    can't overwrite the original.
+
+Functions:
+    start: set the path and start Maya
+    open_scene: open a file and rename the scene
+    evaluate: make Maya evaluate the scene
+    positions: the world positions of some nodes
+    moved: how far they have moved since
+    Checks: collects the results
+    finish: print the results, and exit with 0 if every check passed
 '''
 
 import os
@@ -71,6 +81,7 @@ def evaluate():
 
 
 def positions(nodes):
+    '''The world positions of some nodes.'''
     import maya.cmds as cmds
     return [cmds.xform(n, q=True, ws=True, t=True) for n in nodes]
 

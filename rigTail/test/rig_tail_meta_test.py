@@ -2,28 +2,30 @@
 # rig_tail_meta_test.py
 author: Daisy Jane @gnitemouse
 
-Tests for the rig manifest (rig_tail_meta): that a build records the rig
-it made, that the record survives a rebuild, a removal and a reference
-under a namespace, and that the reader half stays free of the build
-session.
+Tests for the manifest (rig_tail_meta): a build records the rig it made, and
+the record is right after a rebuild, a removal, and in a referenced rig.
 
-Every test builds its own rig through rig_tail_test_fixture, which OPENS A
-NEW SCENE, and restores rig_tail_constants afterwards.
+USING IT
 
-Usage:
-    import rig_tail_meta_test as rt_meta_test
-    rt_meta_test.run_all()                        # every test, PASS/FAIL summary
-    rt_meta_test.test_manifest_contents()         # counts, modes, switch plug
-    rt_meta_test.test_rebuild_refresh()           # light rebuild reuses, count change re-lists
-    rt_meta_test.test_remove_rig()                # Remove Rig takes the manifest too
-    rt_meta_test.test_dashboard_routing()         # own switches; Inherit routes dials
-    rt_meta_test.test_referenced_namespaces()     # two references, found apart
-    rt_meta_test.test_reference_isolation()       # no rig node escapes its namespace
-    rt_meta_test.test_shared_node_migration()     # an older rig's shared nodes go on rebuild
-    rt_meta_test.test_reader_containment()        # reader imports nothing from the build
+        import rig_tail_meta_test as rt_meta_test
+        rt_meta_test.run_all()
 
-Headless:
-    mayapy -c "import rig_tail_meta_test as t; t.run_all()"
+    Every test opens a NEW SCENE and builds its own rig. The settings are
+    put back afterwards. Without the Maya window:
+
+        mayapy -c "import rig_tail_meta_test as t; t.run_all()"
+
+Functions:
+    run_all: every test, with a summary
+    test_manifest_contents: the controls, modes and switch of a tail
+    test_rebuild_refresh: the manifest after a rebuild
+    test_remove_rig: Remove Rig deletes the manifest
+    test_dashboard_routing: each tail's own switch, and its Inherit flag
+    test_referenced_namespaces: two references of one rig
+    test_reference_isolation: every node of a reference is in its namespace
+    test_shared_node_migration: a rebuild replaces an older rig's shared nodes
+    test_reader_containment: reading a manifest needs no build module
+    rig_mode_after: a tail's mode, once the scene has evaluated
 '''
 
 import ast
@@ -220,6 +222,7 @@ def test_dashboard_routing(force=False):
 
 
 def rig_mode_after(rig):
+    '''A tail's mode, once the scene has evaluated.'''
     rt_fixture.evaluate()
     return rig.mode()
 

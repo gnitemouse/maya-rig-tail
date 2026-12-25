@@ -2,115 +2,65 @@
 # rig_tail_matchpose_test.py
 author: Daisy Jane @gnitemouse
 
-The specification for pose matching, written before the matcher.
+Tests for pose matching (rig_tail_matchpose): the joints have to stay where
+they are when a tail is matched and switched to another mode.
 
-A mode switch on this rig is a hard enum: set-driven keys snap the
-cluster constraints and the BN blend at whole values, so a posed tail
-pops onto whatever the new mode's controls hold. Match and switch is the
-promise that it does not: pose the controls of the mode being switched to
-so the joints stay where they are, then switch.
+USING IT
 
-This module holds rig_tail_matchpose to that promise for the directions
-where it can be kept exactly. It expects one function:
+        import rig_tail_matchpose_test as rt_matchpose_test
+        rt_matchpose_test.run_all()              # builds its own rigs
+        rt_matchpose_test.test_undo(rig)         # one test, on a RigPart
 
-    rig_tail_matchpose.match_and_switch(rig, mode)
-        rig   rig_tail_meta.RigPart
-        mode  target mode, as an index, a mode name or a mode kind
-        Poses the target mode's controls to hold the current BN pose, then
-        switches through rig.mode_plug().
+    run_all opens a NEW SCENE. Without the Maya window:
 
-Until that module exists every case reports NOT IMPLEMENTED and fails.
-The checks that do not need it (rest agreement, the sensitivity of the
-poses) run now.
+        mayapy -c "import rig_tail_matchpose_test as t; t.run_all()"
 
-EXACT DIRECTIONS
+WHAT IS EXACT
 
-    IK family: every ordered pair of SplineIK, IK and Float.
-        All three drive the same clusters through per-mode constraints,
-        so the curve - and with it every joint - is fixed by where the
-        clusters sit and how the two up-vector controls are oriented.
-        A matcher that reproduces those reproduces the pose. Into SplineIK
-        this holds only while NUM_CTRL_IK is 5, where its five main
-        controls map one to one onto the clusters; at any other count the
-        target has fewer controls than the curve has clusters, which makes
-        it a fit. Cases into SplineIK are skipped then, not failed.
+    These have to keep the joints within POS_TOL, ROT_TOL and SCALE_TOL:
 
-    Float -> FK, with Indiv FK built.
-        Per-joint FK controls can hold any joint orientation, and joint
-        positions follow from orientations and bone lengths, so the match
-        is exact while the two modes agree on the root: the first Float
-        control stays at rest, since FK cannot move the root joint. The
-        curve is held at its rest length, and test_fk_length repeats the
-        match stretched and squashed: FK lengthens only through its
-        stretch dial, which the matcher sets, and the spline spreads a
-        stretch evenly over the bones, so the match stays exact. Shared
-        dials are left at zero, since FK's twist and offset are
-        approximations of IK's.
+    Between SplineIK, IK and Float
+        All three move the same clusters, so the matcher only has to put
+        those back. Into SplineIK this needs one main control for each
+        cluster. With another NUM_CTRL_IK these cases are skipped.
+    From Float into FK, with Indiv FK
+        A control for each joint can hold any bend. FK can't move the root
+        joint, so the first Float control stays at rest. test_fk_length
+        repeats it with the tail stretched and squashed.
 
-    Shared stretch. Under the Main Controller every tail inheriting ALL
-    TAILS takes its FK length from one dial on the cog. test_shared_length
-    holds the matcher to setting it only when every tail sharing it wants
-    the same value, and otherwise to leaving it and switching the tail
-    that needs its own length to Base. test_shared_switch holds every tail
-    to switching alone.
+    Each pair is matched there and back. Control values are compared only
+    when the way back is into Float. The other modes can hold one pose with
+    different values.
 
-FITTED DIRECTIONS
+WHAT IS A FIT
 
-    FK -> each IK-family mode is a fit, not a solve: test_fit_directions
-    holds it to FIT_BUDGET on smooth, kinked and stretched FK poses (see
-    there).
-    Into FK on a rig without Indiv FK, where variable FK must hold the
-    pose, is a fit as well: test_variable_fk holds it to VAR_FK_BUDGET,
-    and test_long_tail repeats it on a 49-joint tail, with large and
-    stretched poses, to LONG_TAIL_BUDGET.
+    These have to stay within a budget, which is set beside each test:
 
-TOLERANCES
+    From FK into the IK modes (test_fit_directions)
+    Into FK without Indiv FK (test_variable_fk), and the same on a long tail
+    (test_long_tail)
 
-    POS_TOL    1e-3 scene units   joint world positions
-    ROT_TOL    0.01 degrees       joint world orientations
-    SCALE_TOL  1e-4               joint axis lengths (squash)
-    CTRL_TOL   1e-4               control channel values on a round trip
+WHAT ELSE IS TESTED
 
-    An exact match has no floor to stand on but float noise: the matcher
-    places controls from where the joints ARE, so how far the modes
-    disagree at rest drops out. That disagreement is a separate question,
-    the pop an animator sees on a raw switch of an unposed rig, and
-    test_rest_agreement bounds it on its own looser scale (REST_POS,
-    REST_ROT): on the fixture it is about 3e-3 units and 0.09 degrees,
-    because SplineIK's controls rest on joints rather than on clusters and
-    FK rests on joints the IK spline only approximates.
+    Tails that share a stretch dial. The matcher sets it only if every tail
+    that uses it needs the same value (test_shared_length). Switching one
+    tail never switches another (test_shared_switch).
 
-    The poses move the joints by whole units when switched without
-    matching (test_pose_sensitivity), three orders of magnitude over
-    POS_TOL, so a missing or broken matcher cannot pass by accident.
+    The modes don't agree exactly at rest. test_rest_agreement checks that
+    the difference stays small (REST_POS, REST_ROT).
 
-ROUND TRIP
+    test_pose_sensitivity checks that the test poses move the joints far
+    more than POS_TOL when a tail is switched without a match. A matcher
+    that does nothing can't pass.
 
-    Each IK-family case matches there and back and checks the joints again.
-    Control values are compared on return only when the source is Float:
-    Float's translates are fixed by the cluster positions, whereas an IK or
-    SplineIK control's rotation can be a free choice (it moves nothing but
-    children the matcher places in world space anyway), so a matcher may
-    legitimately return different, equivalent values.
-
-Usage:
-    import rig_tail_matchpose_test as rt_matchpose_test
-    rt_matchpose_test.run_all()               # fixture build, every check (new scene)
-    rt_matchpose_test.test_rest_agreement(rig)  # on a RigPart from rig_tail_meta
-    rt_matchpose_test.test_pose_sensitivity(rig)
-    rt_matchpose_test.test_exact_directions(rig)
-    rt_matchpose_test.test_fit_directions(rig)  # FK -> IK family, to a budget
-    rt_matchpose_test.test_undo(rig)           # workflow: undo, keys, refusals,
-    rt_matchpose_test.test_keys(rig)
-    rt_matchpose_test.test_refused(rig)
-    rt_matchpose_test.test_fk_length(rig)       # Float -> FK, stretched and squashed
-    rt_matchpose_test.test_shared_switch()      # builds its own two-tail rig: own switches
-    rt_matchpose_test.test_shared_length()      # and its own, sharing one stretch dial
-    rt_matchpose_test.test_variable_fk()        # builds its own, without Indiv FK
-    rt_matchpose_test.test_long_tail()          # the same on a 49-joint tail
-
-Headless:
-    mayapy -c "import rig_tail_matchpose_test as t; t.run_all()"
+Functions:
+    run_all: every test, with a summary
+    check_direction: one match from a mode to another, there and back
+    pose_ik_family: a test pose for an IK mode
+    pose_float_unstretched: a Float pose at the tail's rest length
+    pose_float_stretched: a Float pose at another length
+    pose_fk: a test pose for FK
+    test_*: one test each. The docstring says what it checks.
 '''
 
 import itertools

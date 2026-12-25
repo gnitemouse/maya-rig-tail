@@ -2,50 +2,40 @@
 # rig_tail_picker_test.py
 author: Daisy Jane @gnitemouse
 
-Tests for the Tail Picker window. The picker only drives the runtime
-APIs, which carry their own tests, so these check the wiring: that each
-part of the window calls the right API on the right controls and shows
-the scene as it is.
+Tests for the Tail Picker window: each button calls the right function on
+the right controls, and the window shows the scene as it is.
 
-    The tail list holds every tail, and the panels show the first.
-    Select All and None pick the tails; Get from Selected picks the tails
-    of the selected controls.
-    A control button selects its control; Shift toggles, Ctrl deselects,
-    and the buttons light up with the selection made anywhere.
-    Select All, Select Base and Active Mode are exclusive toggles over the
-    picked tails; Active Mode follows a mode switch, and another selection
-    turns a toggle off.
-    A Match Pose to button poses the current mode's controls to another
-    mode's pose without switching, and is off for the mode the tails are
-    in; a Switch Mode to button matches or not as the checkbox says, off
-    by default. The current mode's button and rows are marked.
-    With no tail picked, only Tails shows.
-    Reset, Mirror, Flip and Key act on the selected controls of the picked
-    tails, or on the picked tails when none of theirs is selected.
-    Under the Main Controller the Inherit row sets where the picked tails'
-    dials come from, and the status line names a tail an action switched
-    to Base.
-    A space combo switches its control, holding it, and shows the space
-    the control is in.
-    A refusal (mirroring a tail with no partner) becomes a warning in the
-    status line, never an exception out of a button.
-    The window's script jobs die with it.
-    Launching again closes the open window, even from a purged module.
-    The picker imports nothing from the build.
+USING IT
 
-Headless, Qt runs on the offscreen platform, and main() is the entry point:
-Maya standalone starts a Qt application that cannot hold widgets, so main()
-makes one that can before it starts Maya. snapshot() renders the window to
-a PNG to look at.
+    In Maya:
 
-Usage:
-    import rig_tail_picker_test as rt_picker_test
-    rt_picker_test.run_all()
-    rt_picker_test.snapshot('C:/temp/picker.png')
+        import rig_tail_picker_test as rt_picker_test
+        rt_picker_test.run_all()
+        rt_picker_test.snapshot('C:/temp/picker.png')   # a picture of it
 
-Headless (do not initialize maya.standalone first; main() does):
-    mayapy -c "import rig_tail_picker_test as t; t.main()"
-    mayapy -c "import rig_tail_picker_test as t; t.main('C:/temp/picker.png')"
+    Without the Maya window, call main and don't start maya.standalone
+    first. main makes a Qt application that can hold windows, then starts
+    Maya:
+
+        mayapy -c "import rig_tail_picker_test as t; t.main()"
+
+    Every test opens a NEW SCENE and builds its own rig. What the functions
+    behind the buttons do is tested in their own test modules.
+
+Functions:
+    run_all: every test, with a summary
+    main: start Maya without its window, and run every test
+    snapshot: save a picture of the window
+    test_tails: the list of tails and what the panels show
+    test_picking_tails: Select All, None and Get from Selected
+    test_pick: the control buttons, and the selection they show
+    test_modes: Match Pose to, Switch Mode to, and the marked mode
+    test_pose: Reset, Mirror, Flip and Key, and warnings in the status line
+    test_inherit: the Inherit row
+    test_spaces: the space menus
+    test_jobs: the window's script jobs end with it
+    test_relaunch: opening it again closes the open one
+    test_containment: the picker needs no build module
 '''
 
 import ast

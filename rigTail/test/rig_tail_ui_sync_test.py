@@ -2,31 +2,34 @@
 # rig_tail_ui_sync_test.py
 author: Daisy Jane @gnitemouse
 
-Tests that the Tail Builder and Tail Setup windows stay in step when both
-are open (rig_tail_build_ui.settings_windows and the helpers beside it).
+Tests that Tail Builder and Tail Setup show the same settings while both are
+open (settings_windows and the functions beside it in rig_tail_build_ui).
 
-Each window holds part of the shared settings in its own fields and writes
-them back on build, run and close, so the cases are:
+USING IT
 
-  - a config loaded in either window reaches the other window's fields
-  - Save Config in either window writes both windows' unsaved fields
-  - a RIGPARTS edit in either window redraws the other's summary, and the
-    Builder's Main Controller box follows the part count
-  - the Rig Parts editor keeps the roster order, excludes in place, adds
-    a part beside its neighbours and asks before removing a built one
-  - an IK-only config loads over an FK-only Builder intact
-  - launching a window again after the shelf button's module purge leaves
-    one window open, and the closed one's fields carry over
-  - a window the user closed earlier does not write its old fields back
-    when the next launch closes it again (Qt 5 sends that a close event)
+    In Maya:
 
-Run headless:
+        import rig_tail_ui_sync_test as t
+        t.run_all()
 
-    import rig_tail_ui_sync_test as t; t.main()
+    Without the Maya window, call main and don't start maya.standalone
+    first:
 
-main() makes the QApplication before Maya standalone starts, as
-rig_tail_picker_test.main() does. Inside Maya, run_all() is enough. Every
-test restores the settings it changed and closes its windows.
+        mayapy -c "import rig_tail_ui_sync_test as t; t.main()"
+
+    Every test puts the settings back and closes its windows.
+
+Functions:
+    run_all: every test, with a summary
+    main: start Maya without its window, and run every test
+    test_load_reaches_other: a config loaded in one window shows in the other
+    test_save_collects_both: Save Config writes the fields of both windows
+    test_rigparts_refresh: a change to the rig parts shows in the other window
+    test_rigparts_editor: Edit Rig Parts keeps the order, and asks before it
+        removes a built part
+    test_ik_only_load: an IK-only config loads into a window set to FK only
+    test_relaunch: opening a window again closes the open one
+    test_hidden_relaunch: a window closed earlier doesn't write old fields
 '''
 
 import os

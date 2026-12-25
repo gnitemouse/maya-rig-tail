@@ -2,41 +2,45 @@
 # rig_tail_pose_test.py
 author: Daisy Jane @gnitemouse
 
-Tests for rig_tail_pose: that select, reset, mirror and key act on the
-controls a target names and on nothing else, in one undo step, and that a
-mirrored pose is the mirror image of its source down to the joints.
+Tests for posing (rig_tail_pose): select, reset, mirror and key change the
+controls they are given and no others, in one undo step.
 
-The mirror is held to the joints rather than to the control values: the
-BN joints of the target tail must stand where the source tail's stand,
-reflected through the cog's YZ plane, in every mode, with the cog itself
-posed. Positions to POS_TOL and each joint axis to ROT_TOL, either way
-round, since a mirrored pair's joint axes may point opposite ways. The
-poses move every control and dial, and leave the target tail several
-units from the mirror image before the mirror (checked), so a mirror that
-does nothing cannot pass.
+USING IT
 
-Every test builds its own rig through rig_tail_test_fixture, which OPENS A
-NEW SCENE, and restores rig_tail_constants afterwards.
+        import rig_tail_pose_test as rt_pose_test
+        rt_pose_test.run_all()
 
-Usage:
-    import rig_tail_pose_test as rt_pose_test
-    rt_pose_test.run_all()                    # every test, PASS/FAIL summary
-    rt_pose_test.test_controls()              # what a target names
-    rt_pose_test.test_select()
-    rt_pose_test.test_reset()                 # defaults, proxies, undo
-    rt_pose_test.test_reset_keys()            # key=None keys what was animated
-    rt_pose_test.test_key()
-    rt_pose_test.test_mirror()                # joints mirrored, every mode
-    rt_pose_test.test_flip()                  # both sides swapped
-    rt_pose_test.test_mirror_mode()           # the mode goes across with a tail
-    rt_pose_test.test_inherited_dials()       # a write to an inherited dial goes to Base
-    rt_pose_test.test_mirror_refused()        # center tail, both sides named
-    rt_pose_test.test_mirror_undo()           # one undo, no keys left by measuring
-    rt_pose_test.test_referenced()            # a referenced pair under a namespace
-    rt_pose_test.test_reader_containment()    # imports nothing from the build
+    Every test opens a NEW SCENE and builds its own rig. The settings are
+    put back afterwards. Without the Maya window:
 
-Headless:
-    mayapy -c "import rig_tail_pose_test as t; t.run_all()"
+        mayapy -c "import rig_tail_pose_test as t; t.run_all()"
+
+    A mirrored pose is checked on the joints, not on the control values. The
+    target's BN joints have to be the mirror image of the source's, in every
+    mode and with the cog posed. Joint axes can point either way, since the
+    axes of a mirrored pair may be opposite. The test first checks that the
+    target is far from the mirror image, so a mirror that does nothing can't
+    pass.
+
+Functions:
+    run_all: every test, with a summary
+    test_controls: the controls that a target means
+    test_select: selecting them
+    test_reset: defaults, proxies and undo
+    test_reset_keys: reset keys what was animated
+    test_key: keying
+    test_mirror: the joints are mirrored in every mode
+    test_flip: both sides are swapped
+    test_mirror_mode: the mode is copied with a whole tail
+    test_inherited_dials: writing to an inherited dial switches to Base
+    test_mirror_refused: a center tail, or both sides at once
+    test_mirror_undo: one undo, and no keys left behind
+    test_referenced: a pair in a referenced rig
+    test_reader_containment: posing needs no build module
+    pose_tail: a random pose for a tail
+    frames: the world matrices of a tail's joints
+    mirror_error: how far a tail is from another's mirror image
+    plug_is_channel: whether a plug can be keyed
 '''
 
 import ast
@@ -300,6 +304,7 @@ def test_reset(force=False):
 
 
 def plug_is_channel(plug):
+    '''Whether a plug can be keyed.'''
     ctrl = plug.split('.', 1)[0]
     return plug in rt_pose._channels(ctrl)
 

@@ -2,27 +2,32 @@
 # rig_tail_removal_test.py
 author: Daisy Jane @gnitemouse
 
-Tests that a removal takes the whole of what it is asked to and that a
-build leaves alone what it is not building. Each opens a NEW SCENE and
-builds the fixture (rig_tail_test_fixture), with the chains under a
-skeleton group as Setup leaves them:
+Tests that a removal takes all of what it is asked to, and that a build
+leaves alone what it isn't building.
 
-    import rig_tail_removal_test as t
-    t.run_all()                    # everything, headless or in the GUI
+USING IT
+
+        import rig_tail_removal_test as t
+        t.run_all()
+
+    Every test opens a NEW SCENE and builds its own rig, with the chains
+    under a skeleton group as Tail Setup leaves them.
 
 Functions:
-    run_all: every test below
+    run_all: every test, with a summary
     test_build_leaves_standing: a build changes nothing of a built part that
-        is excluded or no longer listed
-    test_remove_part: Remove on named parts, beside others and as the last
-    test_remove_rig_scope: Remove Rig takes unlisted parts, leaves excluded
-        ones, and does not count a part that was never built
-    test_no_leftovers: partial then full removal leaves no rig node
-    test_fresh_session: a removal with empty joint caches keeps the pose
+        is excluded or not in RIGPARTS
+    test_remove_part: remove named parts, with others left and as the last
+    test_remove_rig_scope: Remove Rig takes parts that aren't in RIGPARTS,
+        leaves excluded ones, and doesn't count parts that were never built
+    test_no_leftovers: no rig node is left after a full removal
+    test_fresh_session: a removal in a new session keeps the pose
     test_overlapping_names: 'tail' beside 'C_tail'
-    test_rescue: joints and groups directly under the root outlive it
-    test_other_rigging: rigging that shares the root, cog and groups stays
-        in place and connected
+    test_rescue: your joints and groups under the root are kept
+    test_other_rigging: other rigging that uses the root, cog and groups is
+        left in place and connected
+    Checks: collects the results
+    Log: collects the log messages
 '''
 
 import logging
@@ -204,6 +209,10 @@ def _responds(part):
 # TESTS ================================================================
 
 def test_build_leaves_standing(force=False):
+    '''
+    A build changes nothing of a built part that is excluded or not in
+    RIGPARTS.
+    '''
     c = Checks('A BUILD LEAVES STANDING PARTS ALONE')
     rt_fixture.guard_unsaved(force)
 
@@ -276,6 +285,7 @@ def test_build_leaves_standing(force=False):
 
 
 def test_remove_part(force=False):
+    '''Remove named parts, with others left and as the last.'''
     c = Checks('REMOVE NAMED PARTS')
     rt_fixture.guard_unsaved(force)
     with rt_fixture.isolated_constants():
@@ -326,13 +336,17 @@ def test_remove_part(force=False):
 
 
 def test_remove_rig_scope(force=False):
+    '''
+    Remove Rig takes parts that aren't in RIGPARTS, leaves excluded ones, and
+    doesn't count parts that were never built.
+    '''
     c = Checks('WHAT REMOVE RIG TAKES')
     rt_fixture.guard_unsaved(force)
     with rt_fixture.isolated_constants():
         before = _scene(('A_tail', 'B_tail'))
         rest = REST['B_tail']
         rt_constants.RIGPARTS = ['A_tail']
-        # The build is what used to drop the unlisted part's joint list
+        # A build must keep the joint list of a built part that isn't listed
         _build()
         c('an unlisted built part is in scope',
           rt_cleanup.removal_scope() == (['A_tail', 'B_tail'], []),
@@ -377,6 +391,7 @@ def test_remove_rig_scope(force=False):
 
 
 def test_no_leftovers(force=False):
+    '''No rig node is left after a full removal.'''
     c = Checks('PARTIAL THEN FULL REMOVAL')
     rt_fixture.guard_unsaved(force)
     with rt_fixture.isolated_constants():
@@ -394,6 +409,7 @@ def test_no_leftovers(force=False):
 
 
 def test_fresh_session(force=False):
+    '''A removal in a new session keeps the pose.'''
     c = Checks('REMOVAL IN A SESSION THAT NEVER BUILT')
     rt_fixture.guard_unsaved(force)
     for manifest in (True, False):
@@ -418,6 +434,7 @@ def test_fresh_session(force=False):
 
 
 def test_overlapping_names(force=False):
+    '''A tail named 'tail' is kept apart from one named 'C_tail'.'''
     c = Checks("'tail' BESIDE 'C_tail'")
     rt_fixture.guard_unsaved(force)
     with rt_fixture.isolated_constants():
@@ -437,6 +454,7 @@ def test_overlapping_names(force=False):
 
 
 def test_rescue(force=False):
+    '''Your joints and groups under the root are kept.'''
     c = Checks('WHAT OUTLIVES THE ROOT GROUP')
     rt_fixture.guard_unsaved(force)
     with rt_fixture.isolated_constants():
@@ -456,6 +474,10 @@ def test_rescue(force=False):
 
 
 def test_other_rigging(force=False):
+    '''
+    Other rigging that uses the root, cog and groups is left in place and
+    connected.
+    '''
     c = Checks('OTHER RIGGING IN THE HIERARCHY')
     rt_fixture.guard_unsaved(force)
     parts = ('A_tail', 'B_tail')

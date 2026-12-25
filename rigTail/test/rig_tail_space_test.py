@@ -2,82 +2,35 @@
 # rig_tail_space_test.py
 author: Daisy Jane @gnitemouse
 
-The specification for space switching: what rig_tail_space must build,
-follow and hold.
+Tests for space switching (rig_tail_space): what is built, what a control
+follows, and that a switch keeps the pose.
 
-A space switch lets a control follow something other than its rig parent:
-the base control can stay with the cog or let go of it, and the tip of a
-tail can be planted in the world while the body moves on. The build gives
-each space control an enum choosing what its group hangs from, through the
-group's offsetParentMatrix (see rig_tail_space). Switching that enum raw makes the
-control jump to wherever it would sit in the new space, so the runtime
-switch holds it where it is: the control's world matrix is captured, the
-space written, and the control put back through its own channels, as one
-undo step. That is matchpose's promise for one control, and it reuses
-matchpose's writing.
+USING IT
 
-WHICH CONTROLS, WHICH SPACES
+        import rig_tail_space_test as rt_space_test
+        rt_space_test.run_all()
 
-    The base control           Cog (default), Root, World
-    The SplineIK top control   Spline (default), Base, Cog, Root, World
-    The last IK control        IK (default), Base, Cog, Root, World
-    The last Float control     Base (default), Cog, Root, World
+    Every test opens a NEW SCENE and builds its own rig. Without the Maya
+    window:
 
-    Each space is named after what it follows, the default first: what
-    the control's group hangs from in the hierarchy. SPACES_EXTRA appends
-    nodes outside the rig (a body's hip joint), named by their short name.
-    World is the scene's world.
+        mayapy -c "import rig_tail_space_test as t; t.run_all()"
 
-    The manifest lists the space controls (RigPart.space_ctrls). The space
-    names live on each control's enum, so a reader never needs the build.
-
-WHAT IS HELD
-
-    The rig at rest stands still whichever space a control is in: the
-    space offsets are measured at rest, every space agrees there.
-    A control in a space follows exactly what that space follows and not
-    what it does not: a Root-space control ignores the cog, a World-space
-    one ignores the root too. switch_space keeps the control's world
-    matrix, and so every joint, to POS_TOL and ROT_TOL, from any space to
-    any other, with the root, cog and base moved and the controls posed.
-    A Float control cannot turn, so it is held by position; its joints are
-    still held to tolerance.
-
-    A rebuild keeps the switch: its nodes, offsets and the animator's
-    choice of space survive a light rebuild, and SPACES_EXTRA added later
-    reaches the controls on the next one.
-
-    Pose matching keeps working with a control out of its default space:
-    SplineIK to Float and back, with the top control in World and the cog
-    moved, stays exact, and so does IK with its last control in World. The
-    match leaves the space as it was, and the control still ignores the cog.
-
-TOLERANCES
-
-    POS_TOL    1e-3 scene units   joint and control world positions
-    ROT_TOL    0.01 degrees       joint and control world orientations
-
-Usage:
-    import rig_tail_space_test as rt_space_test
-    rt_space_test.run_all()                 # every test (new scene each)
-    rt_space_test.test_spaces_built()
-    rt_space_test.test_rest()               # no pop on a raw switch at rest
-    rt_space_test.test_follow()             # each space follows what it should
-    rt_space_test.test_switch_holds()       # switch_space keeps the pose
-    rt_space_test.test_undo_and_keys()
-    rt_space_test.test_targets()            # what switch_space acts on
-    rt_space_test.test_extra_space()        # SPACES_EXTRA, light rebuild
-    rt_space_test.test_rebuild_keeps()
-    rt_space_test.test_matchpose_in_space()
-    rt_space_test.test_referenced()
-    rt_space_test.test_reader_containment()
-
-Headless:
-    mayapy -c "import rig_tail_space_test as t; t.run_all()"
+    The tests hold positions to POS_TOL and orientations to ROT_TOL. A Float
+    control can't turn, so only its position is checked.
 
 Functions:
-    run_all: every test, each in a new scene
-    test_*: one per behaviour above, as listed under Usage
+    run_all: every test, with a summary
+    test_spaces_built: the controls that have a switch, and their spaces
+    test_rest: at rest, every space puts a control in the same place
+    test_follow: a control follows its space and nothing else
+    test_switch_holds: switch_space keeps the control and the joints
+    test_undo_and_keys: one undo step, and the keys it sets
+    test_targets: the controls that switch_space acts on
+    test_extra_space: a node in SPACES_EXTRA, added by a rebuild
+    test_rebuild_keeps: a rebuild keeps the space a control is in
+    test_matchpose_in_space: matching a pose with a control in World
+    test_referenced: a referenced rig
+    test_reader_containment: switching needs no build module
 '''
 
 import ast

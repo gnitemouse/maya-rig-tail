@@ -2,14 +2,18 @@
 # uninstall.py
 author: Daisy Jane @gnitemouse
 
-Drag-and-Drop uninstaller for Rig Tail
+Removes Rig Tail from Maya: its shelf buttons, its module registration and
+the files that install.py copied.
 
-Remove Rig Tail shelf launchers, module registration, and installed files.
+USING IT
 
-Drag this file into Maya. The installer manifest determines whether the module
-folder is safe to delete; source folders installed in place are retained.
+    Drag this file into Maya's viewport.
 
-Requires Maya 2024 to 2027.
+    Files are deleted only if install.py copied them to the default folder,
+    maya/modules. A folder that you chose yourself, or that Rig Tail runs
+    from, is left for you to delete.
+
+    Requires Maya 2024 to 2027.
 '''
 
 import json
