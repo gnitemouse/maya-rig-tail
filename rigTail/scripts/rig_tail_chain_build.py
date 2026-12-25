@@ -1,29 +1,77 @@
 """
-rig_tail_chain_build.py
+# rig_tail_chain_build.py
 author: Daisy Jane @gnitemouse
 
-Maya I/O layer for Joint Chain Builder.
-Detects, guards, creates and rewrites BN joint chains before the Setup
-phase. A session cache holds each chain's original shape so repeated
-count changes do not compound distortion.
+Creates and re-spaces BN joint chains in the scene, for Joint Chain
+Builder.
 
-Imports from the core one-way only: no core module may import this one.
+This header is a guide to the module. It starts with the calls, follows one
+rebuild step by step, and ends with what to watch for. For the options and
+limits, see Joint Chain Builder in rig_tail_documentation.md. The math is in
+rig_tail_chain_spacing.
+
+USING IT
+
+    Select a joint of each chain and run:
+
+        import rig_tail_chain_build as rt_chain
+        rt_chain.rebuild_selected(20, mode='ratio', param=0.9)
+
+    To create a chain between two objects:
+
+        rt_chain.build_new('hip_loc', 'tip_loc', 20, rigname='C_tail')
+
+    To keep an old chain and free its name for a new one:
+
+        rt_chain.rename_chain('BN_R_tail_00_jnt', 'R_tailOld')
+
+HOW A REBUILD RUNS
+
+    rebuild does this for one chain. rebuild_selected calls it for each
+    chain of the selection.
+
+    1. _guard_chain stops for a chain that is skinned, driven by a rig,
+       branching or too short. Nothing has moved at that point.
+    2. The positions come from _ORIGINALS if the chain is still as the last
+       rebuild left it, and from the scene otherwise.
+    3. rig_tail_chain_spacing.resample returns the new positions.
+    4. _write_chain moves the joints that exist, adds or deletes joints for
+       the new count, and numbers the span. Joints that stay keep their
+       rotate order and custom attributes. It also removes the stored rest
+       pose, which would make the next build use the old shape.
+    5. The display radius is fitted to the new spacing. With orient on, the
+       joints are aimed the way Tail Setup does it.
+
+    _ORIGINALS holds the first shape of each chain in this session, by the
+    full path of its root. Every rebuild starts from that shape, so
+    changing the count several times loses no more detail than changing it
+    once. The cache isn't saved. A chain that was edited by hand is
+    measured again.
+
+THINGS TO WATCH FOR
+
+    Address joints by their full path. Two chains in a scene can have the
+    same joint names.
+
+    No other tool may import this module or rig_tail_chain_spacing, so that
+    Joint Chain Builder can be left out of an install.
+    rig_tail_chain_test.test_containment checks that.
+
+    The module keeps no settings. The window reads its fields when a button
+    is clicked and passes them in.
+
+    rig_tail_setup is imported only when orient is on. Everything else
+    works without it.
 
 Functions:
-    build_new: create a new chain between two transforms
-    rebuild: re-space an existing chain at a different joint count
-    rebuild_selected: rebuild the chain(s) in the current selection
-    rename_chain: move ONE chain onto a different rig part name
-    resolve_selection: interpret viewport selection as chain spec(s)
+    build_new: create a chain between two transforms
+    rebuild: re-space one chain at a joint count
+    rebuild_selected: rebuild the chains of the selection
+    rename_chain: move one chain to another rig part name
+    resolve_selection: what the selection asks for, as ChainSpecs
     chain_root: the root of the chain a joint belongs to
-    clear_cache: forget session original cache for one or all chains
-
-Joints are addressed by full DAG path throughout: a scene may hold two
-chains with the same joint names, and a short name cannot say which is
-meant.
-
-Settings live nowhere. Every option is a UI widget read at click time,
-and each click is a single undo.
+    clear_cache: forget the first shape of one chain, or of all
+    ChainSpec: one chain to create or rebuild
 """
 
 import math
@@ -303,7 +351,7 @@ def _fit_radius(baseline, positions):
 
     The artist's own radius, never larger than half the new mean segment,
     so a denser chain does not draw as one blob. `baseline` comes from the
-    session original cache rather than the chain as it stands, so lowering
+    session original cache rather than the chain as it is, so lowering
     the count again restores the radius instead of ratcheting it down.
 
     Arguments:
@@ -345,14 +393,12 @@ def _apply_radius(joints, radius):
 
 def _clear_rest_pose(joints):
     '''
-    Drop the stored rest pose from joints Chain Builder is about to move.
+    Drop the stored rest pose from joints that are about to move.
 
-    Works on the joints in hand rather than calling
-    rig_tail_restpose.clear_rest_pose, which reads rt_constants.JOINTS_BN:
-    Chain Builder runs off the viewport selection and may be pointed at a
-    chain that is not in the roster, or in a session where that cache was
-    never filled, and either way the cache-driven version would silently
-    clear nothing. Best-effort; logs and continues on failure.
+    rig_tail_restpose.clear_rest_pose reads rt_constants.JOINTS_BN, which
+    may not have this chain: it can be off the roster, or the session may
+    never have filled that cache. It would then clear nothing without a
+    word, so this works on the joints given. Logs and continues on failure.
 
     Arguments
         joints (list): chain joints as full DAG paths, _ee_ included.
@@ -383,23 +429,20 @@ def _write_chain(joints, positions, rigname, start_index=0, ee_pos=None,
     for a count change and keeping the _ee_ end joint.
 
     Every write ends with the span's indices running start_index,
-    start_index+1, ... down the chain, whatever the count did. The
-    numbering is guaranteed rather than a side effect of adding or removing
-    joints, so a same-count re-space still fixes a mis-numbered chain.
+    start_index+1, ... down the chain. This holds at an unchanged count
+    too, so a re-space also fixes a mis-numbered chain.
 
     Arguments:
         joints (list): current chain joints as full DAG paths (including
             _ee_ if present)
         positions (list of [x, y, z]): target positions for BN joints
         rigname (str): rig part name for naming new joints
-        start_index (int): the index the span's FIRST joint carries. 0 for a
-            rebuild from the base; the selected joint's own index for one
-            that starts partway down, so the run continues the numbering
-            above it instead of restarting.
-        ee_pos ([x, y, z]): world position for the _ee_ end joint, which is
-            the resample's own final point when the _ee_ took part in it.
-            None falls back to holding the _ee_'s original distance out along
-            the new final segment.
+        start_index (int): the index of the span's FIRST joint. 0 for a
+            rebuild from the base. For one that starts partway down, the
+            selected joint's own index, which continues the numbering above.
+        ee_pos ([x, y, z]): world position for the _ee_ end joint, when the
+            _ee_ took part in the resample. With None, the _ee_ keeps its
+            distance along the new final segment.
         reserved (set): leaf names held by joints ABOVE the span, which the
             renumber must not collide with
 
@@ -412,13 +455,10 @@ def _write_chain(joints, positions, rigname, start_index=0, ee_pos=None,
     ee = _find_ee(joints)
     ee_distance = rt_math.get_vec_length(ee, bn[-1]) if ee else 0.0
 
-    # Every write reaches here, so this is the one place that has to drop the
-    # rest anchor (rig_tail_restpose). A stored restMatrix describes where the
-    # joints WERE, and the build treats it as the definition of rest and never
-    # re-captures - so a chain re-spaced under a surviving anchor rebuilds to
-    # its old shape and looks correct doing it. Grow is accidentally safe (the
-    # new joints carry no attribute and rest_positions is all-or-nothing), but
-    # a same-count re-space and a shrink both leave a complete, stale list.
+    # Every write comes through here, so the rest anchor (rig_tail_restpose)
+    # is dropped here. The build takes a stored restMatrix as the definition
+    # of rest and never captures it again, so a chain re-spaced under an old
+    # one would rebuild to its old shape.
     _clear_rest_pose(joints)
 
     # Renumber BEFORE the count changes, so the rename pass only ever sees
@@ -426,9 +466,8 @@ def _write_chain(joints, positions, rigname, start_index=0, ee_pos=None,
     joints = _renumber_chain(joints, rigname, start_index, reserved)
 
     if n == old_n:
-        # Hierarchy unchanged, positions only. The _ee_ still follows the
-        # tip - a same-count re-space moves the last joint, and an _ee_
-        # left behind gives Setup a bogus final aim direction.
+        # Hierarchy unchanged, positions only. The _ee_ still has to follow
+        # the last joint, or Setup gets a wrong final aim direction.
         bn = [j for j in joints if not rt_maya.is_end_joint(j)]
         for j, pos in zip(bn, positions):
             cmds.xform(j, ws=True, t=pos)
@@ -457,11 +496,10 @@ def _renumber_chain(joints, rigname, start_index=0, reserved=None):
         joints (list): span joints as full DAG paths, _ee_ included
         rigname (str): rig part name
         start_index (int): index for the span's first joint
-        reserved (set): leaf names held by joints ABOVE the span. A
-            from-selected rebuild leaves those untouched, so a target that
-            lands on one would create a second joint of that name in the
-            same chain - reported rather than prevented, since the fix is to
-            renumber the run above and that is not this rebuild's to do.
+        reserved (set): leaf names held by joints ABOVE the span, which a
+            from-selected rebuild leaves alone. A target that lands on one
+            gives the chain two joints of that name. It is reported and not
+            prevented, because the fix is to renumber the joints above.
 
     Return:
         list: the span's joints, full DAG paths, _ee_ last if there is one
@@ -544,9 +582,9 @@ def _index_targets(bn_joints, rigname, start_index=0):
         index token at all keeps its name unchanged and the run counts on
         past it. (None, None) when the names cannot be read at all.
 
-    The test is that the chain parses consistently, not that it already
-    carries `rigname` - a rename moves a conventional chain onto a NEW rig
-    part name, and the template still says what its joints are called.
+    The test is that the chain parses consistently, not that it already has
+    `rigname`. A rename gives a conventional chain a NEW rig part name, and
+    the template still says what its joints are called.
 
     The parse is LENIENT, so the convention with its type labels left off
     ('BN_C_fintail_1') is recognised and conformed rather than left
@@ -584,7 +622,7 @@ def _shrink_chain(joints, positions, rigname, ee_distance, ee_pos=None):
     for j, pos in zip(keep, positions):
         cmds.xform(j, ws=True, t=pos)
 
-    # Reparent the _ee_ BEFORE deleting the surplus - its old parent is
+    # Reparent the _ee_ BEFORE deleting the surplus, since its old parent is
     # among them. The result is re-resolved to a path, since _place_ee has
     # to move THIS _ee_ and not a same-named one in another chain.
     anchor = keep[-1] if keep else joints[0]
@@ -642,9 +680,8 @@ def _add_end_joint(joints, positions, rigname):
     Give a chain that has no '_ee_' one, a segment out past its tip.
 
     The new joint continues the chain's final direction at the length of its
-    final segment, so the tail gets one segment longer rather than its
-    joints being re-spread to make room - asking for an end joint marks
-    where the tail carries on to, it does not move what is already placed.
+    final segment. The tail gets one segment longer, and the joints already
+    placed don't move.
 
     Downstream, Setup aims the last real joint at the '_ee_' instead of
     guessing a final direction, and a later rebuild treats it as the end of
@@ -688,9 +725,9 @@ def _end_joint_name(last_bn, rigname, mode):
 
     Template mode takes it from the naming template. In-place mode swaps the
     chain's own index token for 'ee', so an artist-named chain does not
-    sprout one joint following a convention the rest of it does not. With no
-    index token to swap the template is the fallback - a conventional name
-    beats two joints called the same thing.
+    get one joint that follows another convention. With no index token to
+    swap, the template is the fallback, since two joints with one name would
+    be worse.
     '''
     if mode == 'in-place':
         name = rt_naming.replace_index_in_name(last_bn, 'ee')
@@ -707,10 +744,8 @@ def _grown_name(bn, rigname, mode, start_index, index):
 
     Follows the span's own naming: the template when the existing joints
     parse as this rig part, otherwise the last joint's name with its index
-    token rewritten - without which raising the count would leave an
-    artist-named chain named two ways down its length. With no index token
-    to rewrite there is no stem to follow, so the template is all that is
-    left.
+    token rewritten. An artist-named chain then keeps one way of naming.
+    With no index token to rewrite, the template is used.
     '''
     if mode == 'in-place' and bn:
         grown = rt_naming.replace_index_in_name(bn[-1], start_index + index)
@@ -753,11 +788,10 @@ def _reparent(node, parent):
 
 
 def _copy_joint_attrs(src, dst):
-    '''Carry rotateOrder, preferredAngle and radius from the nearest
-    surviving neighbour onto a new joint, so a grown chain stays uniform in
-    the channels the rest of the pipeline reads. radius is visual only, but
-    a fresh joint draws at Maya's default 1.0 and swamps the chain until the
-    chain-wide pass settles the final value.
+    '''Copy rotateOrder, preferredAngle and radius from the nearest
+    surviving neighbour onto a new joint, so a grown chain stays uniform.
+    radius is only for display, and the chain-wide pass sets its final
+    value.
     '''
     if not src:
         return
@@ -939,10 +973,10 @@ def _orient_chain(joints, positions, ee=None, up_ref=None):
     '''
     Aim-orient a chain down its own length.
 
-    Produces the same frames Setup's Orient Joints does, so the two agree
-    rather than fighting. up_ref None is Setup's 'best-fit' (roll from the
-    chain's bend plane), right for a brand-new chain; passing the chain's
-    current up is its 'cascade', which keeps the roll it already had.
+    Produces the same frames as Setup's Orient Joints. up_ref None is
+    Setup's 'best-fit' (roll from the chain's bend plane), right for a new
+    chain. Passing the chain's current up is its 'cascade', which keeps the
+    roll the chain already had.
 
     Setup is imported here, not at module scope, so the rest of the tool
     still works without it.
@@ -958,11 +992,9 @@ def _orient_chain(joints, positions, ee=None, up_ref=None):
     aim_axis = rt_constants.ORIENT_AIM_AXIS
     up_axis = rt_constants.ORIENT_UP_AXIS
     frames = rt_setup.aim_frames(positions, aim_axis, up_axis, up_ref)
-    # Read the _ee_ position BEFORE re-orienting. Nothing re-places the
-    # _ee_, so it swings with its parent when the tip is re-aimed, and
-    # reading it afterwards bakes that swing in - leaving it perpendicular
-    # to the chain it should continue. _place_ee already put it on the
-    # final segment; this pins it there.
+    # Read the _ee_ position BEFORE re-orienting. It swings with its parent
+    # when the tip is re-aimed, and reading it afterwards would keep that
+    # swing. _place_ee already put it on the final segment.
     ee_pos = cmds.xform(ee, q=True, ws=True, t=True) if ee else None
     for joint, frame, pos in zip(joints, frames, positions):
         _write_frame(joint, frame, pos)
@@ -998,10 +1030,10 @@ def rebuild(root_joint, n, mode='power', param=None, invert=False, snap=True,
     compound distortion.
 
     Where the chain ends depends on whether it has an _ee_ end joint. With
-    one, the _ee_ is the end: it stays put at every count and the BN joints
-    are spread over the full length up to it, so the last BN joint stops one
-    segment short of the _ee_ and that gap narrows as the count rises.
-    Without one, the last BN joint is the end and is pinned there itself.
+    one, the _ee_ stays in place at every count, and the BN joints are
+    spread over the length up to it. The last BN joint is then one segment
+    short of the _ee_. Without one, the last BN joint is the end and stays
+    in place.
 
     Arguments:
         root_joint (str): root joint of the chain
@@ -1022,8 +1054,7 @@ def rebuild(root_joint, n, mode='power', param=None, invert=False, snap=True,
 
         add_ee (bool): give the chain an '_ee_' end joint if it has not got
             one, a segment out past the tip. Ignored when the chain already
-            has one - that joint is the tail's end, and is never replaced
-            or removed.
+            has one, which is never replaced or removed.
 
     Numbering: the rebuilt span always comes out with its indices
     incrementing by one down the chain. From the base that run starts at 00;
@@ -1120,9 +1151,8 @@ def rebuild(root_joint, n, mode='power', param=None, invert=False, snap=True,
             ) if written else float('inf')
             if (drift > rt_constants.JOINT_POS_TOLERANCE or
                     _ORIGINALS[key].get('has_ee') != bool(ee_source)):
-                # Hand-edited, or the _ee_ came or went: either way the
-                # cached source no longer describes the length being
-                # re-spaced, so re-baseline.
+                # Hand-edited, or the _ee_ came or went. The cached source
+                # doesn't describe this chain, so measure it again.
                 _ORIGINALS[key]['positions'] = [list(p) for p in current_positions]
                 _ORIGINALS[key]['radius'] = _joint_radius(chain[0])
                 _ORIGINALS[key]['has_ee'] = bool(ee_source)
@@ -1229,9 +1259,9 @@ def rename_chain(root_joint, rigname):
     """
     Rename ONE chain's joints onto a new rig part name, in place.
 
-    Scoped to the one chain by DAG path, which is what makes it usable while
-    a second chain still answers to the old rig part name - a scene-wide
-    rename by name token would move both and leave the collision as it was.
+    The one chain is found by DAG path, so this works while a second chain
+    has the old rig part name too. A rename by name across the scene would
+    move both.
 
     The point is to park a chain out of the roster without deleting it. A
     rig part name RIGPARTS does not list is ignored by Setup and by the

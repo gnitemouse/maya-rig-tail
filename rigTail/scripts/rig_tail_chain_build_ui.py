@@ -1,22 +1,39 @@
 '''
-rig_tail_chain_build_ui.py
+# rig_tail_chain_build_ui.py
 author: Daisy Jane @gnitemouse
 
-Joint Chain Builder window.
-Create and re-space BN joint chains before the Setup phase.
+The Joint Chain Builder window.
 
-Keeps its own create_group_box / style_button rather than touching the
-shared widgets the other tool windows use.
+For what each field does, see Joint Chain Builder in
+rig_tail_documentation.md.
 
-Stateless by design: every option is a widget read at click time, with no
-config file and no preferences. What the window remembers is scene state,
-not settings: which chains Select found, and which joint of each was
-picked.
+USING IT
+
+        import rig_tail_chain_build_ui
+        rig_tail_chain_build_ui.show_ui()
+
+HOW THE WINDOW WORKS
+
+    1. Select reads the viewport selection and lists the chains it finds.
+       It also remembers the root of each chain and which joint was picked.
+    2. Build Joints reads every field, then calls rig_tail_chain_build for
+       each chain. One undo reverses the click.
+    3. _resolve_root turns a name in the list back into a chain. Names can
+       be typed too.
+
+    The window has no config file and saves no settings, so it takes no
+    part in keeping the Tail Builder and Tail Setup windows in step.
+
+THINGS TO WATCH FOR
+
+    The window has its own create_group_box and style_button. The other
+    windows can't share code with this one, because it can be left out of an
+    install.
 
 Functions:
-    JointChainBuilderUI: the Joint Chain Builder window
-    show_ui: build and show the window, closing any previous instance
-    get_maya_window: the Maya main window as a QWidget for parenting
+    show_ui: open the window, closing the one that is open
+    get_maya_window: Maya's main window, for parenting
+    JointChainBuilderUI: the window
 '''
 
 import maya.OpenMayaUI as omui
@@ -581,16 +598,14 @@ class JointChainBuilderUI(QtWidgets.QDialog):
         '''
         The chain root for one entry in the Joint Chain(s) box, or None.
 
-        Three cheap lookups, no scene-wide scans:
-            1. a rig name Select put there, whose root is still in the scene;
-            2. a rig name resolved through the naming template, which gives
-               the root's expected name outright;
-            3. the name of any joint in the chain, taken literally.
+        Three lookups, without scanning the scene:
+            1. a rig name Select put there, whose root is still in the scene
+            2. a rig name, whose root the naming template names
+            3. the name of any joint in the chain, taken literally
 
-        Select comes first as the only lookup that can tell two chains of
-        one rig part apart: it records a DAG path, where a name lookup can
-        only say 'a joint called this'. That is what lets a replacement tail
-        be rebuilt while the chain it replaces is still in the scene.
+        Select comes first because it records a DAG path, which can tell two
+        chains of one rig part apart. A replacement tail can then be rebuilt
+        while the chain it replaces is still in the scene.
         '''
         try:
             root = self._roots.get(name)
@@ -781,8 +796,8 @@ class JointChainBuilderUI(QtWidgets.QDialog):
             self._set_status(f'Rename Chain - failed: {exc}')
             return
 
-        # The box still lists the old rig name, which no longer exists. Point
-        # both it and the recorded root at the renamed chain.
+        # The box still lists the old rig name. Point both it and the
+        # recorded root at the renamed chain.
         new = new.strip()
         self._roots.pop(old, None)
         self._starts.pop(old, None)

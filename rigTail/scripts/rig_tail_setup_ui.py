@@ -1,56 +1,40 @@
 '''
-rig_tail_setup_ui.py
+# rig_tail_setup_ui.py
 author: Daisy Jane @gnitemouse
 
-UI for the Tail Setup phase, the optional skeleton-prep step
-that runs before the Tail Builder. Nothing here affects the build; it
-only re-orients the raw BN skeleton so tails move coherently.
+The Tail Setup window.
 
-Three batch operations, exposed as checkboxes:
-    Orient Joints (ORIENT_JOINTS): aim-orient each chain so its up-axis
-        stops twisting from joint to joint. The dropdown in the same row
-        picks where the up reference comes from (ORIENT_UP_MODE), which is
-        what decides the chain's roll: 'Cascade' seeds from the chain's own
-        first joint as it stands now, keeping the roll it already has (so a
-        mirror or a Roll Chain fix-up survives a re-run), 'Best-fit' takes
-        the roll from the chain's bend plane and overwrites it.
-        Disabled unless Orient Joints is ticked.
-    Mirror Orient (MIRROR_ORIENT): reflect matching 'L_'/'R_' pairs'
-        orientation so the two sides face as mirror images. The dropdown
-        in the same row picks the behavior (MIRROR_BEHAVIOR). Write each
-        of the mirrored side's axes '+' when it points the same way as the
-        mirror image of its partner's and '-' when it points the opposite
-        way; a rotation about an axis mirrors on '-' and a translation
-        along it on '+', so three of the six always mirror:
-            'Mirror' (default)  -aim -roll -up  all rotations, no translation
-            'Symmetric'         +aim +roll -up  up; aim and roll translate
-            'Parallel'          +aim -roll +up  roll; aim and up translate
-        Disabled unless Mirror Orient is ticked.
-    Mirror Joints (MIRROR_JOINTS): reflect matching 'L_'/'R_' pairs'
-        positions so the target side's joints sit at the exact mirror.
-        Also the only operation that CREATES a chain: a listed rig part
-        whose target-side joints do not exist yet is built from its source
-        side. The other two can only rewrite joints that already exist, so
-        they warn about a missing chain instead.
-Below those, its own section, is the interactive Roll Chain fix-up: list one
-or more chains in the Chain box (type them, or Select to read them from the
-selected joints), then the left/right arrows roll every one of them about
-its aim axis by the step angle - left subtracts, right adds - to turn
-wrong-facing chains onto the right plane. It applies immediately with no
-confirmation dialog. Dropdowns set the source side and the aim, up and
-mirror axes. Dry Run only logs the intended batch changes. Orientation
-steps keep positions; Mirror Joints and Roll move joints. Affected geometry
-is unbound for the build to rebind.
+For what each option does, see Tail Setup in rig_tail_documentation.md. The
+work is done by rig_tail_setup.
 
-Run Setup calls rig_tail_setup.setup_tails. Values live in
-rig_tail_constants and round-trip through the same JSON config as the
-Builder. The window is modeled on rig_tail_build_ui.RigTailUI and reuses its
-RIGPARTS editor. The Qt binding comes from rig_tail_qt.
+USING IT
 
-Classes and functions:
-    RigTailSetupUI: the Setup window
-    show_ui: build and show the window, closing any previous instance
-    get_maya_window: the Maya main window as a QWidget for parenting
+        import rig_tail_setup_ui
+        rig_tail_setup_ui.show_ui()
+
+HOW THE WINDOW WORKS
+
+    1. load_current_values fills the fields from rig_tail_constants, and
+       save_current_values writes them back. The values are saved in the
+       same config file as the Tail Builder's.
+    2. Run Setup saves the fields, then calls rig_tail_setup.setup_tails.
+       With no step ticked it only closes the window. Run Setup would
+       otherwise unbind the geometry for nothing.
+    3. Roll Chain is separate. It acts at once on the chains in its box, and
+       Run Setup and Dry Run don't affect it. One undo reverses a click.
+    4. The Mirror Behavior and up mode menus are off while the step they
+       belong to isn't ticked.
+
+THINGS TO WATCH FOR
+
+    The Tail Builder window edits the same settings. The functions that
+    keep the two in step are in rig_tail_build_ui, and its header says when
+    each one is called. The rig parts editor is shared with it too.
+
+Functions:
+    show_ui: open the window, closing the one that is open
+    get_maya_window: Maya's main window, for parenting
+    RigTailSetupUI: the window
 '''
 
 import os
@@ -277,8 +261,7 @@ class RigTailSetupUI(QtWidgets.QDialog):
         self.chk_orient.toggled.connect(self._sync_up_mode_enabled)
 
         # Mirror Behavior sits in the Mirror Orient row: it only shapes a
-        # reflected orientation, so it is meaningless unless that box is
-        # ticked - and is disabled alongside it to say so.
+        # reflected orientation, so it is disabled unless that box is ticked
         self.cmb_behavior = self._combo(self.BEHAVIORS,
             'How the mirrored side is oriented.\n'
             'Each axis is written + when it points the SAME way as the '
@@ -368,13 +351,9 @@ class RigTailSetupUI(QtWidgets.QDialog):
         options_group.setLayout(options_layout)
         main_layout.addWidget(options_group)
 
-        # Interactive roll fix-up, its own section below Setup Options: it is
-        # not a saved setting and Run Setup never touches it. Type one or more
-        # chains (or Select them from the viewport), set a step angle, and the
-        # left/right arrows roll every listed chain about its aim axis
-        # immediately, positions kept - left subtracts the step, right adds
-        # it. Use it after the batch orient/mirror to turn wrong-facing chains
-        # onto their plane.
+        # Roll Chain has its own section below Setup Options, because it is
+        # not a saved setting and Run Setup never touches it. The left arrow
+        # subtracts the step angle and the right one adds it.
         roll_group = self.create_group_box('Roll Chain (per-tail fix-up)')
         roll_layout = QtWidgets.QVBoxLayout()
         # Tight: the Chain and Roll rows read as one control, not two
@@ -413,7 +392,7 @@ class RigTailSetupUI(QtWidgets.QDialog):
         self.btn_roll_select.clicked.connect(self.select_roll_chain)
 
         # Step angle: a whole-number degree amount the arrows add/subtract.
-        # No up/down spin arrows - the left/right buttons drive it instead.
+        # No up/down spin arrows, since the left/right buttons drive it.
         self.spn_roll = QtWidgets.QSpinBox()
         self.spn_roll.setRange(0, 360)
         self.spn_roll.setValue(90)
@@ -794,9 +773,7 @@ class RigTailSetupUI(QtWidgets.QDialog):
     def select_roll_chain(self):
         '''Fill the Chain box from the current viewport selection.
 
-        Every selected joint contributes its rig part, so selecting joints
-        across several tails lists them all - each tail once, however many of
-        its joints are selected.'''
+        Selecting joints across several tails lists each tail once.'''
         import rig_tail_setup as rt_setup
         try:
             rignames = rt_setup.rignames_from_selection()
@@ -813,13 +790,11 @@ class RigTailSetupUI(QtWidgets.QDialog):
         '''
         Roll every listed chain by the step angle, immediately.
 
-        sign is +1 (right arrow, add) or -1 (left arrow, subtract). No
-        confirmation dialog - the roll just applies; feedback goes to the
-        Script Editor (rig_tail_setup.roll_chain logs it per chain). Non-modal
-        warnings cover an empty box, an unknown name or a zero step so a stray
-        click is harmless. One bad name does not stop the rest: each chain is
-        rolled on its own and failures are reported at the end, so a typo in a
-        list of four still rolls the other three.
+        sign is +1 (right arrow, add) or -1 (left arrow, subtract). There is
+        no confirmation dialog, and rig_tail_setup.roll_chain logs each chain
+        in the Script Editor. An empty box, an unknown name or a zero step
+        gives a warning. One bad name does not stop the others: failures are
+        reported at the end.
         '''
         import rig_tail_setup as rt_setup
 
@@ -874,11 +849,9 @@ class RigTailSetupUI(QtWidgets.QDialog):
         if not (self.chk_orient.isChecked()
                 or self.chk_mirror_orient.isChecked()
                 or self.chk_mirror_joints.isChecked()):
-            # No batch operation selected: Setup has nothing to do. Close the
-            # window rather than run - a real run would unbind geometry and
-            # clear the rest pose up front (before the flag check in
-            # run_setup), which is purely destructive with no orient/mirror
-            # to justify it. (Roll Chain is a separate, immediate action.)
+            # No batch operation selected, so close the window without
+            # running. A run would unbind geometry before run_setup checks
+            # the flags.
             QtWidgets.QMessageBox.warning(self, 'Setup not run',
                 'None of Orient Joints, Mirror Orient or Mirror Joints was '
                 'selected, so Setup was not run. Re-open Setup and enable at '

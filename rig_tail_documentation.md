@@ -1917,83 +1917,6 @@ what differs. An expression's code is fixed by the rig it describes, so an
 unchanged rig wants what is already there. The light teardown therefore
 leaves the FX network standing.
 
-### Mirror signs
-
-A frame has six things it could mirror: a rotation about each of its three
-axes, and a translation along each. Compare each target axis to the
-reflection of its partner's. A rotation mirrors when the two point opposite,
-and a translation mirrors when they point the same way. A reflection flips
-handedness, so a right-handed frame points an odd number of its axes
-opposite: one, or all three. Rotations mirrored plus translations mirrored is
-therefore always exactly three, and the behavior decides which three.
-
-`mirror` is Maya's `mirrorJoint -mirrorBehavior`, and it is the default
-because everything this rig is posed by is a rotation: curl, wave, noise,
-twist and roll, every FK control gizmo, and the spline `mid_rot` control. It
-spends its three there. The one dial it costs is `offset`, a slide along the
-aim, which a sign covers.
-
-Its price is the reversed aim, which two places are told about rather than
-left to discover. The spline IK's advanced twist takes a negative forward
-axis (`rig_tail_stretch.build_advanced_twist`), and a translation along the
-aim reverses, which `rig_tail_mirror.translation_signs` reports.
-
-Whatever the behavior, `rig_tail_mirror` measures how a pair's chains
-actually relate and negates what does not already agree, so curl, wave,
-noise, twist, roll and offset obey the behavior on all three axes
-(`MIRROR_SLIDERS`). A stored config keeps its own value, so changing the
-default does not silently re-orient an existing rig.
-
-The setting and the skeleton can therefore disagree. Nothing the build reads
-depends on the setting, since every sign and the spline's forward axis are
-measured off the joints, so the rig comes out right either way, and
-`rt_mirror.aim_reversed` logs the disagreement.
-
-### Setting up a skeleton
-
-`MIRROR_JOINTS` also owns the target side's **hierarchy**. A mirror writes world
-matrices, so a target chain hanging off the wrong parent still lands every
-joint in the right place and still reports a successful mirror, while
-deforming through the wrong parent. `reconcile_chain_structure` moves each
-target chain's root under the counterpart of its source root's parent, so a
-pair agrees on structure and not only on where its joints sit. Only that
-root moves; whatever hangs below it rides along and is reconciled on its own
-turn against its own source, which is what keeps a fix aimed at one part
-from tearing a nested part off the rig. A target whose mirrored parent
-cannot be named unambiguously is left where it is and reported, because the
-source side's own parent is a worse home than the wrong one the chain already has.
-
-The two up modes agree on a `symmetric` pair whose positions are already mirrored.
-Elsewhere `best-fit` re-derives a `parallel` pair back to `symmetric`, undoes
-a `roll_chain` by exactly the angle rolled, and on a nearly straight chain
-falls back to a world axis, which is not mirrored between sides. Use
-`best-fit` for the first pass on a raw skeleton and `cascade` from then on.
-
-`MIRROR_DRYRUN` reaches the same verdicts a real run does. Marking clears a
-name out of the convention and every stage after it reads the scene by
-name, so a preview records the joints it would have marked and the later
-stages disregard them: the ambiguity a real run resolves is not reported,
-and the chains it goes on to reconcile are not refused.
-
-Marking is scoped by **name, not by the roster**. A joint competing for a
-rig part's name blocks that name whether or not the roster lists it: an
-unlisted `BN_L_fin_jnt` matching two nodes stops a listed `L_finridge`
-reconciling just as surely as a listed one would. Only an *excluded* part
-is off limits. An unlisted one was never spoken for.
-
-Renamed, never deleted. A joint that looks like garbage may still carry
-skin, a constraint, or unfinished work, and a run is a single undo chunk
-holding hundreds of operations. Being wrong costs far more than the
-clutter. The rename is reversible, reported, and enough on its own: it
-takes the name out of the convention, so a rig part that two chains
-answered to resolves to one and the run carries on. Marked nodes go into
-`rig_tail_review_SET` for you to delete once satisfied.
-
-A second chain with the same name is marked only when exactly one of them sits
-under the parent the mirror describes. With no source side, an unresolvable
-mirrored parent or several equally well placed candidates, nothing is marked,
-and the part is held back from the run.
-
 ### Excluded and standing parts
 
 Some work covers excluded parts too. Anything the cog owns per tail (the IKFK switch,
@@ -2007,40 +1930,6 @@ build (`rt_cache.standing_parts`): its nodes, and the cog attributes they
 read, stay until the part is removed. The settings do not change that, so a
 standing part keeps its Inherit flag and the ALL TAILS dials it reads even in
 a build with the Main Controller off.
-
-### Chain spacing and writing
-
-**Spacing.** Shape is a centripetal Catmull-Rom curve through the chain's own
-positions, and distribution is where along that arclength each joint sits.
-The profiles are analytic functions of `j/(n-1)`, which makes them
-count-independent and idempotent. Catmull-Rom and PCHIP both reproduce their
-knots, so Keep at an unchanged count returns the chain untouched, and
-re-applying a profile to its own result is a no-op. Shrinking is the one
-lossy operation, because curvature between retained joints is unrecoverable
-by any algorithm.
-
-Both parametric profiles taper the same way: Power above 1 and Ratio below 1
-start with long segments at the base and shorten toward the tip. The taper is
-stronger as Power rises and as Ratio drops. Power evaluates `t**(1/k)` to get
-there.
-
-**Scene layer.** `rig_tail_chain_build` resolves a selection into chain
-specs, guards them, resamples through the spacing layer and writes the
-result. Joints are reused in place, so names, rotate orders and custom
-attributes survive wherever the count allows. `_ORIGINALS` maps a chain
-root's long DAG path to the positions first seen this session, so a sequence
-of count changes costs one approximation rather than one per step. It is a
-module global, dies on reload, writes nothing to the scene, and re-baselines
-when the chain stops matching what was last written.
-
-A skinned, rig-driven, branching or degenerate chain aborts before anything
-moves, and each listed chain is guarded on its own, so one bad chain still
-leaves the others rebuilt.
-
-The tool writes positions only. Orientation belongs to Setup, and **Orient
-joints** is an opt-in convenience that calls `rig_tail_setup.aim_frames`
-read-only so the two tools agree. The one other channel a rebuild writes is
-the display `radius`, fitted to the new spacing.
 
 ### Settings windows
 

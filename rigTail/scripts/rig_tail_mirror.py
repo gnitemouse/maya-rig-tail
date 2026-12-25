@@ -1,73 +1,92 @@
 '''
-rig_tail_mirror.py
+# rig_tail_mirror.py
 author: Daisy Jane @gnitemouse
 
-Makes an L/R pair agree with MIRROR_BEHAVIOR on all three axes.
+Makes a left and right pair of tails move together the way MIRROR_BEHAVIOR
+says.
 
-    'mirror', 'symmetric' - the same value moves the pair as mirror images
-    'parallel'            - the same value moves the pair the same way
-                            round the world
+This header is a guide to the module. It starts with the calls, explains
+why signs are needed, and lists what to watch for. For what each behavior
+does, see Mirror behavior in rig_tail_documentation.md.
 
-THREE OF SIX. A frame has six things it could mirror: a rotation about
-each of its three axes, and a translation along each. Write an axis '+'
-when it points the SAME way as the mirror image of its partner's matching
-axis and '-' when it points the OPPOSITE way; a rotation about an axis
-mirrors when it is '-', a translation along it when it is '+'. A
-reflection flips handedness, so the count of '-' must be ODD - one, or all
-three, never two - and three of the six therefore mirror under every
-value. The behavior only picks which three:
+USING IT
 
-    'mirror'     -aim -roll -up   rotations: all three  translations: none
-    'symmetric'  +aim +roll -up   rotations: up         translations: aim, roll
-    'parallel'   +aim -roll +up   rotations: roll       translations: aim, up
+    The build calls this module. Code that connects a dial to a joint
+    multiplies the value by a sign for each axis:
 
-aim runs down the chain (ORIENT_AIM_AXIS), up is ORIENT_UP_AXIS, roll is
-the remaining one. 'mirror' is Maya's mirrorJoint -mirrorBehavior; its
-'-aim' means the mirrored side runs BACKWARDS down its own chain, which
-aim_reversed reports and the spline IK's advanced twist must be told.
+        import rig_tail_mirror as rt_mirror
+        signs = rt_mirror.rotation_signs(rigname)       # {'X': 1.0, ...}
+        slide = rt_mirror.translation_signs(rigname)[rt_mirror.aim_axis()]
 
-The choice follows what a thing is POSED BY, and everything with a gizmo
-here is posed by rotation - the FK controls turn their joints, the spline
-mid_rot swings the top of the chain - as are curl, wave, noise, twist and
-roll. 'mirror' is the default because it spends its three there. The one
-dial it costs is offset, a slide along the aim.
+    Use rotation_signs for a dial that turns a joint, and
+    translation_signs for one that slides it. All signs are 1.0 for a
+    center tail, a tail with no partner, and the source side of a pair.
 
-WHAT THIS MODULE IS FOR. No orientation gives all six, so the remaining
-three are corrected on the way IN, as a sign on the value: the parity
-argument binds frames, not scalars. This module measures how a pair's
-chains actually stand and reports the signs that land them on the
-behavior's convention. Rotations and translations take OPPOSITE signs, so
-a dial that slides a joint asks translation_signs and one that turns it
-asks rotation_signs - neither is the other negated, since a part with no
-partner is unsigned for both.
+WHY SIGNS ARE NEEDED
 
-Everything here is measured off the skeleton rather than read from
-MIRROR_BEHAVIOR. The setting says what the next Mirror Orient will do; the
-joints say what the rig must be built against, and only the second is safe
-when a config and a skeleton disagree.
+    1. Compare each axis of a joint with the mirror image of its partner's
+       axis. Write + if they point the same way and - if they point
+       opposite ways.
+    2. A rotation about an axis mirrors when the axis is -. A translation
+       along it mirrors when the axis is +.
+    3. A mirror image is left-handed, and a joint can't be. So the number
+       of - axes is always odd: one or three.
+    4. Of the three rotations and three translations, exactly three mirror
+       by themselves. The behavior chooses which ones:
 
-CONTROLS ARE A SECOND CASE. A sign on a dial is free, but a control is a
-gizmo: its axes have to point where its motion goes, which pins its frame
-and puts it back under the parity rule. See control_signs, and
-flip_control_aim for the spline rows, which carry their own frame rather
-than the joints'.
+           behavior    aim roll up   rotations   translations
+           mirror       -   -   -    all         none
+           symmetric    +   +   -    up          aim, roll
+           parallel     +   -   +    roll        aim, up
 
-Consumers: rig_tail_anim (curl, wave, noise), rig_tail_fk (twist, roll,
-offset), rig_tail_connect (the spline handle's twist/roll/offset),
-rig_tail_control (the FK and spline control frames) and rig_tail_stretch
-(the advanced twist's forward axis).
+    5. The dials that don't agree get a sign of -1 on the way in.
+
+    'mirror' is the default because the rig is posed with rotations: curl,
+    wave, noise, twist, roll and the FK controls. Offset is the one dial it
+    needs a sign for. It is the same as Maya's mirrorJoint
+    -mirrorBehavior.
+
+HOW CONTROLS ARE MIRRORED
+
+    A sign works for a dial but not for a control, because the handles have
+    to point where the control moves. Its frame changes instead:
+
+    - control_signs gives an FK control the signs of its joint, and
+      mirrored_matrix turns the control with them. 'parallel' would need a
+      left-handed frame, so its controls are left as they are.
+    - The SplineIK, IK and Float controls are in rows with their own frame.
+      spline_up_vector gives them an up direction inside the symmetry
+      plane, and flip_control_aim makes the mirrored side aim back up the
+      row.
+
+THINGS TO WATCH FOR
+
+    Everything is measured from the joints, never read from
+    MIRROR_BEHAVIOR. The setting says what the next Mirror Orient will do,
+    and the joints may still be the way an earlier one left them. The rig
+    comes out right in both cases, and aim_reversed logs the difference.
+
+    Under 'mirror' the aim of the mirrored side points back up its chain.
+    The advanced twist of the spline IK has to be told
+    (rig_tail_stretch.build_advanced_twist).
+
+    Don't get translation signs by negating rotation signs. A tail with no
+    partner has no signs for either.
+
+    The measurements are kept for one build. rig_tail_cleanup clears them
+    with clear_sign_cache.
 
 Functions:
-    rotation_signs: per-axis sign for a rotation about each local axis
-    translation_signs: the same for a translation along each local axis
-    control_signs: signs for a behavior-mirrored control, or None
-    spline_up_vector: in-plane world up the spline control rows roll to
-    flip_control_aim: whether a part's spline rows aim back up the row
-    mirrored_matrix: a node's world frame with each axis scaled by its sign
-    aim_axis: the chain's aim axis as a signs key ('X'/'Y'/'Z')
-    aim_reversed: whether a part's aim runs back up its own chain
-    behavior: the validated MIRROR_BEHAVIOR
-    clear_sign_cache: drop the per-build memo of the axis measurement
+    rotation_signs: a sign for a rotation about each axis
+    translation_signs: a sign for a translation along each axis
+    control_signs: the signs for a mirrored FK control, or None
+    mirrored_matrix: a node's world matrix with its axes signed
+    spline_up_vector: the up direction of the IK control rows
+    flip_control_aim: whether a tail's IK control rows aim back up the row
+    aim_axis: the aim axis, as a key into the signs
+    aim_reversed: whether a tail's joints aim back up the chain
+    behavior: the behavior in use, checked
+    clear_sign_cache: measure the joints again at the next call
 '''
 
 import math
@@ -113,10 +132,9 @@ def rotation_signs(rigname):
     Per-axis sign that makes a ROTATION about each of this part's local
     axes agree with MIRROR_BEHAVIOR against its L/R partner.
 
-    Only the target side of a pair is signed - the side that is NOT
-    rt_constants.MIRROR_SOURCE_SIDE - so exactly one of the two moves and
-    the authored source keeps driving its own axes raw. A center part, an
-    unpaired part and the source side all come back unsigned.
+    Only the target side of a pair is signed, the side that is NOT
+    rt_constants.MIRROR_SOURCE_SIDE. A center part, an unpaired part and
+    the source side all come back unsigned.
 
     Arguments
         rigname (str): Name of rig component
@@ -146,10 +164,9 @@ def _axis_cosines(rigname):
 
     Memoized per rig part for the current build; clear_sign_cache drops it.
 
-    The one measurement every answer here is built on: -1 is a '-' axis in
-    the +aim/+roll/+up notation, +1 a '+' one. Averaged over the chain
-    because a single joint can sit oddly - a hand-tweaked tip, an
-    un-oriented base - without that being what the chain as a whole does.
+    Every answer here is built on this measurement: -1 is a '-' axis in the
+    header's table, +1 a '+' one. It is averaged over the chain because one
+    joint can be off, such as a hand-tweaked tip or an un-oriented base.
 
     Arguments
         rigname (str): Name of rig component
@@ -219,10 +236,10 @@ def _signs(rigname, rotation):
     """
     The sign rule behind rotation_signs and translation_signs.
 
-    One body for both so their 'nothing to mirror' answers cannot diverge:
-    an unpaired part, a center part and the source side must come back
-    UNSIGNED for a translation exactly as they do for a rotation, which is
-    why neither may be derived by negating the other.
+    One body for both, so that they agree on 'nothing to mirror'. An
+    unpaired part, a center part and the source side come back UNSIGNED for
+    a translation as well as for a rotation. That is why neither may be
+    derived by negating the other.
 
     Arguments
         rigname (str): Name of rig component
@@ -267,9 +284,9 @@ def translation_signs(rigname):
 
     A rotation about a local axis mirrors when that axis points AGAINST
     the reflection of its partner's; a translation along one mirrors when
-    it points ALONG it. Opposite rules, so a dial that slides a joint asks
-    for these and never for rotation_signs negated - the two agree on a
-    mirrored part and differ on every part that has nothing to mirror.
+    it points ALONG it. A dial that slides a joint asks for these and never
+    for rotation_signs negated. The two agree on a mirrored part and differ
+    on every part that has nothing to mirror.
 
     Arguments
         rigname (str): Name of rig component
@@ -286,18 +303,18 @@ def control_signs(rigname):
     frame to build.
 
     A control is posed by dragging a gizmo, so its axes must point where
-    its motion goes: the joints turn about sign_k * J_k, so the control's
-    own axis k has to as well. That makes the control frame the joint frame
-    with each axis scaled by its sign - a frame, so the three signs must
-    multiply to +1 to stay right-handed:
+    its motion goes. The joints turn about sign_k * J_k, and so must the
+    control's own axis k. The control frame is therefore the joint frame
+    with each axis scaled by its sign. The three signs must multiply to +1
+    to keep that frame right-handed:
 
         'mirror'    -aim -roll -up  none negated: the joints already are it
         'symmetric' +aim +roll -up  two negated (+1)  -> buildable
         'parallel'  +aim -roll +up  one negated (-1)  -> left-handed, None
 
-    'parallel' asking all three axes to move the pair the same way round
-    the world is simply not something a right-handed frame can do on more
-    than two. The dials still honour it; a gizmo cannot.
+    'parallel' asks all three axes to move the pair the same way round the
+    world, and a right-handed frame can do that on two at most. The dials
+    still follow it.
 
     Arguments
         rigname (str): Name of rig component
@@ -321,14 +338,13 @@ def control_signs(rigname):
 
 def mirrored_matrix(node, signs):
     '''
-    A node's world matrix with each axis scaled by its sign - the frame a
-    behavior-mirrored control stands in, over the joint it belongs to.
+    A node's world matrix with each axis scaled by its sign: the frame of a
+    behavior-mirrored control, over the joint it belongs to.
 
-    Position is untouched: the control still sits on its joint, it only
-    faces the other way about. Returned as the flat 16 floats cmds.xform
-    takes, so the caller writes it ABSOLUTELY. That is what makes a rebuild
-    land on the same frame instead of flipping the flip, and what keeps a
-    nested control stack from compounding its parents' flips into its own.
+    Position is untouched. Returned as the flat 16 floats cmds.xform takes,
+    so the caller writes it ABSOLUTELY. A rebuild then gives the same frame
+    instead of flipping it back, and a nested control doesn't add its
+    parents' flips to its own.
 
     Arguments
         node (str): Node whose world frame is the starting point
@@ -350,17 +366,13 @@ def spline_up_vector():
     World up vector the spline control rows roll toward, lying IN the
     symmetry plane.
 
-    A stated convention rather than a derived one: taking it from the
-    basectrl's Z reaches it from the JOINTS, which makes the control frames
-    a by-product of MIRROR_BEHAVIOR.
+    It is a world axis and not the basectrl's Z. That one comes from the
+    JOINTS, and the control frames would then depend on MIRROR_BEHAVIOR.
 
-    A world axis is invariant under the reflection up to SIGN either way,
-    so both an in-plane axis and the plane's own normal relate the two
-    sides cleanly. What the normal costs is WHICH axis carries the
-    negation: the up resolves negated too, and with the aim reversed on top
-    of that all three end up negated - the one frame with no mirrored
-    translation at all, which is the worst answer for a control posed by
-    dragging. So it is refused, and flip_control_aim stands down with it.
+    The plane's own normal is refused. With it the up is negated, and with
+    the aim reversed as well, all three axes are. No translation would
+    mirror then, which is the worst answer for a control posed by dragging.
+    flip_control_aim returns False in that case.
 
     Return
         list or None: unit world vector, or None when no axis is usable
@@ -387,19 +399,17 @@ def flip_control_aim(rigname):
     '''
     Whether this part's spline controls should aim BACKWARDS up their row.
 
-    Resolving the up against an in-plane vector leaves both sides' aim and
-    up pointing along the reflection of their partner's, which puts the
-    negation on the roll axis - so the two axes an animator drags ACROSS
-    the tail come out unmirrored. Reversing the aim moves the negation onto
-    the aim instead, mirroring BOTH axes that bend the curve and spending
-    the slide along the tail's own length, which is the least likely of the
-    three to be typed rather than dragged.
+    With an in-plane up vector, both sides' aim and up mirror, and the
+    negation falls on the roll axis. One of the two axes an animator drags
+    ACROSS the tail would then not mirror. Reversing the aim moves the
+    negation there, so BOTH axes that bend the curve mirror and only the
+    slide along the tail doesn't.
 
-    Negating the constraint's aim vector rather than re-standing the frame
-    afterwards is what keeps a rebuild from flipping the flip.
+    The caller negates the constraint's aim vector. Turning the frame
+    afterwards would flip it back at every rebuild.
 
-    Stands down without an in-plane up reference (spline_up_vector), where
-    reversing the aim would negate all three axes and mirror nothing.
+    False without an in-plane up vector (spline_up_vector), where reversing
+    the aim would negate all three axes and mirror nothing.
 
     Arguments
         rigname (str): Name of rig component
@@ -453,9 +463,9 @@ def aim_reversed(rigname):
 
     Measured off the skeleton, not read from MIRROR_BEHAVIOR: the setting
     describes what the next Mirror Orient will do, and a config and a
-    skeleton can disagree. Anything reading the aim as running from parent
-    to child has to ask - the spline IK's advanced twist is told through
-    its forward axis, and a slide along the aim reverses with it.
+    skeleton can disagree. Anything that takes the aim to run from parent
+    to child has to ask. The spline IK's advanced twist gets a negative
+    forward axis, and a slide along the aim reverses.
 
     Only the mirrored side of a pair can answer True; the source side is
     the authored one and is never reversed.
@@ -486,11 +496,11 @@ def _axis_rows(node):
     A node's three local axes (X/Y/Z) as unit world vectors, from its
     stored REST pose when it has one.
 
-    Rest, not live, because this is asked DURING the build and the answer
-    must not depend on where in the build it is asked: rig_tail_matrix
-    zeroes every BN joint and rebuilds the network under it partway
-    through, so a live world matrix can catch a chain mid-rebuild. The rest
-    matrix is captured once at build start, before anything moves.
+    Rest, not live, because this is called DURING the build.
+    rig_tail_matrix zeroes every BN joint partway through and rebuilds the
+    network under it, so a live world matrix could be from the middle of
+    that. The rest matrix is captured at build start, before anything
+    moves.
 
     Normalized so the cosines are comparable between joints: a joint
     carrying scale (the squash network drives BN scaleY/Z) would otherwise

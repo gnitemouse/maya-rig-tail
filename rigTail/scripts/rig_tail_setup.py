@@ -1,119 +1,136 @@
 '''
-rig_tail_setup.py
+# rig_tail_setup.py
 author: Daisy Jane @gnitemouse
 
-Setup phase: prepare the tail skeleton before the build.
+Tail Setup: orients and mirrors the BN joints before a build.
 
-Runs on the BN skeleton only, before any rig components exist. The build
-later duplicates the FK and IK chains from this skeleton, so orienting it
-here is enough. This phase is optional and never runs during the build;
-launch it from the Tail Setup UI (rig_tail_setup_ui) or call
-setup_tails() directly, then build as usual.
+This header is a guide to the module. It starts with running Setup from a
+script, follows one run step by step, explains how frames are made, and ends
+with what to watch for. For what each option does, see Tail Setup and
+Skeleton features in rig_tail_documentation.md.
 
-Two families of operations. The batch ones run from setup_tails and each
-have a toggle in rig_tail_constants:
-    ORIENT_JOINTS  aim-orient each chain so its up-axis stops twisting from
-                   joint to joint. No mirroring; both sides are oriented
-                   from their own geometry. The aim is fixed by the joint
-                   positions, so ORIENT_UP_MODE only decides the chain's
-                   ROLL about it: 'cascade' (default) carries the chain's
-                   own first joint's current up down the chain, keeping the
-                   roll it already has - so a re-run does not undo a mirror
-                   or a roll_chain fix-up - while 'best-fit' takes the roll
-                   from the chain's bend plane, ignoring how the joints
-                   stand now. See aim_frames.
-    MIRROR_ORIENT  reflect matching 'L_'/'R_' pairs' ORIENTATION across the
-                   symmetry plane, so the two sides face as mirror images.
-                   Positions unchanged. MIRROR_BEHAVIOR picks how the
-                   mirrored side is rolled about its aim: 'symmetric' (the
-                   same channel value moves the sides as exact mirrors -
-                   both curl up together) or 'parallel' (the same channel
-                   value moves them opposite ways). See mirror_frames.
-    MIRROR_JOINTS  reflect matching 'L_'/'R_' pairs' POSITIONS across the
-                   symmetry plane, so the target side's joints sit at the
-                   exact mirror of the source side's. This is also the only
-                   operation that can CREATE a chain: a pair whose target
-                   side has no BN chain at all gets one built from the
-                   source (create_missing_chains), as does a source-side
-                   part with no counterpart in RIGPARTS at all - listing
-                   'L_leg' alone is enough to have 'R_leg' built and added.
-                   Mirror Orient and Orient Joints only ever rewrite joints
-                   that already exist, so they warn about a missing chain
-                   instead. It owns the target side's HIERARCHY as well:
-                   reconcile_chain_structure hangs each target chain under
-                   the mirror of its source's parent, which a world matrix
-                   cannot say and which a mirror of positions alone leaves
-                   wrong while reporting success.
-MIRROR_ORIENT and MIRROR_JOINTS are independent (either, both, or neither);
-run ORIENT_JOINTS first so a mirror copies a clean source. A typical run
-enables ORIENT_JOINTS + MIRROR_ORIENT (+ MIRROR_JOINTS if the sides are
-positionally off).
+USING IT
 
-The remaining operation is an interactive per-chain fix-up, not a batch
-toggle:
-    roll_chain     roll ONE chain about its aim axis by an angle, to turn a
-                   correctly-oriented-but-wrong-facing chain onto the right
-                   plane. Applied on demand from the UI after the batch run;
-                   no constant. Positions never change.
+    Setup runs on the BN joints in the scene. It is optional, and a build
+    never runs it. Turn on the steps you want, then run it:
 
-Orientation changes are written into jointOrient with rotate left at zero;
-MIRROR_JOINTS additionally moves world positions. MIRROR_DRYRUN logs the
-intended batch changes without touching anything.
+        import rig_tail_setup as rt_setup
+        import rig_tail_constants as rt_constants
+        rt_constants.ORIENT_JOINTS = True
+        rt_constants.MIRROR_ORIENT = True
+        rt_setup.setup_tails(dry_run=True)      # list the changes
+        rt_setup.setup_tails()                  # make them
 
-Every batch operation, every L/R pairing and every warning is scoped to
-rig_tail_cache.active_parts() - RIGPARTS minus
-RIGPARTS_EXCLUDE - so single tails can be held back from the 'Edit Rig
-Parts' editor. An excluded part keeps its BN chain detected (the
-interactive roll still reaches it) but is never oriented, never mirrored,
-and never unbound; excluding one side of an L/R pair stops that pair
-mirroring altogether. The same exclusion holds the part back from the
-build, so a tail can be set up and rigged once and then left alone while
-the rest of the roster is iterated on.
+    MIRROR_JOINTS mirrors positions as well, and creates a side that
+    doesn't exist. To turn one chain about its length:
 
-A part is held back for one other reason, which the roster does not state:
-a rig part name that more than one BN chain answers to. Detection can only
-pick one of them arbitrarily, so the whole run leaves that part alone and
-puts every candidate in REVIEW_SET rather than orient, reparent or mirror
-the wrong chain of a pair - the failure mode that leaves correct-looking
-joints on a chain nothing is bound to. Setup deletes neither, since either
-may be the one carrying the skin.
+        rt_setup.roll_chain('L_tail', 90)
 
-Where the competing chain is provably damage rather than a choice -
-Maya's uniquifying digits, or a left chain hanging off the right side -
-mark_stray_nodes renames it '<name>_delN' first, which takes it out of the
-convention and lets the rig part resolve to one chain after all. That is
-the whole of the cleanup Setup does on its own: it renames, reports and
-leaves the node in the scene for you to delete once you are satisfied,
-because a joint that looks like garbage may still carry skin or a
-constraint, and a run is one undo chunk holding hundreds of operations.
+HOW A RUN WORKS
 
-Re-orienting or moving a bound joint would drag the mesh. With KEEP_WEIGHTS
-on (the default) the skin stays bound and is RE-BASELINED afterwards - each
-moved joint's new world matrix is written into the skinCluster's
-bindPreMatrix, so the new pose becomes the rest pose and every painted
-weight survives. With it off, the affected geometry is unbound first and
-left for the build to rebind, losing its weights - unless BIND_GEOMETRY is
-also off, in which case nothing would rebind it and Setup preserves and
-re-baselines regardless.
+    setup_tails does these in order, for the rig parts that aren't
+    excluded. The whole run is one undo step.
+
+    1. It finds the chains, including those of excluded parts.
+    2. mark_stray_nodes renames joints that no rig part can own to
+       '<name>_delN' and puts them in REVIEW_SET.
+    3. A rig part name that two chains still have is ambiguous. The run
+       skips that part and puts both chains in REVIEW_SET.
+    4. With MIRROR_JOINTS:
+       - supersede_mismatched_subtrees marks a target side whose chains are
+         arranged differently from the source side.
+       - create_missing_chains builds the target chains that don't exist.
+         'L_leg' alone is enough. 'R_leg' is built and added to RIGPARTS.
+       - reconcile_chain_structure moves each target chain under the mirror
+         of its source's parent.
+    5. Skinned meshes are unbound, unless KEEP_WEIGHTS is on.
+    6. run_setup orients the chains, then mirrors them, so that a mirror
+       copies a clean source.
+    7. With KEEP_WEIGHTS, the new position of each joint is stored in the
+       skinCluster as its rest position. The mesh keeps its shape and its
+       painted weights.
+
+HOW ORIENTATION IS CHOSEN
+
+    The positions of the joints decide where each one aims. That leaves
+    only the roll about the aim (aim_frames):
+
+        cascade     starts from how the first joint is turned, and carries
+                    that down the chain. It keeps a mirror or a roll that
+                    is already there.
+        best-fit    takes the roll from the plane the chain bends in, and
+                    replaces the one that is there. On a nearly straight
+                    chain it uses a world axis, which isn't mirrored
+                    between the sides.
+
+    Use best-fit for the first run on a new skeleton, and cascade after
+    that. Orientation goes into jointOrient, and rotate stays at zero.
+
+    mirror_frames reflects the aim and up of the source and builds a new
+    frame from them. MIRROR_BEHAVIOR decides which axes are then turned
+    round. The header of rig_tail_mirror explains the choice.
+
+WHY JOINTS ARE MARKED AND NOT DELETED
+
+    A joint that looks like garbage may still have skin, a constraint or
+    unfinished work on it. A rename can be reversed, and it is enough: the
+    joint no longer has a rig part's name, so the part has one chain again.
+    These are marked:
+
+    - A copy with digits that Maya added, such as 'BN_L_wing_jnt1'.
+    - A chain of one side under a joint of the other side.
+    - A second chain of one name, if exactly one of them is under the
+      parent that the mirror gives it. If that can't be settled, nothing is
+      marked and the part is skipped.
+    - An end joint that the source side doesn't have.
+
+ADDING TO IT
+
+    A new step: add its setting to rig_tail_constants, run it from
+    run_setup, and add a checkbox in rig_tail_setup_ui. Make it follow
+    dry_run and skip. rig_tail_setup_test checks the math and the runs.
+
+THINGS TO WATCH FOR
+
+    Every step looks at joints by name. Marking takes a name away, so a dry
+    run has to leave out the joints it would have marked. _PENDING_MARKS
+    holds them, and _live_chains leaves them out.
+
+    What blocks a name is a joint in the scene, listed or not. Two joints
+    named 'BN_L_fin_jnt' stop a listed 'L_finridge' under them, even when
+    'L_fin' isn't in RIGPARTS. Only an excluded part is off limits.
+
+    Never put a chain under its source's own parent when the mirrored one
+    can't be found. The joints would be in the right place and deform with
+    the wrong side. Leave it and report it.
+
+    The end joint isn't part of the chain and swings with its parent. Read
+    its position before turning the parent (_end_joint_position).
+
+    The joints of a built rig are driven through offsetParentMatrix.
+    _apply_frames and _reparent disconnect that first, or the joints jump.
+    The build connects it again.
 
 Functions:
-    setup_tails: entry point; detect joints, run the phase, re-baseline skin
-    run_setup: run the enabled batch orient/mirror steps on rt_constants.JOINTS_BN
-    orient_chains: aim-orient every BN chain to remove twist (ORIENT_JOINTS)
-    mirror_chains: reflect each L/R pair's orientation and/or positions
-        (MIRROR_ORIENT / MIRROR_JOINTS)
-    create_missing_chains: build a pair's absent target chain, stated or
-        implied by a lone source side (MIRROR_JOINTS)
-    reconcile_chain_structure: hang each target chain under the mirror of
-        its source's parent (MIRROR_JOINTS)
-    mark_stray_nodes: rename joints no rig part can own to '<name>_delN'
-    roll_chain: interactively roll one chain about its aim axis
-    rignames_from_selection: the RIGPARTS of every selected joint (UI)
-    rigname_from_selection: resolve the RIGPART of the selected joint (UI)
-    show_joint_orients: toggle the joints' local-axis display (UI check)
-    find_mirror_pairs: pair rig parts by 'L_'/'R_' prefix
-    aim_frames: per-joint world frames aimed down a chain, twist-free
-    mirror_frames: reflect source world orientations for the target
+    Run:
+        setup_tails: find the chains and run every step that is on
+        run_setup: orient and mirror the chains already found
+        roll_chain: turn one chain about its aim axis
+    Steps:
+        mark_stray_nodes: rename joints that no rig part can own
+        supersede_mismatched_subtrees: mark a side arranged differently
+        create_missing_chains: build the target chains that don't exist
+        reconcile_chain_structure: put target chains under the right parent
+        orient_chains: aim each chain and take out the twist
+        mirror_chains: mirror orientation, positions or both
+    Frames:
+        aim_frames: world frames aimed down a chain, without twist
+        mirror_frames: world frames reflected from a source chain
+    For the window:
+        rignames_from_selection: the rig parts of the selected joints
+        rigname_from_selection: the rig part of the selected joint
+        show_joint_orients: show or hide the axes of the joints
+        find_mirror_pairs: rig parts paired by 'L_' and 'R_'
 '''
 
 import maya.cmds as cmds
@@ -146,12 +163,9 @@ REVIEW_SET = 'rig_tail_review_SET'
 STRAY_SUFFIX = rt_constants.STRAY_SUFFIX
 
 # Joints a PREVIEW would have marked. Marking clears a name out of the
-# convention, and every stage after it reads the scene by name, so a run
-# that renames nothing leaves the later stages looking at joints the real
-# run has already taken out - reporting an ambiguity it resolves, and
-# refusing chains it goes on to reconcile. Held here for the length of one
-# preview so those stages can be told what to disregard; setup_tails fills
-# it and empties it again.
+# convention, and every stage after it reads the scene by name. A preview
+# renames nothing, so those stages have to be told which joints to leave
+# out. setup_tails fills this and empties it again.
 _PENDING_MARKS = set()
 
 
@@ -205,17 +219,16 @@ def setup_tails(root=None, dry_run=None):
     # Same performance scope the build entry points use (viewport refresh
     # suspended, evaluation manager in DG mode, one undo chunk). Setup
     # rewrites the world matrix of every joint in every chain, and each
-    # write would otherwise trigger a redraw and an EM graph rebuild -
-    # exactly the churn the build already avoids. See rig_tail_maya.
-    # Emptied however the run ends: a preview's disregard list surviving
-    # into the next run would hide joints that are really there.
+    # write would otherwise trigger a redraw and an EM graph rebuild.
+    # See rig_tail_maya.
+    # Emptied first, since a list left by an interrupted preview would hide
+    # joints that are really there.
     _PENDING_MARKS.clear()
     with rt_maya.build_performance_scope('rig_tail setup'), \
             rt_maya.build_timer('setup_tails') as timer:
-        # Detect over the FULL roster (cheap, non-destructive) so JOINTS_BN
-        # is populated for excluded parts too - the interactive roll_chain
-        # fix-up still needs them. Everything destructive below is filtered
-        # to the active parts.
+        # Detect over the FULL roster, so JOINTS_BN is populated for
+        # excluded parts too, which roll_chain needs. Everything destructive
+        # below is filtered to the active parts.
         with timer.phase('detect'):
             found = rt_cleanup.detect_joints_bn()
         if not found:
@@ -233,8 +246,8 @@ def setup_tails(root=None, dry_run=None):
 
         preview = dry_run if dry_run is not None \
             else bool(_cst('MIRROR_DRYRUN'))
-        # A preview reasons as though the roster had grown - adoption feeds
-        # the pairing every later step reads - and hands it back untouched.
+        # A preview lets the roster grow, since every later step pairs the
+        # sides from it, and puts it back at the end.
         roster = list(rt_constants.RIGPARTS)
 
         # Marked before the roster is resolved, because a stray competes for
@@ -292,8 +305,8 @@ def setup_tails(root=None, dry_run=None):
 
         have = set(found) | set(created)
         # Re-read the roster rather than reuse `included`: creating an
-        # implied target adds it to RIGPARTS, and it is a full member of
-        # this run - it must be geometry-checked and oriented like any other.
+        # implied target adds it to RIGPARTS, and it must be
+        # geometry-checked and oriented like any other.
         active = [p for p in _active() if p in have and p not in skip]
         missing_chains = _report_chain_gaps(have, created, preview)
 
@@ -337,16 +350,12 @@ def setup_tails(root=None, dry_run=None):
         # out of shape by the re-orient.
         #
         # Every part this run touched, not only those the name-based unbind
-        # returned: a mesh that does not follow the naming convention is
-        # never matched, so it was never unbound and never re-baselined
-        # either - the joints moved out from under a skin nothing had
-        # found, which is the one case that tears the model. Tracing the
-        # skinCluster from the joints reaches it whatever it is called, and
-        # a part that did not move writes nothing.
+        # returned. That one never finds a mesh outside the naming
+        # convention, whose joints would then move out from under its skin.
+        # Tracing the skinCluster from the joints finds it by any name. A
+        # part that did not move writes nothing.
         with timer.phase('rebaseline'):
-            # Nothing moved in a preview, so there is no new rest pose to
-            # accept - and writing one would change the skin under a run
-            # that reports changing nothing.
+            # Nothing moved in a preview, so there is no new rest pose
             for rigname in ([] if preview
                             else sorted(set(active) | set(skinned))):
                 rt_maya.rebaseline_skin(rigname)
@@ -432,10 +441,9 @@ def _clear_rest_pose(rignames=None):
     pose and the chain would jump. Clearing it makes the build recapture
     from the corrected skeleton. Best-effort; logs and continues on failure.
 
-    Scoped to the parts the caller actually moved. An excluded part keeps
-    its stored rest, the same way Setup leaves the rest of its skeleton
-    alone - clearing it would silently re-anchor a rig this run was told
-    not to touch, and the anchor cannot be recovered once dropped.
+    Pass only the parts that moved. Clearing the rest of an excluded part
+    would re-anchor a rig this run must not touch, and the anchor cannot be
+    recovered.
 
     Arguments
         rignames (list): Parts to clear, or None for every part in RIGPARTS.
@@ -554,10 +562,9 @@ def _report_twist(rigname, joints, positions, aim_axis, up_axis):
     skeleton really ended up as (not what was intended). Twist is the roll
     of the up axis about the aim axis between consecutive joints; a clean
     aim-orient keeps it near zero. Planarity is the summed segment-normal
-    length over the summed segment length (0 = perfectly planar chain, near
-    1 = highly non-planar) - a non-planar chain cannot be made fully
-    twist-free about one plane normal, so a high value explains residual
-    twist that is not a bug.
+    length over the summed segment length: 0 for a planar chain, near 1 for
+    a highly non-planar one. A non-planar chain cannot be fully twist-free
+    about one plane normal, so residual twist is expected with a high value.
     '''
     idx = {'x': 0, 'y': 1, 'z': 2}
     ai, ui = idx.get(aim_axis, 0), idx.get(up_axis, 2)
@@ -628,13 +635,11 @@ def mirror_chains(dry_run, do_orient, do_positions, skip=None):
     mode = ' [dry-run]' if dry_run else ''
     what = '+'.join(w for w, on in (('orient', do_orient),
                                     ('positions', do_positions)) if on)
-    # Behavior only shapes a reflected ORIENTATION, so name it only then -
-    # a positions-only mirror ignores it entirely.
+    # Behavior only shapes a reflected ORIENTATION, so name it only then
     if do_orient:
         what = f'{what} ({behavior})'
-    # Pair over the ACTIVE parts only: excluding one side of a pair means
-    # the pair no longer mirrors at all, which is the right reading of
-    # "leave this tail alone" - mirroring onto it would move it.
+    # Pair over the ACTIVE parts only. Excluding one side of a pair stops
+    # the pair mirroring, since mirroring onto that side would move it.
     pairs, _ = find_mirror_pairs(_active())
     if not pairs:
         logger.info(f'Mirror{mode}: no L/R pairs in RIGPARTS, skipping')
@@ -775,30 +780,20 @@ def create_missing_chains(dry_run, detected=None, skip=None):
     '''
     Build the BN chain for any mirror target that has none (MIRROR_JOINTS).
 
-    Mirror Joints defines the target side's positions entirely from the
-    source, so it is the one operation that can honestly create a chain: a
-    RIGPART like 'L_fintail' that is listed but has no joints gets a full
-    chain mirrored from 'R_fintail', end joint included. Mirror Orient
-    cannot (it has no positions to place joints at) and Orient Joints
-    cannot, so both only warn - see _report_chain_gaps.
+    A listed RIGPART without joints, such as 'L_fintail', gets a full chain
+    mirrored from 'R_fintail', end joint included. Only Mirror Joints can
+    do this, because the source gives it positions. The other steps warn
+    about the missing chain (_report_chain_gaps).
 
-    A source-side part whose counterpart is not in RIGPARTS at all is
-    treated as naming its own target (_implied_mirror_pairs): picking the
-    left side's joints in 'Edit Rig Parts' is a complete statement of what
-    to mirror, and requiring an 'R_leg' to be typed in beside 'L_leg'
-    before Mirror Joints would build it made the roster carry a name for a
-    chain that does not exist yet. The implied name is appended to
-    RIGPARTS once the chain is actually built, so every later step -
-    the orient/mirror pass below, the geometry check, the build - sees an
-    ordinary listed rig part.
+    A source-side part whose counterpart is not in RIGPARTS implies it
+    (_implied_mirror_pairs): listing 'L_leg' is enough to have 'R_leg'
+    built. The name is appended to RIGPARTS once the chain exists, so every
+    later step sees an ordinary rig part.
 
-    The new joints are created with the mirrored ORIENTATION as well as the
-    mirrored positions, so the chain is usable even when Mirror Orient is
-    off; the enabled batch steps then run over it like any other chain.
-    Pairs are taken from the included parts only, and a pair whose SOURCE
-    side is the missing one is left alone - creating from nothing is not
-    possible, and flipping the direction would overwrite the side that was
-    actually authored.
+    The new joints get the mirrored ORIENTATION too, so the chain is usable
+    with Mirror Orient off. Pairs are taken from the included parts only. A
+    pair whose SOURCE side is missing is left alone, since mirroring the
+    other way would overwrite the side that was authored.
 
     Arguments
         dry_run (bool): only log what would be created, create nothing.
@@ -807,8 +802,7 @@ def create_missing_chains(dry_run, detected=None, skip=None):
             on a chain since deleted would otherwise read as present and
             suppress the creation. None trusts JOINTS_BN.
         skip (set): rignames to leave alone this run. A part whose own name
-            resolves to two chains cannot be a creation source either - it
-            is unknown which of them would be copied.
+            resolves to two chains cannot be a creation source either.
 
     Return
         list: target rignames whose chain was created (empty on a dry run).
@@ -820,21 +814,17 @@ def create_missing_chains(dry_run, detected=None, skip=None):
     skip = skip or set()
     pairs, _ = find_mirror_pairs(_active())
     implied = _implied_mirror_pairs(detected)
-    # Detection only looks for the rig parts the roster NAMES, and an implied
-    # target is added to the roster by this function - so it is never among
-    # the detected and would read as missing on every run, each one leaving
-    # another uniquified copy behind. The scene is the authority on what
-    # already exists.
+    # Look in the scene for what already exists. Detection only looks for
+    # the parts the roster NAMES, and an implied target isn't one yet, so it
+    # would read as missing on every run and be created again.
     in_scene = set(rt_cleanup.bn_start_candidates())
     created, adopted = [], []
     for source, target in _hierarchy_order(pairs + implied):
         if source not in detected or source in skip or target in skip:
             continue
         if target in detected or target in in_scene:
-            # Nothing to create, but an implied target only ever reached the
-            # roster by BEING created - and a part the roster does not list
-            # is never paired, so it was never mirrored either. The chain
-            # existing already is not a reason to leave it out of its pair.
+            # Nothing to create, but an implied target still has to be on
+            # the roster, or it is never paired and never mirrored
             if _adopt_existing_target(target, source, dry_run):
                 adopted.append(target)
             continue
@@ -887,10 +877,8 @@ def _adopt_existing_target(target, source, dry_run):
     '''
     List a mirror target whose chain is already in the scene.
 
-    Pairing reads the roster, and an implied target only reached the roster
-    by being created - so a target that already existed was left unlisted,
-    never paired, and never mirrored, which reads as mirroring being off for
-    that part rather than as a roster gap.
+    Pairing reads the roster. A target that already exists but isn't listed
+    would never be paired, and so never mirrored.
 
     The roster is state that outlives the run and is written back to the
     config, so a preview must not touch it either.
@@ -900,10 +888,9 @@ def _adopt_existing_target(target, source, dry_run):
     '''
     if target in rt_constants.RIGPARTS:
         return False
-    # Adopted even in a preview, because pairing reads the roster: without
-    # the name there are no L/R pairs and the dry run reports nothing about
-    # the mirror at all, which is the part most worth previewing. setup_tails
-    # puts the roster back afterwards.
+    # Adopted even in a preview. Without the name there are no L/R pairs, and
+    # the dry run would report nothing about the mirror. setup_tails puts the
+    # roster back afterwards.
     rt_cache.add_part(target, anchor=source)
     mode = ' [dry-run]' if dry_run else ''
     would = 'would be added to' if dry_run else 'added to'
@@ -920,11 +907,10 @@ def supersede_mismatched_subtrees(dry_run, skip=None):
 
     Reconciliation moves a chain to where its mirror belongs, which repairs
     a target whose joints correspond to the source's. It cannot repair one
-    whose NAMES correspond to different joints - a side renamed on the
-    source only, where 'L_finridge' is the mirror of 'R_fin' and every
-    pairing is off by one. Names are the only correspondence this tool has,
-    so nothing can be inferred from them once they are wrong; the shape of
-    the two subtrees is what gives it away.
+    whose NAMES correspond to different joints. An example is a side renamed
+    on the source only, where 'L_finridge' is the mirror of 'R_fin' and
+    every pairing is off by one. Names are the only correspondence this tool
+    has, so the shape of the two subtrees is compared to catch that.
 
     Compared as the set of (rig part, its parent's rig part) with the side
     token dropped, so the two sides are describable in the same terms. Any
@@ -933,9 +919,9 @@ def supersede_mismatched_subtrees(dry_run, skip=None):
     come from the source and are right by construction.
 
     ONLY when every rig part of the source subtree is on the roster. A part
-    that is not listed is never created, so superseding on a partial roster
-    would mark a side and rebuild half of it - worse than the mismatch it
-    was fixing. The missing names are reported instead.
+    that is not listed is never created, so on a partial roster a side would
+    be marked and only half of it rebuilt. The missing names are reported
+    instead.
 
     Nothing is deleted, and the old joints keep whatever is wired to them:
     a rebuilt side is a NEW set of joints, so skin, constraints and
@@ -979,12 +965,10 @@ def supersede_mismatched_subtrees(dry_run, skip=None):
 
         unlisted = sorted(p for p in src_parts if p not in active)
         if unlisted:
-            # Not something to fix. Leaving a part off the roster is how an
-            # already-rigged chain is kept out of Setup's hands, and a
-            # rebuild would mark and replace it along with the rest of the
-            # subtree - so the roster saying 'not yours' is the answer, not
-            # an obstacle to it. Reconciliation still hangs those chains
-            # where the mirror says they belong, which is all they need.
+            # Not something to fix. A part is left off the roster to keep
+            # Setup away from an already-rigged chain, and a rebuild would
+            # replace it with the rest of the subtree. Reconciliation still
+            # puts those chains under the right parent.
             logger.info(
                 f'Mirror: {rt_maya.leaf(target_root)} is shaped differently '
                 f'from {rt_maya.leaf(source_root)}, but rebuilding it would '
@@ -1027,11 +1011,9 @@ def _joint_counts_differ(source_root, target_root, joints):
         for node in joints:
             if node != root and not node.startswith(f'{root}|'):
                 continue
-            # An '_ee_' is not a chain member - get_joint_chain stops before
-            # it, _build_mirror_chain creates it and _orient_end_joint aligns
-            # it. Counting one would read a side that is merely missing its
-            # tip marker as a side with no joint to correspond, and send a
-            # chain the mirror could finish off to be rebuilt instead.
+            # An '_ee_' is not a chain member. Counting it would have a side
+            # that only lacks its end joint rebuilt, and the mirror can add
+            # that by itself.
             if rt_maya.is_end_joint(node):
                 continue
             rigname = rt_naming.get_rigname(rt_maya.leaf(node),
@@ -1092,8 +1074,8 @@ def _subtree_signature(root, joints):
     token dropped, so the two sides are described in the same terms.
 
     Joints of one rig part collapse to a single entry, so a chain's LENGTH
-    is deliberately not part of the shape - the mirror derives that from the
-    source, and a target one joint short is a reconcile, not a rebuild.
+    is not part of the shape. The mirror takes that from the source, and a
+    target one joint short is a reconcile, not a rebuild.
     '''
     signature = set()
     for node in joints:
@@ -1123,23 +1105,17 @@ def _hierarchy_order(pairs):
     '''
     Order pairs so a chain is dealt with before anything that hangs off it.
 
-    Creation needs it because a created chain hangs under the MIRROR of the
-    source's parent, which only works if that mirror already exists. Three
-    chains off one leg - 'L_leg' the pivot, 'L_rear_wing' and 'L_rear_eye'
-    below it - have to be built root first, or the two lower ones have
-    nowhere on their own side to hang and are refused.
+    Creation needs it because a created chain goes under the MIRROR of the
+    source's parent, which has to exist first. 'L_rear_wing' and 'L_rear_eye'
+    under 'L_leg' are refused if 'R_leg' isn't there yet.
 
-    Mirroring needs it for the opposite reason: a world matrix is written
-    per rig part, but moving a joint carries its children with it. A child
-    placed on its mirrored position and THEN dragged by its parent's move
-    ends up off it, and the run converges only when a later pass finds the
-    parent already in place - so the pair reads as still moving on a second
-    run of a Setup that changed nothing.
+    Mirroring needs it because moving a joint also moves its children. A
+    child placed first would be dragged off its position by its parent, and
+    would only come right on a second run.
 
-    Roster order happens to get this right when the names sort that way and
-    silently wrong when they do not, so it is not left to the roster: the
-    order comes from the SOURCE side's own shape, shallower roots first and
-    siblings in the order they sit under their parent.
+    The order comes from the SOURCE side's own shape, shallower roots first
+    and siblings in the order they have under their parent. Roster order
+    would only be right by luck.
 
     Arguments
         pairs (list): [(source_rigname, target_rigname), ...].
@@ -1227,11 +1203,10 @@ def _build_mirror_chain(src_joints, target, parent):
     Positions and orientations are the reflected source's, written by the
     same _apply_frames the batch mirror uses.
 
-    Every name is claimed before the first joint is made. Maya answers a
-    name that is already taken by quietly uniquifying it, and a
-    'BN_L_wing_jnt1' matches no naming template, so nothing downstream can
-    see it: detection reads the part as still missing and the next run
-    leaves another copy behind it. Refusing leaves the scene as it was.
+    Every name is checked before the first joint is made. Maya adds digits
+    to a name that is taken, and 'BN_L_wing_jnt1' matches no naming
+    template. The part would read as still missing, and every run would
+    leave another copy. Refusing leaves the scene as it was.
 
     Arguments
         src_joints (list): the source chain's joints, root first.
@@ -1291,21 +1266,19 @@ def _mirror_index(src_jnt, position):
     '''
     The index a created joint should carry, from the source joint's own.
 
-    The two sides must read as the same name but for the side token, so
-    the source's index is carried across AS IT IS, its absence included. A
-    one-joint chain is commonly authored unnumbered, and numbering the
-    mirror of 'BN_L_leg_jnt' as 'BN_R_leg_00_jnt' breaks the pair twice
-    over: the names stop matching, and the counterpart lookup for
-    'BN_R_leg_jnt' misses the joint just created, so everything hanging off
-    that pivot is refused for want of a parent on its own side.
+    The two sides must have the same name except for the side token, so the
+    source's index is used AS IT IS, also when there is none. A one-joint
+    chain is often unnumbered. If the mirror of 'BN_L_leg_jnt' became
+    'BN_R_leg_00_jnt', the lookup for 'BN_R_leg_jnt' would miss it, and
+    every chain under that joint would be refused.
 
     Arguments
         src_jnt (str): the source joint being mirrored.
         position (int): its position in the chain, the fallback numbering.
 
     Return
-        int or str: index for rt_naming.fstr - '' for an unnumbered joint,
-        which fstr collapses out of the name entirely.
+        int or str: index for rt_naming.fstr. '' for an unnumbered joint,
+        which fstr leaves out of the name.
     '''
     index = rt_naming.get_index_from_name(src_jnt)
     if index is None:
@@ -1329,11 +1302,10 @@ def _counterpart_parent(src_root):
     and comes back as itself, which covers the usual case of both tails
     hanging off the same body joint.
 
-    The source's own parent is never offered as a substitute, by any caller.
-    It is the wrong side, and a left chain hanging off a right one reads as
-    success in every view except the outliner while binding the two sides
-    together - so a chain that cannot be placed on its own side is not
-    created and not moved, only reported.
+    The source's own parent is never used instead. It is on the wrong side,
+    and the joints would be in the right place but follow that side. A chain
+    that cannot be placed on its own side is not created and not moved, only
+    reported.
 
     Arguments
         src_root (str): the source chain's root joint.
@@ -1368,9 +1340,8 @@ def _live_chains():
     '''
     The scene's chain starts, less anything a preview would have marked.
 
-    Every stage after marking asks this question, and each has to be given
-    the same answer the real run gets - one where a discarded chain has
-    already stopped answering to its rig part's name.
+    Every stage after marking has to see the scene as the real run does,
+    without the chains that were marked.
 
     Return
         dict: {rigname: [chain start path, ...]}
@@ -1430,24 +1401,17 @@ def reconcile_chain_structure(dry_run, skip=None):
     belongs (MIRROR_JOINTS).
 
     Mirroring writes world matrices, so a target chain under the wrong
-    parent still lands every joint in the right place and still reports a
-    successful mirror - while deforming through the wrong parent and
-    carrying a hierarchy the source side does not have. This is the half of
-    'mirror the positions' no world matrix can express: the target's ROOT
-    moves under the counterpart of the source root's parent, so a pair
-    agrees on structure as well as on where its joints sit.
+    parent still gets every joint in the right place, but deforms with that
+    parent. This moves the target's ROOT under the counterpart of the source
+    root's parent.
 
-    Only that root is ever moved. Whatever hangs below it - another rig
-    part's chain, an end joint, a stray locator - rides along, which is what
-    keeps a structural fix aimed at one part from tearing a nested part off
-    the rig. A nested part reconciles on its own turn against its own
-    source, so a chain that rode along under the wrong parent is moved to
-    the right one by its own pass rather than left where its parent landed.
+    Only that root is moved, and everything below it goes along. A nested
+    rig part therefore stays attached, and is reconciled on its own turn
+    against its own source.
 
-    Nothing is deleted and nothing outside the pair is touched. A target
-    whose mirrored parent cannot be named unambiguously is left exactly
-    where it is and reported: the source side's own parent is a worse home
-    than the wrong one the chain already has.
+    Nothing is deleted. A target whose mirrored parent cannot be named
+    unambiguously is left where it is and reported. The source side's own
+    parent would be worse than the one the chain has.
 
     Arguments
         dry_run (bool): only log the intended moves, reparent nothing.
@@ -1504,13 +1468,11 @@ def _scene_mirror_pairs(skip=None):
     '''
     L/R pairs read off the SCENE rather than the roster.
 
-    The roster names the parts Setup may rewrite. It does not name every
-    part whose place in the hierarchy the mirror describes: a chain hanging
-    off one that moves has to travel with it, listed or not. An unlisted
-    L_fintail under a fin being reparented would otherwise be left behind
-    on a node nothing owns, and listing it only to move it would put an
-    already-rigged tail back in reach of the orient and mirror passes,
-    which is the opposite of what leaving it off the roster asked for.
+    The roster names the parts Setup may rewrite. A chain under one that
+    moves has to move too, listed or not. An unlisted L_fintail under a fin
+    that is reparented would otherwise be left behind. Listing it only for
+    that would let the orient and mirror passes change an already-rigged
+    tail.
 
     An EXCLUDED part is still excluded. Only a pair where each side
     resolves to exactly one chain is offered, so nothing is derived from
@@ -1547,12 +1509,9 @@ def _foreign_children(chain):
     '''
     Joint children hanging off a chain that are not part of it.
 
-    Moving or re-aiming a joint carries everything below it, so a chain put
-    right on its own account drags whatever else happens to hang there. A
-    part Setup owns is put back on its own turn, parents being dealt with
-    first; one it does not own - an already-rigged tail under a fin - would
-    simply stay dragged, and it had no reason to move because the fin was
-    corrected.
+    Moving or re-aiming a joint also moves everything below it. A part Setup
+    owns is put back on its own turn, since parents go first. One it does
+    not own, such as an already-rigged tail under a fin, would stay moved.
 
     The '_ee_' is left out: _orient_end_joint places it deliberately.
 
@@ -1597,16 +1556,12 @@ def _reparent(node, parent):
     '''
     Move a joint under a new parent without moving it in world.
 
-    Maya compensates the change of parent frame only when it can WRITE the
-    joint's transform. A BN joint of a built rig cannot be written: its
-    translate and rotate are driven through the offsetParentMatrix network,
-    so the compensation is dropped and the joint snaps onto its new parent -
-    so an already-rigged tail asked only to hang somewhere else arrives at
-    its new parent's origin instead.
+    Maya compensates for the new parent only when it can WRITE the joint's
+    transform. A BN joint of a built rig is driven through the
+    offsetParentMatrix network, so it would jump to its new parent's origin.
 
-    So the drivers come off first, exactly as _apply_frames takes them off
-    before writing a frame, and the world matrix is put back afterwards
-    rather than trusted to survive. The build rebuilds the network; the
+    The drivers are taken off first, as in _apply_frames, and the world
+    matrix is put back afterwards. The build rebuilds the network. The
     outgoing worldMatrix that feeds a skinCluster is left alone.
     '''
     world = cmds.xform(node, q=True, ws=True, matrix=True)
@@ -1631,8 +1586,8 @@ def _live_path(node):
     again.
 
     Return
-        str or None: the current full path, or None when the name no longer
-        resolves to exactly one node.
+        str or None: the current full path, or None when the name doesn't
+        resolve to exactly one node.
     '''
     found = cmds.ls(node, long=True) or []
     if len(found) == 1:
@@ -1645,26 +1600,18 @@ def mark_stray_nodes(dry_run, skip=None):
     '''
     Rename joints no rig part can own to '<name>_delN'.
 
-    Two kinds, both left behind by a mirror that could not finish:
+    These kinds are marked:
 
-        UNIQUIFIED  Maya answers a name already in use by appending digits,
-            so a second attempt at 'BN_L_wing_base_jnt' becomes
-            'BN_L_wing_base_jnt1'. The trailing digits put it outside the
-            naming template, which is the only lens this tool has, so
-            detection cannot see it - and a part it cannot see reads as
-            missing, and each run leaves one more copy behind it.
-        CROSS-SIDE  a chain whose rig part names one side while an ancestor
-            names the other, 'BN_L_finridge_jnt' under 'BN_R_fin_jnt'. The
-            two sides are separate by construction, so this cannot be
-            anything but damage.
+        UNIQUIFIED  Maya adds digits to a name that is taken, so a second
+            'BN_L_wing_base_jnt' becomes 'BN_L_wing_base_jnt1'. That is
+            outside the naming template, and detection cannot see it.
+        CROSS-SIDE  a chain of one side with an ancestor of the other, such
+            as 'BN_L_finridge_jnt' under 'BN_R_fin_jnt'.
+        MISPLACED   one of several chains of one name, when the mirror shows
+            which one is in the right place (_misplaced_duplicates).
+        SPARE TIP   an '_ee_' joint that the source side doesn't have.
 
-    Renamed, not deleted. A joint that looks like garbage may still be
-    carrying skin, a constraint or an artist's unfinished work, and a run
-    is one undo chunk holding hundreds of other operations - the cost of
-    being wrong is far worse than the clutter. The rename is reversible,
-    reports what it touched, and is enough on its own: it takes the name
-    out of the convention, so a rig part two chains answered to resolves to
-    one and the run carries on instead of holding that part back.
+    The header says why they are renamed and not deleted.
 
     Scoped to the active parts, so an excluded part's joints are left alone
     like the rest of its skeleton.
@@ -1721,19 +1668,16 @@ def _stray_joints(skip=None):
     Return
         dict: {joint DAG path: reason}.
     '''
-    # Held back by NAME, not by the roster. A joint competing for a rig
-    # part's name blocks that name whether or not the roster lists it -
-    # an unlisted 'BN_L_fin_jnt' that matches two nodes stops L_finridge
-    # reconciling just as surely as a listed one. Only an EXCLUDED part is
-    # deliberately off limits; an unlisted one was never spoken for.
+    # Held back by NAME, not by the roster. An unlisted 'BN_L_fin_jnt' that
+    # matches two nodes stops L_finridge reconciling just as a listed one
+    # does. Only an EXCLUDED part is off limits.
     held_back = set(rt_cache.excluded_parts()) | (skip or set())
     reasons = {}
     joints = [j for j in cmds.ls(type='joint', long=True) or []
               if not _pending(j)]
     # Resolving a name is a regex match, and the ancestor walk below asks
-    # about the SAME names over and over - every joint of a fifty-joint
-    # chain shares its whole ancestry, so a scene of a few thousand joints
-    # was matching hundreds of thousands of times. One answer per name.
+    # about the SAME names for every joint of a chain. Keep one answer per
+    # name.
     resolved = {}
 
     def rigname_of(name):
@@ -1763,10 +1707,8 @@ def _stray_joints(skip=None):
         side = _side_of(rigname)
         if not side:
             continue
-        # A tip the source side does not keep. The mirror gives a target the
-        # '_ee_' its source has; the other direction is this - a leftover
-        # from when the chain was a leaf, still answering to the rig part
-        # whose real tip is now a child chain.
+        # A tip the source side does not have: left from when the chain had
+        # no child chain
         if rt_maya.is_end_joint(node) and _source_lacks_end_joint(rigname):
             reasons[node] = (f'an end joint for {rigname}, where its mirror '
                              'source keeps none')
@@ -1786,19 +1728,14 @@ def _misplaced_duplicates(held_back, already, joints):
     Of several chains answering to one rig part name, the ones that are not
     where that part's mirror says it belongs.
 
-    Two validly-named chains are normally a choice Setup refuses to make.
-    They stop being a choice when the pair itself settles it: the source
-    side says which parent the target belongs under, and if exactly ONE
-    candidate is there, the others are in a place the mirror does not
-    describe. That is the same rule reconcile_chain_structure applies, so
-    resolving it here rather than holding the part back only spares a run
-    that would have made the same judgement.
+    Setup doesn't choose between two chains of one name, unless the source
+    side settles it. The source says which parent the target belongs under.
+    If exactly ONE candidate is there, the others are misplaced.
 
-    Left alone when the answer is not unarguable - no source side to
-    compare against, an unresolvable mirrored parent, or several candidates
-    equally well placed. Marking the whole chain, not just its root: a
-    renamed root would leave the joint below it reading as a fresh start
-    and the ambiguity would simply move down one.
+    Nothing is marked without a source side to compare with, when the
+    mirrored parent can't be resolved, or when several candidates are placed
+    equally well. The whole chain is marked, because with only the root
+    renamed the next joint would read as a new start.
 
     Arguments
         held_back (set): rignames to leave alone.
@@ -1839,10 +1776,9 @@ def _mirror_source_root(rigname, candidates):
     The root of the chain a rig part mirrors FROM, taken from the scene
     rather than the roster.
 
-    The roster is what find_mirror_pairs reads, and the part being asked
-    about here may not be on it - the scene is what has to answer. Only the
-    target side gets an answer, and only when the source resolves to one
-    chain, so nothing is derived from an ambiguity.
+    find_mirror_pairs reads the roster, and this part may not be on it. Only
+    the target side gets an answer, and only when the source resolves to one
+    chain.
 
     Arguments
         rigname (str): the rig part to find a source for.
@@ -1901,8 +1837,7 @@ def _source_lacks_end_joint(rigname):
     absence answers the question without resolving a chain that may itself
     be ambiguous.
 
-    Only the target side of a pair can answer True - a source part has
-    nothing to be measured against.
+    Only the target side of a pair can answer True.
 
     Arguments
         rigname (str): the rig part the end joint belongs to.
@@ -1950,23 +1885,17 @@ def _report_duplicate_chains(dry_run, ignore=None):
     '''
     Hold back and flag every rig part that more than one BN chain answers to.
 
-    Detection picks one of the candidates and says which, enough to keep a
-    run moving but not enough to trust what it did: the pick is arbitrary,
-    and orienting or mirroring the wrong chain of a pair leaves
-    correct-looking joints on a chain nothing is bound to, which is the
-    failure that reads as success. So an ambiguous part is skipped by the
-    whole run rather than guessed at.
+    Detection picks one of the candidates, but the pick is arbitrary. The
+    run could orient or mirror a chain that nothing is bound to and still
+    look right, so it skips an ambiguous part.
 
-    Every candidate goes into REVIEW_SET, not just the ones detection passed
-    over. Either may be the chain carrying the skin, so which to delete is
-    not Setup's call to make - and Setup deletes no joint.
+    Every candidate goes into REVIEW_SET, because either may be the chain
+    with the skin.
 
-    Reported for every rig part name in the SCENE, not just the ones the
-    roster lists. An unlisted name that matches two joints blocks the
-    listed part whose mirrored parent is that name, so leaving it unsaid
-    reports the symptom - a chain that would not reconcile - and never the
-    cause. Only a listed part is held back by it, because only a listed
-    part was going to be touched.
+    Reported for every rig part name in the SCENE, listed or not. An
+    unlisted name that matches two joints blocks the listed part whose
+    mirrored parent has that name, and the report has to name that cause.
+    Only listed parts are held back.
 
     Arguments
         dry_run (bool): only log, flag nothing.
@@ -2033,10 +1962,9 @@ def _report_chain_gaps(have, created, dry_run):
     Log which included rig parts still have no BN chain, and what that means
     for each enabled operation.
 
-    An operation can only rewrite joints that exist, so a listed part with no
-    chain is silently skipped by all three - which is exactly what makes it
-    hard to spot. This says so once, scoped to the included parts and to the
-    L/R pairs among them, naming what to do about each case.
+    An operation can only rewrite joints that exist, so all three skip a
+    listed part with no chain. This reports it once, for the included parts
+    and the L/R pairs among them, and says what to do in each case.
 
     Arguments
         have (set): rignames that now have a BN chain.
@@ -2112,21 +2040,18 @@ def aim_frames(positions, aim_axis, up_axis, up_ref=None):
 
     The aim comes from the positions, so the only freedom is the roll about
     it, which the up reference fixes:
-        up_ref given (ORIENT_UP_MODE 'cascade'): that world vector seeds the
-            first joint - normally the chain's own first joint's current up -
-            and is carried down the chain by parallel transport
-            (_cascade_frames). Twist goes, while the roll the chain already
-            had - a mirror, or a roll_chain fix-up - is kept.
-        up_ref None ('best-fit'): the chain's best-fit plane normal (the
-            summed cross product of consecutive segments), stable for a
-            near-planar chain, with a straight or degenerate chain falling
-            back to the world axis most perpendicular to the first segment.
-            Ignores how the joints stand now, so it overwrites any mirrored
-            or hand-rolled roll.
+        up_ref given (ORIENT_UP_MODE 'cascade'): that world vector is the up
+            of the first joint, normally the one it has now. It is carried
+            down the chain by parallel transport (_cascade_frames). That
+            removes twist and keeps the chain's roll, from a mirror or
+            roll_chain.
+        up_ref None ('best-fit'): the normal of the chain's best-fit plane,
+            which is the summed cross product of consecutive segments. A
+            straight chain uses the world axis most perpendicular to the
+            first segment. How the joints are turned now is ignored, so an
+            earlier roll is overwritten.
     Either way each joint's up is the reference made perpendicular to its
-    own aim, so the up-axis stays consistent down the chain. To turn the
-    whole chain onto a different plane afterwards, roll_chain rolls it about
-    the aim axis.
+    own aim.
 
     Arguments
         positions (list): [[x, y, z], ...] joint world positions.
@@ -2177,10 +2102,8 @@ def _cascade_frames(aims, seed, aim_axis, up_axis):
     Carry one up reference down the chain, adding no twist ('cascade').
 
     Each joint's up is the previous joint's up rotated by the minimal
-    rotation that takes the previous aim onto this one (parallel transport),
-    so consecutive ups differ only by that unavoidable re-aiming and the
-    relative twist about the aim is zero by construction - whatever roll the
-    seed carries.
+    rotation that takes the previous aim onto this one (parallel transport).
+    The relative twist about the aim is then zero for any seed.
 
     Projecting a single fixed reference onto each aim (what the best-fit
     branch does) is only twist-free while that reference stays near the
@@ -2307,11 +2230,8 @@ def rignames_from_selection():
     Resolve the RIGPARTS of every selected node (for the UI Select button).
 
     Maps each node selected in Maya back to a RIGPART via the naming
-    convention, so chains can be picked by clicking joints instead of typing
-    their names. Any joint of a chain works - BN/FK/IK/FX or the end 'ee'
-    joint - since the name resolves to the same rigname, which is why several
-    joints of one chain collapse to a single entry: selecting whole chains
-    across several tails yields one name per tail.
+    convention. Any joint of a chain works, also an FK, IK or end joint, and
+    several joints of one chain give one name.
 
     Return
         list[str]: the matching RIGPARTS in selection order, without
@@ -2348,45 +2268,27 @@ def mirror_frames(src_matrices, axis, aim_axis, up_axis, behavior=None):
 
     Reflects each axis vector ACROSS the symmetry plane (negates its
     component along the plane normal). A reflection flips handedness, so
-    only the aim and up are reflected and the frame is then reassembled with
-    _assign_rows - the same right-handed assembly aim_frames uses - which
-    rebuilds the third axis. The mirrored side therefore aims outward
-    symmetrically and stays consistent with an oriented source.
+    only the aim and up are reflected, and _assign_rows builds the third
+    axis as it does for aim_frames.
 
-    Note this is a reflection, not a 180-degree rotation about the normal:
-    rotating would leave the aim pointing the same way as the source (into
-    the body) instead of to the opposite side.
+    This is a reflection, not a 180-degree rotation about the normal, which
+    would leave the aim pointing the same way as the source.
 
-    BEHAVIOR. Write each of the mirrored side's three local axes '+' when
-    it points the SAME way as the mirror image of its partner's matching
-    axis and '-' when it points the OPPOSITE way. aim runs down the chain
-    (aim_axis), up is up_axis, roll is the remaining one. A rotation about
-    an axis mirrors when that axis is '-', a translation along it when it
-    is '+', and a reflection flips handedness so the count of '-' must be
-    ODD - one, or all three, never two. Three of the six therefore mirror
-    under every value, and the choice only moves which three:
+    The header of rig_tail_mirror has the table of behaviors, and says which
+    rotations and translations mirror under each one. An example is a tail
+    along +X with up +Z:
 
-        'mirror'     -aim -roll -up   rotations: all three  translations: none
-        'symmetric'  +aim +roll -up   rotations: up         translations: aim, roll
-        'parallel'   +aim -roll +up   rotations: roll       translations: aim, up
+        behavior     aim of the target    up of the target
+        'mirror'     +X, back up it       -Z
+        'symmetric'  -X, down the chain   -Z
+        'parallel'   -X, down the chain   +Z
 
-    'mirror' is Maya's mirrorJoint -mirrorBehavior and the default. Its
-    '-aim' is the aim running BACK UP the chain, which the advanced twist
-    has to be told (rig_tail_stretch reads rt_mirror.aim_reversed) and
-    which reverses a slide along the aim (rt_mirror.translation_signs
-    reports it).
+    A +rotate about up turns both tails about world +Z under 'parallel', so
+    one tip rises and the other drops. Under 'symmetric' both tips rise.
 
-    Worked example, a tail splayed along +X with up +Z: 'symmetric' and
-    'parallel' both give the target aim -X (down its own chain), 'mirror'
-    gives +X (back up it). 'parallel' leaves the target up at +Z, so
-    +rotate about up spins both about world +Z - the +X tip rises and the
-    -X tip drops. 'symmetric' gives the target up -Z, so the same +rotate
-    spins the target about world -Z instead and both tips rise.
-
-    Since 'symmetric' and 'parallel' differ only by a 180-degree roll about
-    the aim, running roll_chain(target, 180) converts one into the other on
-    a single chain. 'mirror' is not reachable that way - it reverses the
-    aim, which no roll about the aim can do.
+    'symmetric' and 'parallel' differ only by a 180-degree roll about the
+    aim, so roll_chain(target, 180) turns one into the other. 'mirror' also
+    reverses the aim, which no roll can do.
 
     Arguments
         src_matrices (list): per-joint source world matrices (16 floats).
@@ -2549,14 +2451,10 @@ def _end_joint_position(parent):
     '''
     World position of a joint's '_ee_' child, or None when it has none.
 
-    MUST be read BEFORE the parent is re-oriented. The end joint is a child
-    excluded from the chain, so it is not re-placed by _apply_frames: it
-    simply swings with its parent, because its local translate is a fixed
-    offset in the parent's space. Re-aiming the parent therefore moves the
-    end joint in world, and on a chain whose last bone ran along the
-    NEGATIVE aim axis it swings to the far side - the end joint ends up
-    pointing back up the chain. Capturing the position first and passing it
-    to _orient_end_joint pins the end joint where it belongs.
+    MUST be read BEFORE the parent is re-oriented. _apply_frames doesn't
+    place the end joint, so it swings with its parent. On a chain whose last
+    bone ran along the NEGATIVE aim axis, it would end up pointing back up
+    the chain. Pass the position to _orient_end_joint.
 
     Arguments
         parent (str): last real joint of the chain.
@@ -2617,10 +2515,8 @@ def _orient_end_joint(parent, frame, dry_run, position=None):
     Orient the end ('_ee_') joint to continue the chain.
 
     get_joint_chain stops before the '_ee_' joint, so orient_chains and
-    mirror_chains never touch it and it keeps the autorigger's stale
-    orientation - pointing a different way from the re-oriented chain. This
-    gives the end joint the last real joint's frame (the chain's final aim
-    and up), so it lines up with the chain. Same driver-detach as
+    mirror_chains never touch it. This gives it the last real joint's frame,
+    which is the chain's final aim and up. Same driver-detach as
     _apply_frames, since a built end joint is opm-driven.
 
     Callers must pass position, captured with _end_joint_position BEFORE
@@ -2671,16 +2567,16 @@ def _apply_frames(joints, frames, dry_run, positions=None):
     dependence); with jointOrient zeroed the orientation lands in rotate,
     which is then moved into jointOrient with rotate cleared.
 
-    By default each joint keeps its current world position (orientation-only
-    change). Pass positions to move the joints instead - used when a mirror
-    also reflects positions - one world position per joint, root first.
+    By default each joint keeps its current world position. Pass positions,
+    one per joint and root first, to move the joints, as a mirror of
+    positions does.
 
     If the chain is already built, its BN joints are driven by the build's
     offsetParentMatrix network. Setting a world matrix while opm is live
     would bake the opm rotation into jointOrient (flipping the result) and
     leave the build in a confused state. So each joint's INCOMING drivers
     are detached and its opm reset to identity first, turning it back into a
-    plain joint - the geometry bind on the OUTGOING side is preserved, and
+    plain joint. The geometry bind on the OUTGOING side is preserved, and
     the build rebuilds the opm network afterwards. Current world positions
     are captured up front, while the drivers are still live, so they are
     exact.
