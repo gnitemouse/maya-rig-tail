@@ -1790,6 +1790,7 @@ def key_written(written, key):
 
 
 def write_switch(plug, index, key):
+    '''Set a switch, with a key if key is on or the switch is animated.'''
     driven, animated = _animated(plug)
     if driven and not animated:
         src = cmds.listConnections(plug, s=True, d=False, scn=True)[0]
@@ -1808,6 +1809,7 @@ def _rigs_on_plug(rig, plug):
 
 @contextmanager
 def undo_chunk(name):
+    '''Put everything done inside the block into one undo step.'''
     cmds.undoInfo(openChunk=True, chunkName=name)
     try:
         yield

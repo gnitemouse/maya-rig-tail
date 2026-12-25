@@ -1,48 +1,51 @@
 '''
-rig_tail_restpose.py
+# rig_tail_restpose.py
 author: Daisy Jane @gnitemouse
 
-The REST ANCHOR: the canonical rest pose the IK curve is built from.
+Stores the rest pose of the skeleton, so that every build starts from the
+same shape.
 
-Owns the record of rest, not the writing of it. Each BN joint's rest world
-matrix is captured once, while BN is still at true rest, stored on the
-joint and read back on every rebuild. Restoring BN and stamping FK belong
-elsewhere; rig_tail_cleanup.capture_bn_poses is the record's second
-reader, which is what Remove Rig and every rebuild restore BN to.
+This header is a guide to the module. It explains why the pose is stored,
+who reads it, and what to watch for.
 
-Not a cache. A cache may be discarded and recomputed at will, and
-recomputing this is the failure mode it exists to prevent. rig_tail_ik
-builds the IK driver curve from joint world positions and the spline
-solves the joints back onto that curve, so a second capture would record
-the previous build's smoothed output and a curved chain would flatten
-further on every rebuild. Building from the stored rest makes rebuilds
-reproduce one setup rather than compound.
+USING IT
 
-The anchor makes that smoothing reproducible; it does not remove it.
-rig_tail_curve.connect_driver_to_solver_curve is what makes the rest shape
-exact, by driving the solver curve as an offset from rest. Even so the
-loop is only slowed, not closed: a curve whose CVs sit at the joints does
-not pass through them, so the spline settles them slightly off what it was
-built from, and reading that back would compound without bound toward a
-straight line.
+        import rig_tail_restpose as rt_rest
+        rt_rest.capture_rest_pose()             # once, at the start of a build
+        rt_rest.curve_source_positions(rigname, joints)   # for the IK curve
+        rt_rest.clear_rest_pose(['L_tail'])     # after moving its joints
 
-The stored positions also define what rest MEANS, since the correction is
-measured against them. Clearing the store is therefore heavier than it
-looks: the fallback is the CURRENT pose, so clearing while a rig is posed
-and then rebuilding anchors the setup to that pose. Callers scope a clear
-to what they moved themselves, never the whole store.
+HOW IT WORKS
 
-Swap point: build_rig_tail calls capture_rest_pose once at build start,
-and rig_tail_ik calls curve_source_positions to decide what the IK curve
-is built from. Change the strategy by changing these two functions;
-curve_source_positions always falls back to live positions, so a no-op
-version builds from the live chain.
+    1. The first build stores the world matrix of each BN joint on the joint
+       itself, in a locked attribute (REST_ATTR). It is saved with the
+       scene.
+    2. Later builds find the attribute and leave it alone.
+    3. rig_tail_ik builds the IK curve from the stored positions
+       (curve_source_positions).
+    4. rig_tail_cleanup.capture_bn_poses reads it too. A rebuild and Remove
+       Rig put the BN joints back in the stored pose.
+
+WHY IT IS STORED
+
+    The IK curve is made from the joints, and the spline puts the joints
+    back on that curve, slightly smoother than before. A build that read the
+    joints again would smooth them again, and a curved tail would get
+    straighter with every rebuild.
+
+THINGS TO WATCH FOR
+
+    This isn't a cache. It can't be worked out again from a built rig.
+
+    Clear it only for joints that you have moved yourself, as Tail Setup and
+    Joint Chain Builder do. The next build stores the pose the joints are in
+    then, so clearing it on a posed rig makes that pose the rest pose.
 
 Functions:
-    capture_rest_pose: store each BN joint's rest world matrix once
-    curve_source_positions: rest positions for the IK curve, else live
-    rest_positions: stored rest positions aligned to a target chain
-    clear_rest_pose: remove the stored rest pose (for re-capture/testing)
+    capture_rest_pose: store the rest pose of joints that have none
+    curve_source_positions: the positions to build the IK curve from
+    rest_positions: the stored positions of a chain, or None
+    clear_rest_pose: remove the stored rest pose
 '''
 
 import maya.cmds as cmds

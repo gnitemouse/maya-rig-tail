@@ -1,45 +1,77 @@
 """
-rig_tail_cache.py
+# rig_tail_cache.py
 author: Daisy Jane @gnitemouse
 
-Cache operations for Rig Tail, over the persistent state in
-rig_tail_constants.
+Answers two questions for a build: which rig parts to work on, and whether
+the rig that is there can be used again.
 
-Answers one question for the build: can the previous rig be reused, or
-must it be fully torn down. A rebuild is needed (joints changed) if any
-of:
+This header is a guide to the module. It explains the groups of rig parts,
+the comparison with the last build, and what to watch for.
 
-    1. There's no cached BN joint list for this rigname in rt_constants.JOINTS_BN
-        (fresh session or first build)
-    2. Any cached BN/FK/IK joint no longer exists in scene
-    3. Any BN joint moved more than JOINT_POS_TOLERANCE (scene units) from
-        the positions stored in rt_constants.LAST_BUILD['joints_pos'] at the last
-        build. Stored positions are refreshed on every call, so float drift
-        from the rig driving the joints never accumulates into a rebuild.
+USING IT
 
-Also owns the rig-part roster question every phase asks: which parts is
-this run acting on (active_parts), and which are held back (excluded_parts).
-And where a part joins the roster: RIGPARTS order is the cog's channel-box
-order, so a part is inserted without moving the others (add_part).
-Both live here because this is the leaf module Setup, cleanup, build and
-connect all already import.
+        import rig_tail_cache as rt_cache
+        for rigname in rt_cache.active_parts():     # in every build phase
+            ...
+        rt_cache.add_part('R_tail', anchor='L_tail')
+
+WHICH RIG PARTS
+
+    active_parts     the parts a build works on: RIGPARTS without the
+                     excluded ones
+    excluded_parts   the parts in RIGPARTS that are left alone
+    built_parts      the parts that have a rig in the scene
+    standing_parts   built parts that a build leaves alone, because they
+                     are excluded or not in RIGPARTS
+
+    The order of RIGPARTS is the order of the tails on the cog control.
+    add_part puts a new part in its place without moving the others.
+
+WHETHER THE RIG CAN BE USED AGAIN
+
+    rig_tail_cleanup asks before it takes a rig down. The rig is taken down
+    in full if one of these is true:
+
+        the joints of the part aren't known yet, as in a new session
+        a joint is missing, or there are more or fewer than before
+        a joint moved further than JOINT_POS_TOLERANCE
+        the control counts, INDIV_FK, or the choice of FK and IK changed
+
+    The first three are checked for each part (validate_cache_joints), the
+    last for the whole rig (validate_cache_structure). What the last build
+    had is kept in rt_constants.LAST_BUILD.
+
+THINGS TO WATCH FOR
+
+    The validate functions also store the current state, so a second call
+    compares with the first one. Call them once for each build.
+
+    The record is in memory only. After Maya restarts, the first build takes
+    every part down in full.
+
+    This module is imported by most of the others. Import modules that need
+    it inside a function, as cache_controls_ik does.
 
 Functions:
-    active_parts: Parts the run acts on (RIGPARTS minus RIGPARTS_EXCLUDE)
-    excluded_parts: Parts held back from this run
-    include_parts: Lift the exclusion on explicitly named parts
-    is_built: Whether the scene holds a built rig for a part
-    built_parts: Every rig part built in the scene, listed or not
-    standing_parts: Parts a build must leave as they are
-    scene_order: Rig parts in the order the cog's switches list them
-    place_index / add_part / order_parts: add parts to the roster without
-        moving the parts already in it
-    validate_cache: Clear cache if RIGPARTS or ROOT changed
-    validate_cache_structure: Check if control counts changed
-    validate_cache_joints: Check if cached joints still exist
-    cache_controls_ik: Cache IK controls for a rigname
-    clear_control_cache: Clear all cached controls
-    get_cached_controls_ik: Get cached IK controls
+    Rig parts:
+        active_parts: the parts a build works on
+        excluded_parts: the parts that are left alone
+        include_parts: include excluded parts again
+        is_built: whether a part has a rig in the scene
+        built_parts: every part that has one
+        standing_parts: the built parts that a build leaves alone
+        scene_order: the parts in the order the cog lists them
+        place_index: where a new part goes in a list of parts
+        add_part: add a part to RIGPARTS
+        order_parts: put a list of names in the order of RIGPARTS
+    Last build:
+        validate_cache: catch up with changes to RIGPARTS and ROOT
+        validate_cache_structure: whether the rig's structure changed
+        validate_cache_joints: whether the joints of a part changed
+    IK controls:
+        cache_controls_ik: find and store the IK controls of a part
+        get_cached_controls_ik: the stored IK controls
+        clear_control_cache: forget them
 """
 
 import maya.cmds as cmds
@@ -57,11 +89,9 @@ def active_parts():
     """
     Rig parts the build should act on: RIGPARTS minus RIGPARTS_EXCLUDE.
 
-    Every build phase (cleanup, setup, build, connect) iterates this
-    instead of RIGPARTS, so an excluded part is left exactly as it is -
-    neither torn down nor rebuilt. Excluded names stay in RIGPARTS, so
-    the roster-level questions (is the dashboard warranted, which cog
-    attributes exist, which override conditions are stale) still see them.
+    Every build phase iterates this instead of RIGPARTS, so an excluded part
+    is neither torn down nor rebuilt. Work that concerns the whole roster,
+    such as the attributes on the cog, still reads RIGPARTS.
 
     Falls back to the full RIGPARTS list on a session started before
     active_rigparts existed, since rig_tail_constants is never reloaded.
@@ -88,11 +118,10 @@ def include_parts(rignames):
     """
     Lift the exclusion on the given parts.
 
-    The entry points that name their parts outright (rig_tail_single,
-    rig_tail_selected) must build what was asked for: a stale entry in
-    RIGPARTS_EXCLUDE would otherwise make the build a silent no-op. The
-    roster-wide build (rig_tail_multiple) does not call this - there the
-    exclusion is the user's current choice.
+    For the builds that name their parts (rig_tail_single,
+    rig_tail_selected), which must build what was asked for.
+    rig_tail_multiple does not call this, since the exclusion is the user's
+    choice there.
 
     Arguments:
         rignames (list): Rig part names to include
@@ -292,12 +321,9 @@ def validate_cache_structure(fk=None, ik=None):
     layout, and INDIV_FK adds or removes the per-joint FK controls, so
     reusing the previous nodes down the light path would mix two layouts.
 
-    The BUILD MODE counts as structure too. cleanup_rigname only tears
-    down the modes it is asked to build, so switching FK+IK to FK-only
-    down the light path would leave the previous run's IK curves,
-    clusters and spline handles standing, and the next FK+IK build would
-    meet half an IK system it had not created. Forcing full teardown
-    sends it through cleanup_rig, which runs across BOTH modes.
+    The BUILD MODE counts as structure too. The light path only touches the
+    modes being built, so after a change from FK+IK to FK it would leave the
+    old IK curves, clusters and handles in the scene.
 
     Stored values are refreshed on every call.
 

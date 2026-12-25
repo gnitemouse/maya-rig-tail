@@ -1,37 +1,61 @@
 '''
-rig_tail_layout.py
+# rig_tail_layout.py
 author: Daisy Jane @gnitemouse
 
-Channel-box order for the attributes a build makes.
+Keeps the attributes of the controls in the same channel box order, however
+the rig got its options.
 
-Maya lists dynamic attributes in the order they were made and has no
-command to move one. A build reuses the attributes already on a control, so
-an attribute a later build adds - Stretch on a rig first built with
-Stretchy off, a tail added to the roster, a part dragged up the list - lands
-under everything already there, and stays there.
+This header is a guide to the module. It explains the problem, how the order
+is restored at the end of a build, and what to watch for.
 
-The build makes every attribute it wants on every run (an existing one is
-reused), so the order of those calls is the order a fresh build would
-give. Each call declares its attribute here while a build records
-(recording), and relay, at the end of the build, lays down again the tail
-of any node whose attributes list in another order: from the first one out
-of place to the end, values, keys and connections kept.
+USING IT
 
-A proxy breaks for good when its master is deleted, so the controls that
-proxy a master laid down are laid down too, from that proxy on. A control
-the build did not touch - an excluded part's - cannot be, and the master's
-node then waits, as it is, for a build that touches every proxy of it.
+    rig_tail wraps every build in it:
 
-Attributes the build did not declare keep their places, above any it lays
-down, except the build's own dials (build_dial): one the build did not
-declare belongs to an option turned off since, and sweep deletes it, keys
-and all, as a build from scratch would not have made it.
+        with rt_layout.recording():
+            ...                              # the build
+            rt_layout.sweep(skip=[cog])      # then
+            rt_layout.relay()
+
+    rt_maya.add_attribute_enum and rt_maya.ensure_attr call declare, so an
+    attribute made with them needs nothing more.
+
+WHY IT IS NEEDED
+
+    Maya lists attributes in the order they were made and can't move one. A
+    rebuild keeps the attributes that are there. If Stretchy is turned on
+    later, or a tail is added, the new attributes would end up at the bottom
+    of the channel box.
+
+HOW THE ORDER IS RESTORED
+
+    1. A build asks for every attribute it wants, also those that exist. The
+       order in which it asks is the order a new rig would have, and declare
+       records it.
+    2. sweep deletes the dials of options that are off, with their keys.
+    3. relay compares each control with the record. From the first attribute
+       that is out of place, it deletes the rest and makes them again. The
+       values, keys and connections are kept.
+
+THINGS TO WATCH FOR
+
+    A proxy attribute breaks for good when its master is deleted. relay
+    therefore makes the proxies again together with their master. If a proxy
+    is on a control that this build didn't touch, as on an excluded tail,
+    the master's control is left in its old order.
+
+    Attributes that the build doesn't know, such as your own, stay above the
+    ones that are made again. sweep only deletes names that belong to the
+    build (build_dial). A new dial has to be known there.
 
 Functions:
-    recording: context for one build; declares go nowhere outside it
-    declare: note that the build wants an attribute on a node, in this order
-    sweep: delete the dials of options turned off since the last build
-    relay: lay down again each declared node that lists out of order
+    recording: the context a build runs in
+    declare: record that the build wants an attribute
+    declared: what has been recorded so far
+    build_dial: whether an attribute name belongs to the build
+    sweep: delete the dials of options that are off
+    relay: put the attributes in order
+    is_proxy: whether an attribute is a proxy
 '''
 
 from contextlib import contextmanager
@@ -64,8 +88,8 @@ def recording():
 
 def declare(node, attr):
     '''
-    Note that the build wants attr on node. The first declaration fixes its
-    place; outside a recording this does nothing.
+    Record that the build wants attr on node. The first declaration fixes
+    its place; outside a recording this does nothing.
     '''
     if _declared is None:
         return
@@ -111,11 +135,10 @@ def build_dial(attr):
 
 def sweep(skip=()):
     '''
-    Delete, from every control the build touched, the build's dials it did
-    not declare this time: those of an option turned off since, or the
-    joint-scale dials of joints a chain no longer has. A build from scratch
-    would not make them, and they drive nothing. Their keys go with them.
-    Call at the end of a build, before relay.
+    Delete the build's dials that this build did not declare, from every
+    control it touched: those of an option that is off, or the joint-scale
+    dials of joints that are gone. They drive nothing. Their keys go with
+    them. Call at the end of a build, before relay.
 
     Arguments
         skip (iterable): nodes to leave alone (the cog)

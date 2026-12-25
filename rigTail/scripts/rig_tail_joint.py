@@ -1,24 +1,32 @@
 """
-rig_tail_joint.py
+# rig_tail_joint.py
 author: Daisy Jane @gnitemouse
 
-Joint traversal and joint-specific helpers for Rig Tail.
+Finds the joints of a chain, and labels them with their place along it.
 
-Walks read the scene and never write to it, except set_joint_attributes,
-which stamps the joint_pos label. Joints come back as full DAG paths: a
-scene may legitimately hold two chains with the same joint names (a
-replacement tail built alongside the one it replaces, an imported second
-skeleton), and a short name is only usable while it is unique. Paths also
-let a caller tell those two chains apart, which is the point of allowing
-both. A walk stops where the chain stops being this rig part's, so it
-never crosses a branch point into another part.
+USING IT
+
+        import rig_tail_joint as rt_joint
+        joints = rt_joint.get_joint_chain('BN_L_tail_00_jnt')
+
+THINGS TO WATCH FOR
+
+    The joints come back as full DAG paths. Two chains in a scene can have
+    the same joint names, as when a new tail is made beside the old one.
+
+    A chain ends at its '_ee_' joint, or where the next joint belongs to
+    another rig part. Joints that Tail Setup marked as stray are skipped.
+
+    joint_pos isn't a distance. It is the place on the FK curve where the
+    joint is, from 0 to 1. The variable FK controls use the same measure
+    (see rig_tail_fk).
 
 Functions:
-    get_joint_chain: Get joint chain from start to optional end
-    get_joint_hierarchy: Get joints in DAG order
-    get_joint_position_from_list: Get world positions from joint list
-    is_equal_joint: Compare two joints by transform
-    set_joint_attributes: Label joint positions with custom attribute
+    get_joint_chain: the joints of a chain, base to tip
+    get_joint_hierarchy: every joint under a joint, parents first
+    get_joint_position_from_list: the world positions of some joints
+    is_equal_joint: whether two joints are in the same place and pose
+    set_joint_attributes: label each joint with its joint_pos
 """
 
 import maya.cmds as cmds
@@ -56,11 +64,8 @@ def get_joint_chain(start, end=None):
     while True:
         children = cmds.listRelatives(j, typ='joint', c=True,
                                       fullPath=True) or []
-        # A '_del' joint is one Setup could not attribute to any rig part.
-        # Marking works by taking the name out of the convention, so
-        # _same_rigpart reads it as a hand-named chain and would weld the
-        # discarded joint onto whatever it still hangs under, so a chain
-        # reads one joint too long and is aimed at a joint nothing owns.
+        # A '_del' joint belongs to no rig part. Its name can't be read, so
+        # _same_rigpart would take it for a hand-named joint of this chain.
         # Filtered rather than stopped at, so a real sibling is still found.
         children = [c for c in children if not rt_maya.is_marked_stray(c)]
         if not children:
@@ -70,12 +75,8 @@ def get_joint_chain(start, end=None):
         # every descendant of an '_ee_' joint read as an end joint too.
         if rt_maya.is_end_joint(j):
             return chain
-        # A branch point hands its children to whichever rig part names
-        # them, and children[0] is an arbitrary pick between them. Walking
-        # into one regardless is how 'BN_L_leg_jnt' - a pivot with a rear
-        # wing and a rear eye hanging off it - would report the wing's
-        # joints as part of the leg, and mirror a leg chain with a stray
-        # wing joint welded to its end.
+        # At a branch point children[0] can belong to another rig part, such
+        # as a wing under a leg joint. The chain ends there.
         if not _same_rigpart(chain[-1], j):
             return chain
         chain.append(j)
@@ -88,9 +89,9 @@ def _same_rigpart(parent, child):
     '''
     Whether a child joint belongs to the same rig part as its parent.
 
-    An unreadable name on either side answers True, so a hand-named or
-    half-named chain still walks end to end - only two joints that BOTH
-    parse, to different rig parts, part company.
+    A name that can't be read answers True, so a hand-named chain is still
+    walked to its end. Only two joints that BOTH name a rig part, and not
+    the same one, are separated.
 
     Arguments:
         parent (str): the joint already in the chain
@@ -191,19 +192,10 @@ def set_joint_attributes(joints):
     base to 1 at the tip.
 
     The value is the joint's normalised Greville abscissa on the FK curve,
-    not a distance. The FK curve carries one CV per joint, so joint j's
-    Greville fraction is the parameter fraction that lands on joint j, and
-    the variable-FK controls are placed by feeding this same number to a
-    pointOnCurveInfo (rig_tail_fk.set_curveinfo_fk). Control and joints
-    therefore share one metric. The degree is clamped as
-    rig_tail_curve.create_curve clamps it, so a short chain cannot make the
-    two disagree.
-
-    Two consequences:
-    - joint_pos is a fraction of JOINT COUNT, not of tail length, which is
-      what makes falloff_rotation's num_joints setRange self-consistent.
-    - the animator-facing `position` dial stays in tail-length units; a
-      remapValue converts it into this space. See set_curveinfo_fk.
+    not a distance: the parameter fraction that lands on that joint. The
+    variable-FK controls are placed with the same measure. The animator's
+    `position` dial is in tail-length units, and a remapValue converts it.
+    See rig_tail_fk.set_curveinfo_fk.
 
     Arguments:
         joints (list): List of joint names

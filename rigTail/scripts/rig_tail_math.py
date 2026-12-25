@@ -1,34 +1,49 @@
 """
-rig_tail_math.py
+# rig_tail_math.py
 author: Daisy Jane @gnitemouse
 
-Math helpers for Rig Tail.
+Math for curves, distances, vectors and orientations.
 
-Two groups. The B-spline evaluators reproduce, off-scene, the curve
-rig_tail_curve.create_curve builds (clamped, uniform, one CV per joint),
-so a rest reference can be computed without reading a live curve. The
-scene queries read node positions and orientations and write nothing.
-Degree is clamped everywhere the way create_curve clamps it, so a short
-chain cannot make the two disagree.
+USING IT
+
+        import rig_tail_math as rt_math
+        rt_math.length_fractions(points)     # 0 to 1 along a chain
+        rt_math.get_local_orientation(joints)   # '+x': the aim of a chain
+
+THINGS TO WATCH FOR
+
+    The curve functions work out the same curve that
+    rig_tail_curve.create_curve makes, without the scene. A rest shape can
+    therefore be found while the rig is posed. If create_curve changes, they
+    have to change too.
+
+    The functions that take nodes read the scene and never change it.
 
 Functions:
-    linspace: Generate evenly spaced values
-    cumulative_lengths / length_fractions: distance along a point chain
-    nearest_index: index of the entry closest to a target value
-    transform_vector: transform a displacement by a matrix (3x3 only)
-    invert_matrix: inverse of a 16-float matrix
-    greville_fractions: normalised Greville abscissae of a clamped curve
-    clamp_degree / clamped_uniform_knots: the curve create_curve builds
-    bspline_point: evaluate a clamped uniform B-spline off-scene
-    bspline_arclength_table / bspline_at_arclength: arclength along one
-    get_axis_orientation: Guess axis from position bounding box
-    get_local_orientation: Determine chain direction from joint orientations
-    get_local_pos: Get local position
-    get_world_pos: Get world position
-    get_local_vec_to_worldspace: Transform local vector to worldspace
-    get_local_vec: Get normalized vector between two nodes
-    get_vec_length: Get distance between two nodes
-    axis_vector_colinearity: Find which local axis aligns with vector
+    Numbers and points:
+        linspace: evenly spaced values
+        cumulative_lengths: the distance along a chain, at each point
+        length_fractions: the same, from 0 to 1
+        nearest_index: the index of the closest value
+    Curves:
+        clamp_degree: the degree that create_curve uses
+        clamped_uniform_knots: the knots of its curve
+        greville_fractions: where each CV is on the curve, from 0 to 1
+        bspline_point: a point on the curve
+        bspline_arclength_table: points along the curve, with distances
+        bspline_at_arclength: the point at a distance along it
+    Vectors and matrices:
+        transform_vector: turn a displacement by a matrix
+        invert_matrix: the inverse of a matrix
+        axis_vector_colinearity: the local axis closest to a vector
+    Nodes:
+        get_world_pos: the world position of a node
+        get_local_pos: its local position
+        get_vec_length: the distance between two nodes
+        get_local_vec: the direction from one node to another
+        get_local_vec_to_worldspace: a local axis in world space
+        get_axis_orientation: the world axis that some nodes run along
+        get_local_orientation: the local axis that a chain runs along
 """
 
 import bisect
@@ -119,25 +134,18 @@ def greville_fractions(num, degree=3):
     """
     Normalised Greville abscissae for a clamped uniform NURBS curve.
 
-    A CV does not sit at one parameter - it influences a stretch of curve.
-    The Greville abscissa is the one parameter that is most a given CV's
-    own: where its basis function peaks. For CV j of a degree-d curve it is
-    the mean of the d knots following knot j.
+    A CV influences a stretch of curve. Its Greville abscissa is the
+    parameter that belongs to it most: for CV j of a degree-d curve, the
+    mean of the d knots following knot j.
 
-    This is the metric that makes a control's DRAWN position agree with the
-    joints it actually rotates. The FK curve carries one CV per joint, so
-    feeding a joint's Greville fraction to a pointOnCurveInfo (with
-    turnOnPercentage on, so a fraction of the PARAMETER range) lands on that
-    joint without a lookup table. The first two joints sit furthest off,
-    where a long first bone meets a clamped start knot, and no control is
-    placed near them.
+    The FK curve has one CV per joint, so a joint's Greville fraction, given
+    to a pointOnCurveInfo with turnOnPercentage on, lands close to that
+    joint. The first two joints are furthest off.
 
-    Computed analytically rather than by closest-point query. It is exact
-    for the curve create_curve builds and strictly increasing by
-    construction, and joint_pos MUST be monotonic or falloff_rotation's ramp
-    hands one control's rotation to two separate stretches of tail. A
-    closest-point query is more accurate at the first joints but carries no
-    such guarantee.
+    Not a closest-point query, which would be more accurate at the first
+    joints but might not increase from joint to joint. joint_pos MUST
+    increase, or falloff_rotation would give one control's rotation to two
+    separate stretches of tail.
 
     Arguments:
         num (int): Number of CVs
@@ -198,10 +206,9 @@ def transform_vector(vec, matrix):
     """
     Transform a DISPLACEMENT by a matrix: the 3x3 part only, no translation.
 
-    Maya matrices are row-major and vectors multiply on the left (v * M),
-    which is the convention pointMatrixMult uses in vectorMultiply mode - so
-    a value baked with this comes back out of that node unchanged when the
-    matrix is the inverse of the one used here.
+    Maya matrices are row-major and vectors multiply on the left (v * M).
+    pointMatrixMult in vectorMultiply mode does the same, so it undoes a
+    value baked here with the inverse matrix.
 
     Arguments:
         vec (list): [x, y, z] displacement
@@ -235,9 +242,8 @@ def bspline_point(cvs, u, degree=3):
     """
     Evaluate a clamped uniform B-spline at parameter u, by de Boor.
 
-    Answers where the low-CV IK driver curve sits at a given parameter
-    without reading the scene, which is what lets the figure serve as a rest
-    reference on a rebuild over a posed rig.
+    Doesn't read the scene, so it gives the rest shape of the IK driver
+    curve while the rig is posed.
 
     Arguments:
         cvs (list): CV positions, each an [x, y, z]
@@ -275,9 +281,8 @@ def bspline_arclength_table(cvs, degree=3, samples=0):
     """
     Sample a clamped uniform B-spline and accumulate arclength along it.
 
-    Measures a B-spline specifically. An interpolating curve's arclength
-    table runs through its points and cannot describe this one, so the two
-    kinds of curve each need their own.
+    For B-splines only. A curve that passes through its points needs another
+    table.
 
     Arguments:
         cvs (list): CV positions, each an [x, y, z]
@@ -310,10 +315,9 @@ def bspline_at_arclength(points, cumulative, target):
     """
     Point at a given arclength along a sampled curve.
 
-    Interpolates INSIDE the sample interval rather than snapping to the
-    nearest sample. Snapping quantises the result to the table spacing,
-    which is enough to stop solver_curve_cvs' iteration converging: it ends
-    up chasing the quantisation instead of the shape.
+    Interpolates INSIDE the sample interval. Snapping to the nearest sample
+    would be too coarse for solver_curve_cvs, whose passes would then not
+    converge.
 
     Clamps to the curve's end when target runs past it.
 
@@ -382,16 +386,12 @@ def get_local_orientation(nodes, tol=1e-5):
     """
     Determine which local axis of the first node the chain extends along.
 
-    Compares the first node against the nearest following node that is
-    actually offset from it, rather than against nodes[1] unconditionally:
-    joint chains often stack several joints on the same point (a driven
-    chain evaluates to its rest pose, an unbuilt chain may sit entirely at
-    its root), and a zero-length vector cannot name an axis.
+    Compares the first node with the nearest following node that is not in
+    the same place, since a chain can have several joints on one point.
 
-    Returns None rather than guessing when no node in the list is offset
-    from the first. Callers must treat that as "this chain has no
-    direction" - falling back to a default axis there silently orients the
-    whole rig component off a made-up value.
+    Returns None when every node is in the same place. Callers must not fall
+    back to a default axis then, which would orient the whole rig part
+    wrongly without an error.
 
     Arguments:
         nodes (list): List of objects (minimum 2)

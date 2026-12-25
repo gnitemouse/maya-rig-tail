@@ -139,6 +139,7 @@ logger = logger_setup(__name__)
 _CONTROL_CACHE = {}
 
 def cache_controls_ik(rigname):
+    '''Store the IK controls of a part.'''
     if rigname not in _CONTROL_CACHE:
         _CONTROL_CACHE[rigname] = rt_control.get_controls_ik(rigname)
     return _CONTROL_CACHE[rigname]
@@ -148,6 +149,7 @@ def clear_control_cache():
     _CONTROL_CACHE.clear()
 
 def get_cached_controls_ik(rigname):
+    '''The stored IK controls.'''
     return cache_controls_ik(rigname)
 
 
@@ -360,6 +362,7 @@ def enforce_attr_order(node, wanted):
 
 
 def connect_root(fk, ik):
+    '''Parent the root and add its attributes.'''
     root_ctrl = rt_naming.fstr('', rt_constants.ROOT_CTRL)
     geometry_grp = rt_naming.fstr('', rt_constants.GEOMETRY_GRP)
     control_grp = rt_naming.fstr('', rt_constants.CONTROL_GRP)
@@ -549,6 +552,7 @@ def connect_fk(rigname, fk, ik):
         add_proxy_attributes_to_controls(rigname, fk_ctrl, rt_constants.TYPE_FK)
 
 def connect_spline_fk(rigname):
+    '''Parent the FK curve.'''
     curve_fk = rt_naming.fstr(rigname, rt_constants.CURVE, rt_constants.TYPE_FK)
     spline_grp_fk = rt_naming.fstr(rigname, rt_constants.SPLINE_GRP, rt_constants.TYPE_FK)
     rt_maya.parent_to(curve_fk, spline_grp_fk)
@@ -557,6 +561,7 @@ def connect_spline_fk(rigname):
 # CONNECT IK ===========================================================
 
 def connect_ik(rigname, fk, ik):
+    '''Connect the IK side of a part.'''
     if not ik:
         return
     logger.debug(f'{rigname}: Connect IK')
@@ -592,6 +597,7 @@ def connect_ik(rigname, fk, ik):
             add_switch_proxies_to_control(rigname, upvec)
 
 def connect_spline_ik(rigname):
+    '''Parent the spline handle, curves and controls.'''
     ik_controls, ik_ctrlgrps = get_cached_controls_ik(rigname)
     logger.trace(f'ik_controls {ik_controls} ik_ctrlgrps {ik_ctrlgrps}')
 
@@ -670,6 +676,7 @@ def connect_twist_roll_ik(rigname, spline_handle):
 # CONNECT EFFECTS =====================================================
 
 def connect_effects(rigname, fk, ik):
+    '''Connect the stretch, if it is on.'''
     logger.debug(f'{rigname}: Connect animation effects')
 
     if rt_constants.EFFECTS['stretchy']:
@@ -706,6 +713,7 @@ def connect_stretch(rigname, fk, ik):
 # ATTRIBUTES ===========================================================
 
 def add_ikfk_attributes_to_basectrl(rigname, basectrl):
+    '''Add a proxy of the switch.'''
     cog_ctrl = rt_naming.fstr('', rt_constants.COG_CTRL)
     ikfk_switch = rt_naming.fstr(rigname, rt_constants.IKFK)
     rt_maya.add_attribute_enum(basectrl, rt_constants.IKFK_DIVIDER[0], rt_constants.IKFK_DIVIDER[1], rt_constants.IKFK_DIVIDER[2])
@@ -729,6 +737,7 @@ def add_twist_attributes_to_basectrl(rigname, basectrl, fk, ik):
         rt_maya.ensure_attr(basectrl, attr, at='float', k=1, dv=0)
 
 def add_attributes_ikfk_switch(control, fk, ik):
+    '''Add the switches to the cog.'''
     # The autorigger leaves its own empty switch divider on the cog
     # (ln 'ikfkDivider', labeled TAIL IKFK); ours takes over that label,
     # so drop the stale one rather than showing two dividers
@@ -801,6 +810,7 @@ def add_switch_proxies_to_control(rigname, control):
                            pxy=f'{cog_ctrl}.{ikfk_switch}')
 
 def add_proxy_attributes_to_controls(rigname, control, typ):
+    '''Add the dial proxies.'''
     basectrl = rt_naming.fstr(rigname, rt_constants.BASECTRL)
 
     add_switch_proxies_to_control(rigname, control)
@@ -823,6 +833,7 @@ def add_proxy_attributes_to_controls(rigname, control, typ):
 # CONSTRAINTS ==========================================================
 
 def constrain_spline_controls(rigname, typ=rt_constants.TYPE_IK):
+    '''Constrain each cluster to every mode.'''
     logger.trace(f"{rigname}: Constrain clusters to spline controls")
     ik_controls, ik_ctrlgrps = get_cached_controls_ik(rigname)
 
@@ -908,6 +919,7 @@ def weight_mid_to_its_place(constraint, bot, top, mid_grp):
 # IKFK MODE SWITCH =====================================================
 
 def setup_switch_fk(rigname, fkroot_grp, fkjnt_grp):
+    '''Key the FK side on the switch.'''
     # ikfk_driver: the tail's own switch on the cog
     ikfk_attr = rt_ctrlall.ikfk_driver(rigname)
     fk_mode = rt_constants.ikfk_fk_mode_index()
@@ -921,6 +933,7 @@ def setup_switch_fk(rigname, fkroot_grp, fkjnt_grp):
         rt_maya.sdk(ikfk_attr, f'{fkjnt_grp}.visibility', dv=mode, v=v)
 
 def setup_switch_ik(rigname, ikjnt_grp, spline_constraints):
+    '''Key the IK side on the switch.'''
     ik_controls, ik_ctrlgrps = get_cached_controls_ik(rigname)
     ikfk_attr = rt_ctrlall.ikfk_driver(rigname)
     fk_mode = rt_constants.ikfk_fk_mode_index()
@@ -952,6 +965,7 @@ def setup_switch_ik(rigname, ikjnt_grp, spline_constraints):
         rt_maya.sdk(ikfk_attr, f'{ikjnt_grp}.visibility', dv=mode, v=v)
 
 def setup_switch_upvec(rigname, typ=rt_constants.TYPE_IK):
+    '''Key the up-vector controls on the switch.'''
     logger.trace(f"{rigname}: Space switching for upvec")
     ik_controls, ik_ctrlgrps = get_cached_controls_ik(rigname)
     ikfk_attr = rt_ctrlall.ikfk_driver(rigname)

@@ -2,33 +2,42 @@
 # logger_config.py
 author: Daisy Jane @gnitemouse
 
-Shared logging setup for Rig Tail.
+Sets up logging for every module, and stops a build that can't go on.
 
-Every module calls logger_setup(__name__) and gets a child of one shared
-'rig_tail' logger, so verbosity is set in one place and can be narrowed
-to a single module:
+USING IT
 
-    from logger_config import set_level, TRACE
-    set_level(logging.WARNING)             # quiet whole build
-    set_level(TRACE, 'rig_tail_fk')        # everything from one module
+        from logger_config import logger_setup, abort_build
+        logger = logger_setup(__name__)
+        logger.info('...')
 
-Levels, from least to most detail:
+    To see more or less in the Script Editor:
 
-    WARNING  something is wrong; the build continues but may be suspect
-    INFO     phase headers and per-rig-part progress
-    DEBUG    routine build steps (curves, controls, stretch)
-    TRACE    per-node detail (arguments, joint chains, node names)
+        from logger_config import set_level, reset_levels, TRACE
+        set_level(logging.WARNING)             # only problems
+        set_level(TRACE, 'rig_tail_fk')        # everything from one module
+        reset_levels()                         # one level for all again
 
-Severity does not control flow. A message says how bad something is; it
-never decides whether the build stops. Code that cannot meaningfully
-continue calls abort_build(), which reports and then raises
-RigTailBuildError for a caller to catch.
+THE LEVELS
 
-This split matters because the two are independent: 'geometry override
-is locked, skipping' is severe but recoverable, while a rig part with no
-usable joint chain is fatal however quietly it is phrased. Wiring an
-exit into the log handler forces one to stand in for the other, and
-makes every diagnostic message a potential build-killer.
+    WARNING  something is wrong, and the build goes on
+    INFO     the phases of a build, and each rig part
+    DEBUG    the steps of a phase
+    TRACE    single nodes and values
+
+THINGS TO WATCH FOR
+
+    Logging a message never stops a build, however bad it is. If the build
+    can't go on, call abort_build. It logs the message and raises
+    RigTailBuildError, which the caller can catch.
+
+    TRACE is a level of this module. Use logger.trace.
+
+Functions:
+    logger_setup: a module's logger
+    set_level: change how much is logged, for all modules or one
+    reset_levels: remove the levels of single modules
+    abort_build: log a message and stop the build
+    RigTailBuildError: the error that abort_build raises
 """
 
 import logging
@@ -47,10 +56,8 @@ class RigTailBuildError(RuntimeError):
     """
     The build cannot continue.
 
-    Deliberately a normal exception rather than SystemExit: SystemExit
-    derives from BaseException, so it slips past 'except Exception' and
-    skips caller cleanup, and Maya's interpreter handles it
-    inconsistently. This can be caught and reported to the user.
+    Not a SystemExit, which 'except Exception' doesn't catch, so the
+    caller's cleanup would be skipped.
     """
 
 

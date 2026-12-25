@@ -1,35 +1,65 @@
 """
-rig_tail_naming.py
+# rig_tail_naming.py
 author: Daisy Jane @gnitemouse
 
-Naming templates and helpers for Rig Tail.
+Makes node names from the naming templates, and reads them back.
 
-The single authority on what a node is called. Every name the toolkit
-writes is built through fstr from a template in rig_tail_constants, and
-every name it reads back is parsed by the regex compiled from that same
-template, so a template change moves both sides together. Nothing here
-touches the scene; these are string operations on names the caller
-supplies.
+This header is a guide to the module. It explains the templates, what counts
+as a match when a name is read, and what to watch for.
 
-Parsing is deliberately narrow. A TYPE prefix is always required, so
-genuinely hand-named chains are never swept into the convention; the
-index token is optional in both strict and lenient mode, and a caller
-needing a real index tests for one with get_index_from_name.
+USING IT
+
+        import rig_tail_naming as rt_naming
+        rt_naming.fstr('L_tail', rt_constants.JOINT, 'BN', 3)
+                                                 # 'BN_L_tail_03_jnt'
+        rt_naming.get_rigname('BN_L_tail_03_jnt', rt_constants.JOINT)
+                                                 # 'L_tail'
+
+HOW IT WORKS
+
+    The templates are in rig_tail_constants, for example
+    '{TYPE}_{rigname}_{NN}_{JNT}'. fstr fills one in.
+    compile_template_to_regex turns the same template into a pattern, which
+    get_rigname uses to read a name. A changed template therefore changes
+    both.
+
+    When a name is read:
+
+        the type (BN, FK, IK) always has to be there
+        the number can be missing, as in 'BN_L_leg_jnt'
+        the label (jnt) can be missing only with lenient=True
+
+THINGS TO WATCH FOR
+
+    Always make a name with fstr. A name that is written out in the code
+    breaks when somebody changes the templates.
+
+    These functions work on names, not on the scene, except rename_shapes.
+    They take a full path as well and look only at its last part.
+
+    For geometry, compare whole names (name_matches_rigname and
+    name_contains_rigname_terms). 'R_tail_geo' has 'tail' in it but doesn't
+    belong to the rig part 'tail'.
 
 Functions:
-    fstr: Evaluate fstring template for naming convention
-    get_rigname: Extract rigname from node using template
-    part_owner: Lookup from a node name to the rig part it belongs to
-    compile_template_to_regex: Compile naming template to regex
-    parse_placeholder: Parse placeholder content from template
-    get_index_from_name: Extract numerical index from node name
-    replace_index_in_name: Rewrite a name's index token, keeping the name
-    find_mirror_pairs: Pair rig parts into (source, target) by side prefix
-    mirror_partner: The part a rig part mirrors from, or None
-    strip_group_suffix: Strip trailing group label from a name
-    titlecase: Convert text to title case
-    name_contains_rigname_terms: Check if name matches rigname terms
-    rename_shapes: Rename shape nodes to match transform
+    Templates:
+        fstr: make a name from a template
+        get_rigname: the rig part in a node's name, or None
+        part_owner: a function that finds the rig part of a node
+        compile_template_to_regex: a pattern that matches a template
+        parse_placeholder: the parts of one placeholder
+    Numbers:
+        get_index_from_name: the number in a name
+        replace_index_in_name: change the number in a name
+    Rig parts:
+        find_mirror_pairs: pair rig parts by L_ and R_
+        mirror_partner: the rig part that this one is mirrored from
+        name_matches_rigname: whether a name is just the rig part name
+        name_contains_rigname_terms: whether it is that plus 'geo'
+    Text:
+        strip_group_suffix: remove the group label from a name
+        titlecase: text with capital letters
+        rename_shapes: name shape nodes after their transform
 """
 
 import maya.cmds as cmds
@@ -39,13 +69,9 @@ import re
 
 logger = logger_setup(__name__)
 
-# Compiled f-string per naming template. fstr is the most-called function
-# in the build (every node name, in every phase, goes through it) and
-# eval() on a string re-parses and re-compiles the template on every call.
-# Compiling a given source string is deterministic, so only the code
-# object is cached; the evaluation itself still runs per call and still
-# sees the caller's live values. Bounded by the number of templates in
-# rig_tail_constants, so it needs no eviction.
+# Compiled f-string per naming template. Every node name goes through fstr,
+# and eval() on a string would compile the template on every call. Only the
+# code object is cached; the evaluation still sees the caller's values.
 _TEMPLATE_CODE = {}
 
 # The index token in a node's own name: digits, or the 'ee' end-joint
@@ -130,11 +156,8 @@ def get_rigname(node, template, lenient=False):
     The rigname a node's name resolves to under a naming template, or
     None when it does not follow the convention.
 
-    A DAG path is reduced to its leaf first: the template describes a node's
-    OWN name, and the pattern is anchored at both ends, so a full path such
-    as '|squid|skeleton|BN_L_tail3_00_jnt' would match nothing and silently
-    report no rigname. Callers that carry full paths (joint chains do, so
-    duplicate short names stay usable) rely on this.
+    A DAG path is reduced to its leaf first, since the template describes a
+    node's OWN name. Joint chains are passed around as full paths.
 
     Example:
         jnt = 'FK_L_tail3_00_jnt'
@@ -203,12 +226,9 @@ def compile_template_to_regex(template, lenient=False):
     resolve to their exact values; only {rigname} is captured.
 
     The index token is OPTIONAL, along with the separator in front of it,
-    because a one-joint chain is commonly authored unnumbered and
-    'BN_L_leg_jnt' is plainly rig part 'L_leg'. A present index still
-    wins, since {rigname} is non-greedy: 'BN_L_tail3_00_jnt' reads as
-    'L_tail3' index 00, never 'L_tail3_00'. The TYPE prefix and, in strict
-    mode, the type label still bracket the capture, so this does not
-    widen the match to arbitrary node names.
+    because a chain of one joint often has no number ('BN_L_leg_jnt').
+    {rigname} is non-greedy, so 'BN_L_tail3_00_jnt' still reads as 'L_tail3'
+    index 00, never 'L_tail3_00'.
 
     Arguments:
         template (str): Naming template with placeholders
@@ -216,13 +236,10 @@ def compile_template_to_regex(template, lenient=False):
             anything resolving to a plain rt_constants string) optional,
             along with the separator in front of them.
 
-            A half-named chain is the common case this exists for:
-            'BN_C_fintail_1' is plainly rig part 'C_fintail' joint 1, but
-            the strict pattern rejects it for want of a '_jnt', and a tool
-            that cannot read it cannot conform it either. The TYPE stays
-            REQUIRED, which is what keeps the leniency narrow:
-            'tentacle_bone_01' still does not match, so genuinely
-            hand-named chains are not swept into the convention.
+            This is for half-named chains: 'BN_C_fintail_1' is rig part
+            'C_fintail' joint 1, though it has no '_jnt'. The TYPE stays
+            REQUIRED, so a hand-named 'tentacle_bone_01' still does not
+            match.
 
     Return:
         re.Pattern: Compiled regex pattern
@@ -385,9 +402,8 @@ def get_index_from_name(node, first=False, underscore=True):
     """
     Extract a numerical index (int) from a node name.
 
-    A DAG path is reduced to its leaf first: the index belongs to the node's
-    own name, and reading it off the path would let an ancestor's index
-    stand in for a joint that has none of its own.
+    A DAG path is reduced to its leaf first, so a joint without an index
+    doesn't get one from a parent's name.
 
     Arguments:
         node (str): Node name or DAG path
@@ -427,11 +443,9 @@ def replace_index_in_name(node, index, underscore=True):
     Rewrite a name's own numeric index token to `index`, keeping the rest of
     the name exactly as it is.
 
-    The inverse of get_index_from_name, sharing its pattern so the token
-    read is the token written. This is what keeps indices incrementing
-    down a chain whose joint names do NOT follow the configured template:
-    the artist's naming is theirs to keep, but the numbering still has to
-    run in order.
+    The inverse of get_index_from_name, with the same pattern. It numbers
+    the joints of a chain whose names do NOT follow the template, and keeps
+    the artist's naming.
 
     The LAST numeric token is the one rewritten, matching
     get_index_from_name's default. An existing 'ee' token is not an index
@@ -516,16 +530,13 @@ def find_mirror_pairs(rigparts):
 
     A pair exists when both an 'L_<base>' and an 'R_<base>' rig part are
     present (prefix match is case-insensitive; the base must be identical).
-    The source side is rt_constants.MIRROR_SOURCE_SIDE (default 'R'); the
-    other side is the target that gets overwritten. Center and unpaired
-    parts are ignored - a lone source side names a target that RIGPARTS
-    does not list, which is rig_tail_setup._implied_mirror_pairs' business
-    and only Mirror Joints can act on, so it is not a pair until that has
-    built the chain.
+    The source side is rt_constants.MIRROR_SOURCE_SIDE; the other side is
+    the target that gets overwritten. Center and unpaired parts are ignored.
+    A lone source side becomes a pair once Mirror Joints has built its
+    target (rig_tail_setup._implied_mirror_pairs).
 
-    Lives here rather than in rig_tail_setup because the build needs it
-    too (rig_tail_mirror), and rig_tail_setup.py is an optional install a
-    Builder-only setup leaves off disk. rig_tail_setup re-exports the name.
+    Here and not in rig_tail_setup because the build needs it too
+    (rig_tail_mirror), and an install can leave out rig_tail_setup.py.
 
     Arguments:
         rigparts (list): RIGPARTS names.

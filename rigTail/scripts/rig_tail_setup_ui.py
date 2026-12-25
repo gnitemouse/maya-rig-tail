@@ -925,6 +925,7 @@ class RigTailSetupUI(QtWidgets.QDialog):
 
 
 def get_maya_window():
+    '''Maya's main window, for parenting.'''
     ptr = omui.MQtUtil.mainWindow()
     return wrapInstance(int(ptr), QtWidgets.QWidget)
 

@@ -1063,9 +1063,11 @@ def numbered_control_groups(rigname, template, typ=rt_constants.TYPE_IK):
     return ctrlgrps
 
 def ik_control_groups(rigname, typ=rt_constants.TYPE_IK):
+    '''The groups of the IK set.'''
     return numbered_control_groups(rigname, rt_constants.SPLINE_IK_CTRL, typ)
 
 def float_control_groups(rigname, typ=rt_constants.TYPE_IK):
+    '''The groups of the Float set.'''
     return numbered_control_groups(rigname, rt_constants.SPLINE_FLOAT_CTRL, typ)
 
 def spline_control_groups(rigname, typ=rt_constants.TYPE_IK):

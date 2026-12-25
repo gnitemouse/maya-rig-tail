@@ -1,32 +1,29 @@
 '''
-rig_tail_qt.py
+# rig_tail_qt.py
 author: Daisy Jane @gnitemouse
 
-Qt binding for the tool windows, resolved once for the running Maya.
+Gives the windows the Qt that comes with the running Maya.
 
-Maya moved from Qt5 to Qt6 in 2025, and the Python binding moved with it:
+USING IT
 
-    Maya   Qt       binding              Python
-    2024   5.15.2   PySide2/shiboken2    3.10.8
-    2025   6.5.3    PySide6/shiboken6    3.11.4
-    2026   6.5.3    PySide6/shiboken6    3.11.4
-    2027   6.8.3    PySide6/shiboken6    3.13.9
+        from rig_tail_qt import QtWidgets, QtCore, QtGui, wrapInstance
 
-No Maya ships both, so importing one and falling back to the other lands
-on whichever is present. PySide6 is tried first: a studio that pip-installs
-PySide2 alongside a Qt6 Maya would otherwise bind a Qt5 wrapper over a Qt6
-runtime, which crashes rather than raising ImportError.
+    Import from here and never from PySide directly. Maya 2024 has PySide2,
+    and later versions have PySide6. No Maya has both.
 
-The windows only use QtWidgets, QtCore.Qt, QtGui's palette and wrapInstance,
-and every name
-among them is spelled the same in both bindings (PySide6 keeps the short
-enum form, Qt.AlignCenter, alongside the qualified one), so importing from
-here needs no other change at the call site.
+THINGS TO WATCH FOR
+
+    PySide6 is tried first. If someone has installed PySide2 into a Maya
+    with Qt6, importing it would crash Maya and not raise an ImportError.
+
+    The windows only use names that are the same in both. Check a Qt class
+    before you use it: QAction, for one, is in QtWidgets in Qt5 and in QtGui
+    in Qt6. The short enum names, such as Qt.AlignCenter, work in both.
 
 Names:
-    QtWidgets, QtCore, QtGui: the binding's modules
-    wrapInstance: shiboken's pointer wrapper, for parenting to Maya
-    QT_BINDING: 'PySide6' or 'PySide2', for logging and error messages
+    QtWidgets, QtCore, QtGui: the modules of the binding
+    wrapInstance: turns a Maya window pointer into a Qt widget
+    QT_BINDING: 'PySide6' or 'PySide2'
 '''
 
 __all__ = ['QtWidgets', 'QtCore', 'QtGui', 'wrapInstance', 'QT_BINDING']

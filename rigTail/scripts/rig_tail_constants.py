@@ -2,23 +2,60 @@
 # rig_tail_constants.py
 author: Daisy Jane @gnitemouse
 
-User variables and constants for Rig Tail.
+Every setting of the toolkit, in one place.
 
-The single home for every user-editable value: rig parts, build options,
-naming templates (type labels, controls/joints, groups, curves/clusters,
-spline, ikfk attributes) and control constants. It imports no other
-rig_tail module, so every other module can read it. The tool windows edit
-these globals in place, and save_config/load_config round-trip them
-through a JSON config file so setups can be exported and shared.
+This header is a guide to the module. It explains how settings are read,
+changed and saved, and what to do when you add one. For what each setting
+does, see Settings in rig_tail_documentation.md and the comments below.
 
-This module also carries the session caches the build writes back to
-(JOINTS_BN, LAST_BUILD and the rest), which is why a value read here is
-current state rather than a fixed setting.
+USING IT
 
-Some values are derived from others: IKFK_SWITCH embeds the enum string
-joined from IKFK_MODES, for one. After editing globals directly, call
-rebuild_derived() to bring those back in step; load_config does it
-already.
+        import rig_tail_constants as rt_constants
+        rt_constants.RIGPARTS = ['L_tail', 'R_tail']
+        rt_constants.NUM_CTRL_IK = 7
+        rt_constants.save_config('C:/shows/squid.json')
+        rt_constants.load_config('C:/shows/squid.json')
+
+    The windows change the same values.
+
+WHAT IS IN HERE
+
+    Settings     rig parts, build and setup options, control counts and
+                 sizes, naming templates. save_config writes them to a file.
+    Derived      values made from others, such as IKFK_SWITCH from
+                 IKFK_MODES. Call rebuild_derived after changing one of
+                 those by hand. load_config does it for you.
+    Session      the joints that were found and the last build (JOINTS_BN,
+                 LAST_BUILD). The build writes these, and they aren't saved.
+
+ADDING TO IT
+
+    A new setting: add it below with a comment. Add it to
+    get_user_editable_config as well, or it won't be saved.
+
+THINGS TO WATCH FOR
+
+    Read a setting as rt_constants.NAME at the moment you need it. With
+    'from rig_tail_constants import NAME' you keep the old value.
+
+    The shelf buttons reload every module but this one, so that unsaved
+    settings aren't lost. A change to this file needs Tail Reload or a new
+    session. Keep logic that is often changed in other modules.
+
+    This module imports no other rig_tail module, so all of them can import
+    it.
+
+Functions:
+    active_rigparts: RIGPARTS without the excluded parts
+    effects_enabled: whether any animation effect is on
+    ikfk_mode_index: the index of a mode, by name
+    ikfk_fk_mode_index: the index of the FK mode
+    ikfk_default_index: the mode a new rig starts in
+    update_ikfk_modes: the modes that the build options allow
+    rebuild_derived: update the values that are made from others
+    get_user_editable_config: the settings that are saved, as a dict
+    save_config: write the settings to a file
+    load_config: read the settings from a file
 '''
 
 # CACHE ================================================================
@@ -51,20 +88,12 @@ RIGPARTS = ['L_fintail', 'R_fintail', 'C_fintail',
     'L_tail3', 'L_tail2', 'L_tail1', 'C_tail',
     'R_tail1', 'R_tail2', 'R_tail3']
 
-# Rig parts held back from BOTH the Setup phase and the build. Names listed
-# here stay in RIGPARTS - they are still part of the rig roster, still
-# renameable, and still resolve for L/R pairing - they are just left alone:
-# Setup skips their orient/mirror steps and leaves their geometry bound, and
-# the build neither tears their rig down nor rebuilds it. Move parts between
-# Include and Exclude in the 'Edit Rig Parts' editor.
+# Rig parts that BOTH Tail Setup and the build leave alone. The names stay in
+# RIGPARTS: they can be renamed and still count for L/R pairs, and the cog
+# keeps an IKFK switch and an Inherit flag for them.
 #
-# Roster-level work still covers every part, excluded or not: the cog keeps
-# an IKFK switch and a dashboard override flag per tail, and cleanup only
-# treats a dashboard node as stale when its part is neither listed nor built.
-#
-# The entry points that name their parts outright (rig_tail_single,
-# rig_tail_selected) lift the exclusion on what they were asked to build,
-# so an explicit request is never a silent no-op.
+# rig_tail_single and rig_tail_selected build the parts they are given, and
+# include them again if they were excluded.
 RIGPARTS_EXCLUDE = []
 
 # Root Name
@@ -90,66 +119,36 @@ SPACES_EXTRA = []
 FORCE_REBUILD = False
 
 # SKIN =================================================================
-# Two independent questions about the geometry, in the order they are
-# asked: does this tool touch the skinning at all, and if it does, what
-# happens to the weights already painted on it.
+# BIND_GEOMETRY: bind the geometry named after each rig part to that part's
+# BN joints. Off means that neither the build nor Setup touches a
+# skinCluster, so geometry is neither bound nor unbound.
 #
-# BIND_GEOMETRY - bind geometry named after each rig part to that part's
-# BN joints (a plain closest-distance bind). Off means the tool never
-# touches a skinCluster: it does not bind, and it does not unbind either -
-# neither in the build nor in Setup - so a mesh someone else owns, a mesh
-# driven by wraps or blendshapes, and a model that is not final yet all
-# come through a build exactly as they went in. The rig still builds and
-# still drives its joints; only the geometry is left alone.
-#
-# KEEP_WEIGHTS - what happens when the tool WOULD unbind. On:
-#   - Setup does NOT unbind before re-orienting. It re-baselines instead,
-#     writing each moved joint's new world matrix into the skinCluster's
-#     bindPreMatrix so the new pose becomes the rest pose (weights kept).
-#   - A rebuild does NOT unbind, and binding a mesh that is already
-#     skinned adds any missing rig joints as influences at weight 0
-#     instead of deleting the cluster. New influences start weightless, so
-#     paint them in - the mesh will not follow the tail until you do. This
-#     is why a joint count change deserves a look: the mesh keeps
-#     following the joints it was painted to and the new ones do nothing.
-# Off is the old rebind-clean behaviour: unbind, re-orient, rebind from
-# scratch, weights lost. It only means anything while BIND_GEOMETRY is on -
-# unbinding without a rebind to follow is destruction with no upside, so it
-# never happens.
+# KEEP_WEIGHTS: keep painted weights. Only used while BIND_GEOMETRY is on.
+#   On   Setup leaves the mesh bound and makes the new pose its rest pose. A
+#        rebuild leaves it bound too, and adds missing joints at weight 0.
+#        The mesh doesn't follow those until you paint them.
+#   Off  The mesh is unbound and bound again. Its weights are lost.
 BIND_GEOMETRY = True
 KEEP_WEIGHTS = True
 
 # SETUP PHASE ==========================================================
-# Skeleton-prep options, run by the separate 'Tail Setup' step
-# (rig_tail_setup) BEFORE the build, never during it. Three batch
-# operations, each independent:
+# Options of Tail Setup (rig_tail_setup), which runs BEFORE the build and
+# never during it. The three steps are independent and run in this order:
 #
-# ORIENT_JOINTS - aim-orient each chain: re-aim every joint down its own
-#   chain with a single up-axis (the chain's plane normal), removing the
-#   intra-chain twist so a tail bends in a plane. No mirroring; both sides
-#   are oriented from their own geometry.
-# MIRROR_ORIENT - reflect matching 'L_'/'R_' pairs' ORIENTATION across the
-#   symmetry plane, so the two sides face as mirror images. Positions kept.
-# MIRROR_JOINTS - reflect matching 'L_'/'R_' pairs' POSITIONS across the
-#   symmetry plane, so the target side's joints sit at the exact mirror of
+# ORIENT_JOINTS: aim every joint down its own chain with one up direction,
+#   which removes twist. Each side is oriented from its own joints.
+# MIRROR_JOINTS: put the target side's joints at the mirrored POSITIONS of
 #   the source side's.
+# MIRROR_ORIENT: give the target side the mirrored ORIENTATION of the source
+#   side. Positions are kept. Twist in the source is copied too.
 #
-# ORIENT_JOINTS runs first, then the mirrors, so a mirror copies a clean
-# source. A typical run enables ORIENT_JOINTS + MIRROR_ORIENT (+ MIRROR_
-# JOINTS when the sides are positionally off). Mirroring orientation alone
-# does not remove twist; it copies the source's, twist and all. The mirrors
-# only act when an L/R pair exists. To turn a single wrong-facing chain onto
-# the right plane afterwards, use the interactive roll in the Setup UI
-# (rig_tail_setup.roll_chain) - it has no constant.
+# The mirrors need an L/R pair. To turn a single chain about its own axis,
+# use Roll Chain in Tail Setup. It has no setting here.
 ORIENT_JOINTS = True
-# Reflect L/R orientation. Default OFF pending Maya verification: the mirror
-# math (mirror_frames) was reworked to a true plane reflection (verified
-# right-handed on a worked example); enable per-run to test L/R symmetry,
-# then flip this default on once confirmed on a real rig.
+# Mirror the orientation of L/R pairs. Overwrites the target side's.
 MIRROR_ORIENT = False
-# Reflect L/R positions across the symmetry plane (moves the target side's
-# joints). Default OFF; enable only when the two sides are not already
-# positional mirrors of each other.
+# Mirror the positions of L/R pairs. Moves the target side's joints. Only
+# needed when the two sides aren't mirror images yet.
 MIRROR_JOINTS = False
 # Only LOG the intended changes without modifying joints (safe preview);
 # covers all batch operations above (orient and both mirrors).
@@ -160,29 +159,24 @@ MIRROR_AXIS = 'x'
 # Authored side used as the mirror source; the other side is overwritten.
 MIRROR_SOURCE_SIDE = 'R'
 # How the mirrored side is oriented (MIRROR_ORIENT only).
-#   Each axis is written +/- by whether it points the SAME way as the
-#   mirror image of its partner's matching axis (+) or the OPPOSITE way
-#   (-). aim runs down the chain (ORIENT_AIM_AXIS), up is ORIENT_UP_AXIS,
-#   roll is the remaining one. A ROTATION about an axis mirrors when that
-#   axis is '-'; a TRANSLATION along it mirrors when it is '+'. The count
-#   of '-' must be odd - that is just the frame staying right-handed - so
-#   three of the six always mirror and the value only picks which three:
+#   + means that an axis points the SAME way as the mirror image of its
+#   partner's, and - the OPPOSITE way. aim runs down the chain
+#   (ORIENT_AIM_AXIS), up is ORIENT_UP_AXIS, roll is the remaining one. A
+#   ROTATION about an axis mirrors when that axis is '-', a TRANSLATION
+#   along it when it is '+'. A right-handed frame needs an odd number of
+#   '-', so three of the six always mirror:
 #
 #     'mirror'     -aim -roll -up    rotations: all three   translations: none
 #     'symmetric'  +aim +roll -up    rotations: up          translations: aim, roll
 #     'parallel'   +aim -roll +up    rotations: roll        translations: aim, up
 #
-#   'mirror' is Maya's mirrorJoint -mirrorBehavior and the default: every
-#   rotation mirrors, which is what this rig is posed by - curl, wave,
-#   noise, twist, roll, and every FK and spline control gizmo. It costs
-#   the offset dial (a slide along the aim) and reverses the aim, which
-#   the advanced twist is told about (rig_tail_stretch) and which
-#   rig_tail_mirror signs for. 'symmetric' and 'parallel' keep the aim
-#   running down the chain and differ by a 180-degree roll about it, so
-#   the Setup UI's Roll Chain at 180 converts one into the other on a
-#   single chain; no roll reaches 'mirror', which reverses the aim.
-# The value set and this default are rig_tail_mirror.BEHAVIORS /
-# BEHAVIOR_DEFAULT; a literal here so this module imports nothing.
+#   'mirror' is Maya's mirrorJoint -mirrorBehavior and the default. Every
+#   rotation mirrors, and a tail is mostly posed by rotations. The aim runs
+#   back up the chain on the mirrored side, which rig_tail_stretch and
+#   rig_tail_mirror allow for. 'symmetric' and 'parallel' keep the aim
+#   running down the chain and differ by a roll of 180 degrees.
+# Must match rig_tail_mirror.BEHAVIORS and BEHAVIOR_DEFAULT; a literal here
+# so this module imports nothing.
 MIRROR_BEHAVIOR = 'mirror'
 # Local axes for the aim-orient: ORIENT_AIM_AXIS runs down the chain,
 # ORIENT_UP_AXIS aligns to the up reference. The interactive roll rolls
@@ -191,23 +185,17 @@ ORIENT_AIM_AXIS = 'x'
 ORIENT_UP_AXIS = 'z'
 # Where the aim-orient takes its up reference from. The aim is fixed by the
 # joint positions, so this only decides the chain's ROLL about the aim:
-#   'cascade'  - seed from the chain's OWN first joint as it stands now and
-#       carry that down the chain. Twist still goes (one reference for every
-#       joint), but the existing roll is kept, so a mirrored pair stays
-#       mirrored and a Roll Chain fix-up survives a re-run. The default:
-#       re-running Setup on a set-up skeleton is then non-destructive.
-#   'best-fit' - derive the roll from the chain's best-fit plane normal,
-#       ignoring how the joints are currently oriented. Lands a raw,
-#       arbitrarily-oriented skeleton on its own bend plane in one pass, but
-#       overwrites any mirrored or hand-rolled orientation.
+#   'cascade'   from the chain's OWN first joint, carried down the chain. The
+#       twist goes and the roll is kept, so mirrored pairs and a Roll Chain
+#       survive another run of Setup.
+#   'best-fit'  from the plane the chain bends in, whatever the joints'
+#       orientation is now. For a raw skeleton. It overwrites a mirrored or
+#       rolled orientation.
 ORIENT_UP_MODE = 'cascade'
 
-# Suffix the Setup phase appends to a joint no rig part can own, in place
-# of deleting it (rig_tail_setup.mark_stray_nodes). Defined here rather
-# than there because the chain walk has to recognize it too, and
-# rig_tail_setup.py is an optional install: a marked joint carries no
-# readable rig part name, and an unreadable name is otherwise taken as a
-# hand-named chain to keep walking through.
+# Suffix that Setup adds to a joint no rig part owns, instead of deleting it
+# (rig_tail_setup.mark_stray_nodes). Here because rig_tail_joint has to
+# recognize it too, and an install can leave out rig_tail_setup.py.
 STRAY_SUFFIX = '_del'
 
 # Max per-joint world position drift (scene units) still treated as
@@ -218,10 +206,9 @@ STRAY_SUFFIX = '_del'
 JOINT_POS_TOLERANCE = 0.001
 
 # SKELETON DISPLAY =====================================================
-# Colour each joint chain by type via the drawing override (the viewport
-# wireframe / index colour, the same mechanism controls use -- NOT the
-# outliner colour, which only tints outliner text). Applied at the end of
-# the build. Colour names index COLOR_OVERRIDE below.
+# Color each joint chain by type in the viewport (the drawing override, not
+# the outliner color). Applied at the end of the build. The names are those
+# of COLOR_OVERRIDE below.
 COLOR_SKELETON = True
 BN_COLOR = 'blue'      # bind skeleton
 IK_COLOR = 'orange'    # IK skeleton
@@ -391,12 +378,8 @@ OVERRIDE_DIVIDER = ('override_divider', '----------', 'INHERIT')
 OVERRIDE_ALL_DIVIDER = ('override_all_divider', '----------', 'ALL TAILS')
 # Per-tail Inherit flag on the cog: Cog (0, default) = the tail takes its
 # dials from the ALL TAILS section, Base (1) = from its own base control.
-# The enum names the control whose values count rather than the flag's
-# state, because both sets of dials sit in the same channel box and a
-# bare Off/On does not say which of the two an animator is reading. The
-# positions are the contract - the override conditions test == 1 - so
-# the labels can be renamed but not reordered. The long name keeps its
-# old '_override' spelling so scenes built before the rename keep their
+# The labels can be renamed but not reordered, since the override conditions
+# test == 1. The long name stays '_override' so that older scenes keep their
 # flags. The flag never decides the mode: each tail's own switch does.
 OVERRIDE = '{rigname}_override'
 OVERRIDE_ENUM = 'Cog:Base'
@@ -409,10 +392,8 @@ INHERIT_NICE = 'Inherit'
 IKFK_RESOLVED = '{rigname}_ikfk_resolved'
 # Prefix of the ALL attributes on the cog ('all_ikfk', 'all_stretch', ...)
 ALL_PREFIX = 'all_'
-# NOTE: whether the dashboard is active is computed by
-# rig_tail_ctrlall.active(), not here. This module holds the session's
-# settings and the tool buttons leave it loaded, so it carries data and
-# config helpers only - build logic lives in the modules that reload.
+# Whether the dashboard is active is computed by rig_tail_ctrlall.active()
+# and not here, since the tool buttons don't reload this module.
 
 def ikfk_mode_index(name):
     '''
@@ -442,8 +423,8 @@ def ikfk_default_index():
     it, otherwise SplineIK. Animators work in FK by default, and an IK-only
     build has no FK mode to fall back to.
 
-    Applied to IKFK_SWITCH's default by update_ikfk_modes, so both the
-    per-tail cog switches and the dashboard's All IKFK pick it up.
+    update_ikfk_modes makes it the default of IKFK_SWITCH, which the
+    per-tail switches on the cog are made from.
 
     Return:
         int: index into IKFK_MODES (0 when the list is empty).
@@ -466,10 +447,8 @@ def update_ikfk_modes(fk, ik):
     Runs before every build (setup_rig) and when UI checkboxes change.
     Rebuilds the derived IKFK_SWITCH enum and its default mode.
 
-    The default mode is build-derived (ikfk_default_index: FK when FK is
-    built, else SplineIK), so it is set here rather than read from the
-    config - a dv carried over from a config saved under different build
-    options would name the wrong mode, or one that no longer exists.
+    The default mode depends on the build options (ikfk_default_index), so
+    it is set here and not read from the config.
 
     Return:
         bool: True if IKFK_MODES changed
@@ -513,20 +492,12 @@ SPLINE_CONTROLS_SZ = [SPLINE_BOT_SZ, SPLINE_BOT_SML_SZ, SPLINE_MID_SZ,
                       SPLINE_TOP_SML_SZ, SPLINE_TOP_SZ, SPLINE_MID_ROT_SZ]
 
 # Constants: preserve control shapes on rebuild, per control type.
-# True keeps an existing control's curves exactly as they are - size, CV
-# edits and colour - so hand-tuned shapes survive a re-rig. The matching
-# _SZ constant then has no effect on that control type.
+# True keeps an existing control's curves as they are, with their size, CV
+# edits and color. The matching _SZ constant then has no effect on that
+# control type. Attributes and connections are rebuilt either way.
 #
-# Only shapes are inherited. The control's attributes and connections are
-# rebuilt either way, so a preserved control cannot carry a previous rig's
-# wiring into the new one.
-#
-# Ignored when the control does not exist yet (nothing to preserve, so it
-# is built from the constants), and ignored on a full teardown, where the
-# control layout itself changes and old shapes no longer correspond.
-#
-# root and cog default to True: they sit above the rig parts and are
-# usually built once for the whole character, not per tail.
+# Has no effect on a control that doesn't exist yet, or after a full
+# teardown, which deletes the controls of a tail.
 PRESERVE_CTRL = {
     'root': True,
     'cog': True,
@@ -551,9 +522,7 @@ PRESERVE_CTRL = {
 # control circle (normal -Y) always sits perpendicular to it, whichever
 # way the tail happens to point in world space.
 #
-# The x/y entries are pure Z rotations so the joint's own Z axis carries
-# through untouched. That matters because orient_control_aims() reads the
-# base control's Z as the world-up for every IK/Float/Spline control.
+# The x/y entries are pure Z rotations, so the joint's own Z axis is kept.
 ROT_AXIS_DICT = {
     '+x': (0, 0, -90),
     '-x': (0, 0, 90),
@@ -810,9 +779,8 @@ def load_config(filepath=None):
 
         # Update globals from config
         RIGPARTS = config.get('RIGPARTS', RIGPARTS)
-        # Drop any excluded name the loaded RIGPARTS no longer contains, so
-        # a stale exclusion cannot linger invisibly (the editor only ever
-        # shows names that are in RIGPARTS).
+        # Drop any excluded name that isn't in the loaded RIGPARTS, since
+        # the editor would not show it
         RIGPARTS_EXCLUDE = [p for p in config.get('RIGPARTS_EXCLUDE',
                                                   RIGPARTS_EXCLUDE)
                             if p in RIGPARTS]
@@ -829,10 +797,9 @@ def load_config(filepath=None):
         MIRROR_DRYRUN = config.get('MIRROR_DRYRUN', MIRROR_DRYRUN)
         MIRROR_AXIS = config.get('MIRROR_AXIS', MIRROR_AXIS)
         MIRROR_SOURCE_SIDE = config.get('MIRROR_SOURCE_SIDE', MIRROR_SOURCE_SIDE)
-        # A stored value always wins, which keeps a rig on the convention
-        # it was built with: changing it means re-orienting the skeleton,
-        # which changes what every mirrored control does, so that has to be
-        # a deliberate Mirror Orient rather than a side effect of a load.
+        # A stored value always wins, which keeps a rig on the behavior it
+        # was built with. Changing it needs a Mirror Orient of the skeleton,
+        # so loading a config must not do it.
         MIRROR_BEHAVIOR = config.get('MIRROR_BEHAVIOR', MIRROR_BEHAVIOR)
         ORIENT_AIM_AXIS = config.get('ORIENT_AIM_AXIS', ORIENT_AIM_AXIS)
         ORIENT_UP_AXIS = config.get('ORIENT_UP_AXIS', ORIENT_UP_AXIS)

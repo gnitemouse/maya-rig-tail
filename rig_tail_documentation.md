@@ -1438,8 +1438,8 @@ edit to `rig_tail_constants.py` needs **TailReload**.
 - Import Qt from `rig_tail_qt`, never from PySide. It provides `QtWidgets`,
   `QtCore`, `QtGui` and `wrapInstance`, and `QT_BINDING` names the binding.
 - Some node types have a new name in Maya 2027. Create nodes with
-  `rt_maya.create_node`, which picks the right one. See
-  [Node types across Maya versions](#node-types-across-maya-versions).
+  `rt_maya.create_node`, which picks the right one. To list nodes by type, use
+  `rt_cleanup.resolve_node_types`.
 
 ### Testing
 
@@ -1665,51 +1665,6 @@ A `RigPart` gives you:
 ## Design notes
 
 Why the code is built the way it is. Each note belongs to one or two modules.
-
-### Joints and the rest anchor
-
-`rig_tail_joint` detects or rebuilds the BN, FK and IK chains, and
-`rig_tail_restpose.capture_rest_pose` runs once at build start.
-
-The rest pose exists because the IK curve is built from joint positions, and
-a curve fitted to joints that a previous build already smoothed drifts
-further with every rebuild. Capturing once and building from the capture
-makes repeated rebuilds reproduce the same rig. The store has a second
-reader: `rig_tail_cleanup.capture_bn_poses` reads the stored rest first and
-falls back to live positions, so it is also what Remove Rig and every rebuild
-restore the BN skeleton to. Clearing it while a rig is posed and then
-rebuilding would anchor the setup to that pose, so every caller that clears
-scopes the clear to what that caller itself moved.
-
-### Qt versions
-
-No Maya ships both, so the module imports one and falls back to the other.
-PySide6 is tried first, because a studio that has pip-installed PySide2 into
-a Qt6 Maya would otherwise bind a Qt5 wrapper over a Qt6 runtime, which
-crashes rather than raising `ImportError`.
-
-The windows stay binding-agnostic because they use a small surface
-(`QtWidgets`, `QtCore.Qt`, `QtGui`'s palette and `wrapInstance`), every name of which is spelled
-the same in both, and PySide6 keeps the short enum form (`Qt.AlignCenter`)
-alongside the qualified one. `QAction`, which moved from `QtWidgets` to
-`QtGui` in Qt6, is not used. Adding a Qt class that differs between versions
-is what would break this, so import from here rather than from `PySide*`
-directly.
-
-### Node types across Maya versions
-
-Maya 2027 renamed three utility node types the build uses:
-`multDoubleLinear` → `multDL`, `addDoubleLinear` → `addDL`, and
-`pointMatrixMult` → `pointMatrixMultDL`. Maya 2024 and 2025 know only the old
-names. The build spells them the old way, and `create_node` passes them
-through `current_node_type`, so each Maya gets its own spelling; created under
-the old name, 2027 warns once per node. Typed scans go through
-`rig_tail_cleanup.resolve_node_types`, because `cmds.ls(type=<old name>)`
-matches nothing on 2027. `NODE_TYPE_ALIASES` holds the renames for both.
-
-`ensure_connect` asks `isConnected` rather than comparing plug names, so a
-rebuild over a live rig rewires nothing it already has and prints no
-"already connected" warnings.
 
 ### Pose match measurements
 
