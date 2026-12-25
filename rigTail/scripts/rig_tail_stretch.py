@@ -2,84 +2,138 @@
 # rig_tail_stretch.py
 author: Daisy Jane @gnitemouse
 
-Squash and stretch for the tail. A node network derives a single
-stretch ratio and drives two outputs from it:
+Makes a tail longer or shorter, and thinner or thicker to match.
 
-    Length    - joints spread apart or bunch up along the tail
-    Thickness - BN joints fatten or thin via scaleY/scaleZ
+This header is a guide to the module. It explains the one number everything
+comes from, follows it to the joints in FK and in IK, and ends with how to
+change it and what to watch for. For the dials, see Stretch and squash in
+rig_tail_documentation.md.
 
-The ratio is the tail curve's current length over its rest length. IK
-derives it live from a curveInfo (the rest length is cached once so
-rebuilding while posed doesn't adopt a stretched rest); FK is slider-
-only, and deliberately so - nothing in variable FK pulls the tip, so
-there is no goal length to react to.
+USING IT
 
-The 'stretch' slider reaches the two modes by different routes. FK adds
-it straight onto the ratio. IK cannot: a term there lengthens the bones
-while the curve stays where it was, and the tail walks out past the very
-controls meant to hold it. So IK spends the slider on the CONTROLS
-instead - the row spreads, the curve grows with it, and the reactive
-ratio picks the new length up by itself. One mechanism, and the controls
-sit on the tail because they define it. Both modes are clamped.
+    A build calls this module twice, because the dials don't exist yet when
+    the nodes are made:
 
-Length scales each joint's rest bone offset by the ratio. IK writes
-that absolutely onto the joint's own translate. FK cannot: its joints
-hang from SDK groups whose offsetParentMatrix already carries the rest
-offset, so it adds (ratio - 1) times that offset on the translate
-channel instead, which sums to the same thing and leaves an untouched
-slider at the rig's built rest state.
+        rt_stretch.build_stretch(rigname, curve, joints, typ)   # build
+        rt_stretch.connect_stretch_to_joints(rigname, basectrl,
+                                             fk, ik)            # connect
 
-Thickness uses ratio^-0.5 (the taffy rule), blended by
-'preserveVolume', trimmed by 'squash', multiplied by global scale,
-and scaled per joint by 'jntScaleYZ'.
+    To follow the global scale of a rig in a network of your own, connect
+    global_scale_plug(rigname).
 
-Global scale reaches the joints only through this network. The skeleton
-groups sit outside the control hierarchy and are never scaled, so a
-global scale g is carried as length (bones g times longer, by translate)
-and thickness (scaleY/Z g times larger), the same channels stretch and
-squash use. The ratio itself is pure stretch in both modes: IK divides
-the curve length by its rest length times g, since scaling the controls
-grows the curve too, and both modes multiply g back in for length. One
-plug, global_scale_plug, is g everywhere.
+THE STRETCH RATIO
 
-Architecture notes:
-  - Build/connect split: build_stretch() runs early and only creates
-    nodes; the base-control sliders don't exist yet, so remap inputs
-    sit unconnected until rig_tail_connect creates the attributes and
-    calls connect_stretch_to_joints(). Nodes are looked up by name and
-    reused, so re-runs refresh the network instead of duplicating it.
-  - BN children are placed by offsetParentMatrix, so a parent's squash
-    would shear them; rig_tail_matrix cancels it with a squashInv OPM
-    term.
-  - The IK controls sit UPSTREAM of everything they deform: control ->
-    cluster -> driver curve -> solver curve -> ikHandle and curveInfo ->
-    joints. Whatever drives a control may read the sliders, its own baked
-    rest, or controls nearer the base; reading the curve, its length or
-    the joints closes the loop and cycles.
+    One ratio drives everything. It is 1 at rest.
+
+        Length      each joint's distance to the one above, times the ratio
+        Thickness   scaleY and scaleZ of the BN joints, times ratio^-0.5
+
+    The preserveVolume dial fades the change in thickness in and out,
+    squash adds to it, and jntScaleYZ sets it for each joint. Thickness uses
+    the ratio of the mode the tail is in (connect_squash_to_active_mode).
+
+HOW IK STRETCHES
+
+    1. The ratio is the length of the solver curve now, divided by its
+       length at rest. A curveInfo measures it. The rest length is stored on
+       the first build, so rebuilding a posed rig doesn't change it.
+    2. The controls shape the curve. Pulling them apart makes it longer, and
+       the joints follow.
+    3. The stretch dial moves the controls apart in the same way
+       (connect_stretch_to_ik_controls). If the dial changed the ratio
+       directly, the tail would get longer than its curve and pass its own
+       controls.
+
+    All three IK sets spread at once and by the same factor, so a switch of
+    mode doesn't move the tail. How a group is moved depends on its parent:
+
+        spread_nested   the group is under another control of its set. Its
+                        distance to that control is scaled.
+        spread_flat     the group is under the base control. Its distance to
+                        the first control of the set is scaled.
+
+    SplineIK's mid is left out. It is constrained to bot and top and follows
+    them.
+
+HOW FK STRETCHES
+
+    1. The ratio comes from the stretch dial alone. The FK curve follows the
+       FK joints, so its length can't drive them.
+    2. FK joints are under groups that already hold the rest offset. The
+       module adds (ratio - 1) times that offset, which is nothing while the
+       dial is at 0.
+
+GLOBAL SCALE
+
+    The skeleton isn't under the controls, so scaling the root doesn't scale
+    it. The scale g is read from the part's scale group and multiplied into
+    length and thickness. In IK the curve grows with the controls, so its
+    rest length is multiplied by g as well. The ratio then has only the
+    stretch in it.
+
+ADDING TO IT
+
+    A new dial: add it in add_stretch_attributes_to_basectrl, connect it in
+    connect_stretch_to_joints, and add it to
+    rig_tail_ctrlall.routed_attr_specs so that ALL TAILS can drive it.
+
+    A new control set: give its groups to connect_stretch_to_ik_controls,
+    with the rule that fits their parent.
+
+THINGS TO WATCH FOR
+
+    The IK controls come before the curve. A network that moves a control
+    may read the dials and stored rest values. If it reads the curve, its
+    length or the joints, it makes a cycle.
+
+    The ratio is limited to a range (create_stretch). Global scale isn't
+    part of the ratio, so it never reaches that limit.
+
+    Scaling a joint would shear the joints under it. rig_tail_matrix cancels
+    that, so a new scale on BN joints has to be cancelled there too.
+
+    The spline IK's advanced twist is set up here as well. Its forward axis
+    is negative on a mirrored side whose joints aim back up the chain
+    (build_advanced_twist).
 
 Functions:
-    Build phase (called from rig_tail):
-        build_stretch: Create the full stretch/squash node network
-        set_curveinfo_stretch: curveInfo with stored rest length
-        fallback_curve_length: Joint-distance fallback when curve fails
-        remap_stretch_attr / create_stretch / create_squash /
-        create_world_scale / create_joint_mult: network pieces
-        global_scale_plug: The rig's global scale, relative to the build
-        stretch_length: Name of the (ratio x global scale) node
-        fk_stretch_delta: Name of the FK (length - 1) node
-        sdk_rest_offset: Rest bone offset out of an SDK group's OPM
-        driven_source: Whether a plug's driver is itself driven
-    Connect phase (called from rig_tail_connect):
-        add_stretch_attributes_to_basectrl: stretch/squash/preserveVolume
-        add_jntscale_attributes_to_basectrl: per-joint jntScaleYZ sliders
-        connect_stretch_to_joints: Wire sliders and outputs to joints
-        connect_stretch_to_ik_controls: spread all three IK control sets
-            from the dial, so IK stretches by growing its own curve
-        spread_nested / spread_flat: the spread, by group parentage
-        spread_factor_node / spread_rest: the shared factor, the baked rest
-        ik_ / float_ / spline_control_groups: the sets to spread
-    Spline IK:
-        build_advanced_twist: Spline IK advanced twist setup
+    Build:
+        build_stretch: make every node of the network
+        set_curveinfo_stretch: measure the curve and store its rest length
+        fallback_curve_length: a length from the joints, without a curve
+        remap_stretch_attr: scale the stretch and squash dials
+        create_stretch: the ratio
+        create_squash: the thickness from the ratio and the dials
+        create_world_scale: thickness times global scale
+        create_joint_mult: the multiply nodes of each joint
+        build_advanced_twist: the twist setup of the spline IK handle
+    Connect:
+        connect_stretch_to_joints: connect the dials and the joints
+        add_stretch_attributes_to_basectrl: the stretch and squash dials
+        add_jntscale_attributes_to_basectrl: the jntScaleYZ dials
+        connect_preserve_volume: connect the preserveVolume dial
+        connect_world_scale: connect the global scale
+        connect_squash_to_active_mode: use the ratio of the active mode
+        connect_joint_squash: thickness onto the BN joints
+        connect_ik_stretch_to_joints: length onto the IK joints
+        connect_fk_stretch_to_joints: length onto the FK groups
+    Spreading the IK controls:
+        connect_stretch_to_ik_controls: spread every IK set by the dial
+        spread_factor_node: the factor they share
+        spread_nested: spread groups that are under each other
+        spread_flat: spread groups that are under the base control
+        spread_rest: the stored rest translate of a group
+        drive_group_translate: connect a plug to a group's translate
+        ik_control_groups: the groups of the IK set
+        float_control_groups: the groups of the Float set
+        spline_control_groups: the groups of the SplineIK set
+        numbered_control_groups: the groups of a numbered set
+    Names and values:
+        global_scale_plug: the rig's global scale
+        stretch_length: the node with ratio times global scale
+        fk_stretch_delta: the node with that length minus 1
+        sdk_rest_offset: the rest offset stored in an FK group
+        driven_source: whether the driver of a plug is itself driven
 '''
 
 import maya.cmds as cmds
@@ -187,6 +241,7 @@ def connect_stretch_to_joints(rigname, basectrl, fk, ik):
         connect_fk_stretch_to_joints(rigname, rt_constants.JOINTS_FK[rigname], stretch_delta, rt_constants.TYPE_FK)
 
 def add_stretch_attributes_to_basectrl(rigname, basectrl):
+    '''Add the stretch and squash dials to a base control.'''
     if not rt_constants.EFFECTS['stretchy']:
         return
     rt_maya.add_attribute_enum(basectrl, rt_constants.STRETCH_DIVIDER[0], rt_constants.STRETCH_DIVIDER[1], rt_constants.STRETCH_DIVIDER[2])
@@ -259,8 +314,7 @@ def fk_stretch_delta(rigname, typ=rt_constants.TYPE_FK):
     '''
     Name of the node carrying (stretch length - 1) for the FK chain.
 
-    Both phases resolve the node through here so the build and connect
-    sides cannot drift apart on a rename.
+    Both phases get the name from here.
 
     Arguments
         rigname (str): Name of rig component
@@ -303,16 +357,14 @@ def sdk_rest_offset(sdk_grp):
     so the bone length is in that matrix rather than in translateX. This
     reads it back in the units the translate channel is in.
 
-    The frame change is what makes a curved rest pose stretch correctly.
-    offsetParentMatrix carries the joint's ORIENTATION as well as its
-    offset, and a local translate is applied before it, so a raw
-    (length, 0, 0) would push the joint along the CHILD joint's aim axis
-    instead of along the bone. Rotating the offset into the local frame
-    cancels that. On a straight chain the rotation is identity and this
-    returns (length, 0, 0).
+    offsetParentMatrix has the joint's ORIENTATION as well as its offset,
+    and a local translate is applied before it. A raw (length, 0, 0) would
+    push the joint along its own aim axis and not along the bone, which is
+    wrong on a curved rest pose. Rotating the offset into the local frame
+    corrects that.
 
-    Dividing by each basis row's squared length also absorbs any scale
-    baked into the matrix, rather than mis-scaling the result by it.
+    Dividing by each basis row's squared length also takes out any scale
+    baked into the matrix.
 
     Arguments
         sdk_grp (str): SDK group whose offsetParentMatrix holds the rest
@@ -418,24 +470,17 @@ def create_stretch(rigname, joints, curvelen, stretch_remap, typ):
         rt_maya.ensure_connect(global_scale_plug(rigname), f'{rest_world}.input2')
         rt_maya.ensure_connect(f'{rest_world}.output', f'{stretch_reactive}.input2X')
 
-        # The reactive ratio IS the whole IK ratio. It already tracks
-        # whatever the controls do to the curve, so the dial spreads those
-        # controls (connect_stretch_to_ik_controls) instead of adding a
-        # second term here - a term that grows the bones without moving
-        # anything, which is what walks the tail out past its own controls.
+        # The reactive ratio IS the whole IK ratio. The dial spreads the
+        # controls instead (connect_stretch_to_ik_controls).
         #
-        # Older rigs hold a preserveVolume blend and a user sum in this
-        # slot. Neither belongs in the length path - the blend pins the
-        # ratio to 1.0 wherever preserveVolume reaches 0, and the sum is
-        # where the slider term went in.
-        # remove_nodes, not cmds.delete: both sit BETWEEN the reactive node
-        # and the clamp, so a delete that does not disconnect first can
-        # cascade into the length path it was meant to clear.
+        # Older rigs have a preserveVolume blend and a user sum here, which
+        # must go. remove_nodes, not cmds.delete: both are BETWEEN the
+        # reactive node and the clamp, and a delete could cascade into them.
         rt_maya.remove_nodes(
             [f'{typ}_{rigname}_stretch_preservevol_blendTwoAttr',
              f'{typ}_{rigname}_stretch_user_plusMinusAverage'])
 
-        # (clamp) stretch_ratio - 0.1 to 2.0
+        # (clamp) stretch_ratio
         stretch_ratio = f'{typ}_{rigname}_stretch_ratio'
         if not cmds.objExists(stretch_ratio):
             rt_maya.create_node('clamp', stretch_ratio)
@@ -519,14 +564,11 @@ def create_squash(rigname, curvelen, squash_remap, stretch_ratio, typ):
     else:
         abort_build(logger, f'Unrecognized curvelen {curvelen}')
 
-    # (multiplyDivide) squash_vol - Inverse sqrt for volume preservation
+    # (multiplyDivide) squash_vol: inverse sqrt for volume preservation
     # Shared between FK and IK builds. With both built, the connect phase
-    # replaces this input with a switch on the active mode
-    # (connect_squash_to_active_mode); here IK provisionally wins, and FK
-    # yields to a LIVE IK ratio only. A rebuild that drops IK
-    # leaves its ratio node behind with nothing driving it, and a clamp
-    # with no input holds its own minimum, which would peg thickness at a
-    # constant and leave the squash dials dead.
+    # puts a switch on the active mode here (connect_squash_to_active_mode).
+    # FK gives way only to a LIVE IK ratio. A rebuild without IK leaves its
+    # ratio node behind undriven, and thickness would then never change.
     squash_vol = f'{rigname}_squash_volume_multiplyDivide'
     if not cmds.objExists(squash_vol):
         rt_maya.create_node('multiplyDivide', squash_vol)
@@ -535,7 +577,7 @@ def create_squash(rigname, curvelen, squash_remap, stretch_ratio, typ):
     if typ == rt_constants.TYPE_IK or not driven_source(f'{squash_vol}.input1X'):
         rt_maya.ensure_connect(f'{stretch_ratio}.outputR', f'{squash_vol}.input1X')
 
-    # (blendTwoAttr) squash_blend - Blend volume preservation on/off
+    # (blendTwoAttr) squash_blend: blend volume preservation on/off
     squash_blend = f'{rigname}_squash_volume_blendTwoAttr'
     if not cmds.objExists(squash_blend):
         rt_maya.create_node('blendTwoAttr', squash_blend)
@@ -543,7 +585,7 @@ def create_squash(rigname, curvelen, squash_remap, stretch_ratio, typ):
         rt_maya.ensure_connect(f'{squash_vol}.outputX', f'{squash_blend}.input[1]')
         # preserveVolume connection made later in connect phase
 
-    # (plusMinusAverage) squash_pma - Add user squash control
+    # (plusMinusAverage) squash_pma: add user squash control
     squash_pma = f'{rigname}_squash_user_plusMinusAverage'
     if not cmds.objExists(squash_pma):
         rt_maya.create_node('plusMinusAverage', squash_pma)
@@ -671,10 +713,9 @@ def connect_preserve_volume(rigname, basectrl, squash_blend):
     '''
     Connect preserveVolume attribute to the squash blend.
 
-    preserveVolume is a THICKNESS dial only: it fades the taffy rule in and
-    out of scaleY/Z, and has no say in how long the tail is. Blending the
-    IK length path with it too would make 'preserveVolume = 0' pin the
-    ratio to 1.0, leaving the joints unable to follow their own curve.
+    preserveVolume is a THICKNESS dial only. In the IK length path,
+    'preserveVolume = 0' would hold the ratio at 1.0, and the joints could
+    not follow their own curve.
 
     Arguments
         rigname (str): Name of rig component
@@ -719,11 +760,10 @@ def connect_squash_to_active_mode(rigname):
     Feed thickness the stretch ratio of the mode the tail is in: FK's in
     FK mode, IK's in the three IK modes.
 
-    In FK mode nothing drives the IK curve, so its ratio describes a chain
-    the joints are not following - at a global scale other than 1 the idle
-    curve does not even sit at rest length. The switch reads the same plug
-    and threshold as the BN blend (rig_tail_matrix), so thickness changes
-    mode exactly when the joints do.
+    In FK mode nothing drives the IK curve, so its ratio is for a chain the
+    joints are not following. The switch reads the same plug and threshold
+    as the BN blend (rig_tail_matrix), so thickness changes mode exactly
+    when the joints do.
 
     Arguments
         rigname (str): Name of rig component
@@ -810,12 +850,10 @@ def connect_ik_stretch_to_joints(rigname, joints, length, typ):
 # is parentConstrained to bot and top (constrain_spline_controls) - it
 # follows them already, and its translate is not ours to drive.
 SPLINE_ROLES = ('bot', 'bot_sml', 'mid', 'top_sml', 'top', 'mid_rot')
-# Which rule a role spreads by is decided by its PARENT, not by where it
-# sits in the row. bot_sml hangs off bot, top off mid_rot and top_sml off
-# top, so each of those translates is a segment the DAG accumulates.
-# mid_rot hangs off the BASE CONTROL, like bot and mid do, so its translate
-# is a whole offset from the base and scaling it moves it about the base's
-# origin instead of about bot.
+# Which rule a role spreads by is decided by its PARENT, not by its place in
+# the row. bot_sml is under bot, top under mid_rot and top_sml under top, so
+# each of those translates is a segment. mid_rot is under the BASE CONTROL,
+# like bot and mid, so its translate is a whole offset from the base.
 SPLINE_NESTED_ROLES = ('bot_sml', 'top', 'top_sml')
 SPLINE_ANCHOR_ROLE = 'bot'
 SPLINE_FLAT_ROLES = ('mid_rot',)
@@ -825,29 +863,21 @@ def connect_stretch_to_ik_controls(rigname, stretch_remap, typ=rt_constants.TYPE
     '''
     Spread all three IK control sets along the tail from the stretch dial.
 
-    The IK ratio is reactive only, so the dial cannot lengthen the tail on
-    its own: it has to lengthen the CURVE, and the controls are what the
-    curve is made of. SplineIK, IK and Float share one ratio because they
-    share one spline, and they share one spread factor here for the same
-    reason. What differs between them is only how each set's hierarchy
-    carries that factor - see spread_nested and spread_flat.
+    The IK ratio only follows the curve, so the dial has to lengthen the
+    CURVE, by moving the controls. SplineIK, IK and Float share one spline,
+    and so they share one ratio and one spread factor. Only the rule
+    differs, see spread_nested and spread_flat.
 
-    All three spread at once, with no mode gating. Only the active mode's
-    controls drive the clusters (setup_switch_ik weights the constraints)
-    and the other two sets are hidden, so the inactive ones simply sit
-    where they would have been had they been active. That is what keeps a
-    switch mid-dial from popping.
+    All three spread at once, whichever mode is active. Only the active
+    set drives the clusters (setup_switch_ik), and a switch with the dial
+    set doesn't move the tail.
 
-    Every set spreads about its own FIRST control, which is what lets the
-    modes agree. SplineIK needs both rules to manage it: mid_rot hangs off
-    the base control rather than off another spline control, so the nested
-    rule would scale it about the base's origin while the rest of the set
-    scales about bot - two centres, differing by bot's own offset from the
-    base.
+    Every set spreads about its own FIRST control. SplineIK needs both
+    rules for that, since mid_rot is under the base control and not under
+    another spline control.
 
-    Nothing here reads the curve, its length or the joints: all three sit
-    downstream of the controls, so a control reading them would feed its
-    own input. The factor is the dial and a rest vector baked at build.
+    Nothing here reads the curve, its length or the joints, which would make
+    a cycle. The factor is the dial and a rest vector baked at build.
 
     Arguments
         rigname (str): Name of rig component
@@ -888,9 +918,8 @@ def spread_factor_node(rigname, stretch_remap, typ=rt_constants.TYPE_IK):
     '''
     The one number every control set scales its rest offset by: 1 + dial.
 
-    Shared across the three sets deliberately. They drive the same clusters
-    on the same curve, so a set that spread by a different amount would
-    move the tail on a mode switch rather than on the dial.
+    Shared across the three sets. If one spread by a different amount, a
+    mode switch would move the tail.
 
     Arguments
         rigname (str): Name of rig component
@@ -912,15 +941,13 @@ def spread_nested(rigname, setname, ctrlgrps, factor, typ=rt_constants.TYPE_IK):
     '''
     Scale each group's rest SEGMENT by the factor.
 
-    For the sets whose controls nest - IK's single row, SplineIK's two
-    chains (bot -> bot_sml, and mid_rot -> top -> top_sml). create_control
-    puts a group under every control, so each group's translate is the
-    offset from the control above it. Scaling every segment scales the
-    chain about its base and the DAG accumulates it, so no control has to
-    read another: acyclic by construction rather than by careful wiring.
+    For the sets whose controls nest: IK's single row, and SplineIK's two
+    chains (bot -> bot_sml, and mid_rot -> top -> top_sml). Each group's
+    translate is the offset from the control above it, so scaling every
+    segment scales the chain about its base. No control has to read another.
 
-    The caller drops the anchor group. It holds where the chain STARTS
-    rather than a segment, so scaling it would slide the tail off its base.
+    The caller drops the anchor group. It holds where the chain STARTS, and
+    scaling it would slide the tail off its base.
 
     Arguments
         rigname (str): Name of rig component
@@ -949,23 +976,17 @@ def spread_flat(rigname, setname, ctrlgrps, factor, typ=rt_constants.TYPE_IK):
     '''
     Scale each group's rest offset FROM THE FIRST CONTROL by the factor.
 
-    Float is the only set whose controls do not nest: connect_spline_ik
-    parents every one of its groups straight to the base control. So each
-    translate is already measured from the base and is therefore CUMULATIVE
-    - there is no hierarchy to accumulate through, and no segment to scale.
+    For groups that are directly under the base control: every Float control
+    and SplineIK's mid_rot. Each translate is measured from the base.
 
-    Scaling that offset whole would move the first control too, which the
-    nested sets leave pinned. Subtracting the anchor out and adding it back
-    pins the same control, so the two agree on a mode switch::
+    Scaling that whole offset would move the first control too, which the
+    nested sets leave in place. So the anchor is subtracted and added back::
 
         translate = rest_1 + (rest_i - rest_1) * factor
 
-    Still no live reads: the nested sets get their acyclicity from the DAG,
-    this one from having nothing to read in the first place.
-
     Arguments
         rigname (str): Name of rig component
-        setname (str): Control set tag for node names ('float')
+        setname (str): Control set tag for node names ('float', 'spline')
         ctrlgrps (list): Control groups, base first, anchor included
         factor (str): Spread factor node
         typ (str): Rig type identifier (TYPE_IK)
@@ -1022,9 +1043,6 @@ def drive_group_translate(ctrlgrp, plug):
 def numbered_control_groups(rigname, template, typ=rt_constants.TYPE_IK):
     '''
     The groups of a NUM_CTRL_IK-long control set, base first.
-
-    Named here rather than read back through rig_tail_control, which would
-    import the control module into this one for two f-strings.
 
     Arguments
         rigname (str): Name of rig component
@@ -1109,14 +1127,11 @@ def connect_fk_stretch_to_joints(rigname, joints, stretch_delta, typ):
 
     Each joint's multiply holds its rest bone offset in the SDK group's
     local frame (create_joint_mult). Multiplying by (ratio - 1) and writing
-    to translate ADDS to the rest the group's offsetParentMatrix already
-    contributes, landing the joint at rest * ratio - where IK puts it, by a
-    different route because FK has no joint translate of its own to
-    overwrite.
+    to translate ADDS to the rest in the group's offsetParentMatrix, which
+    puts the joint at rest * ratio, as in IK.
 
-    A delta rather than an absolute is what keeps an untouched slider free:
-    at ratio 1 the channel sits at 0, its built rest, so the network stays
-    inert and a rebuild over a stretched rig cannot read the pose as rest.
+    At ratio 1 the channel is at 0, its built rest, so a rebuild over a
+    stretched rig cannot take the pose for rest.
 
     Joint 0 is skipped, as in IK, which also leaves its translate to the
     'offset' dial driving the same channel one layer up (see
@@ -1269,18 +1284,14 @@ def build_advanced_twist(ikhandle, start_obj, end_obj, start_vec, end_vec,
     '''
     Build Spline IK advanced twist.
 
-    The solver names the JOINT's own local axes: which one runs down the
-    chain and which is its up. Both come from ORIENT_AIM_AXIS /
-    ORIENT_UP_AXIS - the Setup UI's Aim Axis and Up Axis - so it is told
-    the convention the skeleton was actually oriented to rather than an
-    assumed one.
+    The solver has to know the JOINT's local axes: which one runs down the
+    chain and which is its up. Both come from ORIENT_AIM_AXIS and
+    ORIENT_UP_AXIS, the Aim Axis and Up Axis of Tail Setup.
 
-    The FORWARD axis goes negative on a mirrored side whose aim runs
-    child-to-parent (rt_mirror.aim_reversed). A solver told otherwise rolls
-    the chain progressively along its whole length, and nothing else in the
-    scene says why. The UP axis is the same on both sides: every behavior
-    negates the up, and each side supplies its own mirrored up objects, so
-    one enum still yields a mirrored roll.
+    The FORWARD axis is negative on a mirrored side whose aim runs
+    child-to-parent (rt_mirror.aim_reversed). Without that, the chain twists
+    along its whole length. The UP axis is the same on both sides, since
+    each side has its own mirrored up objects.
 
     Arguments
         ikhandle (str): spline ik handle
@@ -1288,9 +1299,7 @@ def build_advanced_twist(ikhandle, start_obj, end_obj, start_vec, end_vec,
         end_obj (str): Last obj (cluster transform) for twist
         start_vec (tuple): Start up vector
         end_vec (tuple): End up vector
-        rigname (str): Rig part, for the mirrored-aim test. Required rather
-            than defaulted: a caller that forgets it should raise, not
-            silently build a chain that twists along its length.
+        rigname (str): Rig part, for the mirrored-aim test
     '''
     aim = str(rt_constants.ORIENT_AIM_AXIS).strip().lower()
     up = str(rt_constants.ORIENT_UP_AXIS).strip().lower()
@@ -1308,10 +1317,8 @@ def build_advanced_twist(ikhandle, start_obj, end_obj, start_vec, end_vec,
     cmds.setAttr(f'{ikhandle}.dWorldUpType', 4)  # Rot up start/end
     cmds.setAttr(f'{ikhandle}.dForwardAxis', fwd_enum)
     cmds.setAttr(f'{ikhandle}.dWorldUpAxis', up_enum)
-    # Worth logging - a wrong axis here twists a whole chain and leaves
-    # nothing else to see - but at debug, since it is per rig part and a
-    # roster of tails would fill the build log with it. The warning above,
-    # for an axis that is not the one asked for, stays at info.
+    # A wrong axis here twists a whole chain with nothing else to see, so
+    # log it. At debug, since there is one line per rig part.
     logger.debug(f'{rigname}: Advanced twist: forward axis '
                  f'{"+" if forward_positive else "-"}{aim.upper()}, '
                  f'up +{up.upper()}')

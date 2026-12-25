@@ -2,66 +2,92 @@
 # rig_tail.py
 author: Daisy Jane @gnitemouse
 
-Main entry point: rig a stretchy tail with switchable IK and FK modes.
+Builds the rig: the entry point that runs every phase of a build in order.
 
-Takes a BN joint chain per rig part and leaves a rigged tail bound to
-it. Four switch modes share one skeleton: SplineIK, IK and Float drive
-an ikHandle through clusters on a spline curve, while FK gives variable
-FK controls that slide along the chain and bend the joints near them.
-Squash and stretch are optional.
+This header is a guide to the build. It starts with the calls, follows one
+build phase by phase, explains the ideas the phases share, and ends with
+how to add to it and what to watch for. The nodes a build makes are drawn in
+Rig hierarchy in rig_tail_documentation.md.
 
-Every build is a rebuild. The pipeline runs per rig part and is safe to
-re-run over a live rig: cleanup tears down or reuses the previous one
-from the joint cache, joints detects or rebuilds the BN/FK/IK chains,
-then curves, clusters and controls, then connect wires the switches,
-matrix network, stretch and FX and binds the geometry. The BN skeleton
-is restored to plain joints first, so a rebuild starts from the same
-precondition a first build does.
+USING IT
 
-The Setup phase (rig_tail_setup) is optional, runs separately and never
-during a build.
+        import rig_tail as rt
+        rt.main()                              # open the Tail Builder
+        rt.main_setup()                        # open Tail Setup
 
-Run in Maya Script Editor (Python):
-# Build a single tail from a single joint chain
-rig_tail.rig_tail_single(root='tail', fk=True, ik=True)
-# Build multiple tails with each part defined in rig_tail_constants.RIGPARTS
-rig_tail.rig_tail_multiple(root='tail', fk=True, ik=True)
-rig_tail.main()         # or launch the Builder UI
+    To build from a script, without a window:
 
+        import rig_tail_constants as rt_constants
+        rt_constants.RIGPARTS = ['L_tail', 'R_tail']
+        rt.rig_tail_multiple(root='squid')     # every included rig part
+        rt.rig_tail_selected(root='squid')     # select a joint per chain
+        rt.rig_tail_single(root='tail')        # one tail named 'tail'
 
-Rig Hierarchy:
+    fk=False or ik=False leaves that half out.
 
-ROOT                                        (ROOT_GRP)
+HOW A BUILD RUNS
 
-- geometry                                  (GEOMETRY_GRP)
+    rig_tail_multiple, rig_tail_selected and rig_tail_single run the same
+    phases. They differ only in which rig parts they take.
 
-- controls                                  (CONTROL_GRP)
-    └─ ROOT_ctrl                            (ROOT_CTRL)
-       └─ cog_ctrl                          (COG_CTRL)
-          └─ {rigname}_base_ctrl_grp        (BASECTRL_GRP)
-             └─ {rigname}_base_ctrl         (BASECTRL)
-                └─ FK_{rigname}_root_grp    (CTRLROOT_GRP)
-                   └─ {rigname}_NN_ctrl_grp (CTRL_GRP)
-                      └─ {rigname}_NN_ctrl  (CTRL)
+    1. guard_unique_rigparts stops the build if two chains in the scene
+       have one rig part name. Nothing has changed at that point.
+    2. Cleanup. restore_bn_for_build turns the BN joints back into plain
+       joints, so that a rebuild starts from what a first build has.
+       rig_tail_cleanup then finds or makes the BN, FK and IK chains, and
+       takes down as much of the old rig as it has to.
+    3. Setup. rig_tail_cleanup.setup_rig makes the root, the cog, the base
+       controls and the groups.
+    4. Build. build_rig_tail stores the rest pose, then makes the curves,
+       clusters, controls and stretch nodes (rig_tail_fk, rig_tail_ik).
+    5. Connect. rig_tail_connect wires the switch, the matrices and the
+       effects, and binds the geometry.
+    6. Layout. rig_tail_layout puts the channel box in order.
 
-- skeleton                                  (SKELETON_GRP)
-    └─ BN_{rigname}_NN_jnt                  (JNT)
+    Tail Setup (rig_tail_setup) is separate and a build never runs it.
 
-- FK_skeleton                               (FK_SKELETON_GRP)
-    └─ FK_{rigname}_grp                     (FK_GRP)
-       └─ FK_{rigname}_NN_01_sdk            (SDK_GRP)
-          └─ FK_{rigname}_NN_02_sdk
-             └─ FK_{rigname}_NN_03_sdk
-                └─ FK_{rigname}_NN_jnt_sdk  (SDK_JNT)
-                   └─ FK_{rigname}_NN_jnt   (JNT)
+IDEAS THE PHASES SHARE
 
-- IK_skeleton                               (IK_SKELETON_GRP)
-    └─ IK_{rigname}_grp                     (IK_GRP)
-       └─ IK_{rigname}_NN_jnt               (IK Joints)
+    Every build is a rebuild
+        A node has a fixed name. The build looks for that name first, and
+        makes the node only if it isn't there.
+    Matrices drive the joints
+        BN joints get their whole transform through offsetParentMatrix, and
+        FK and IK are blended as matrices (rig_tail_matrix). There are no
+        constraints on them, and their own channels stay at zero.
+    The rest pose is stored
+        The IK curve is built from a stored pose (rig_tail_restpose), not
+        from where the joints are now. Building many times gives the same
+        rig.
+    Only nodes that come with Maya
+        A scene opens on any machine with Maya, and every value can be
+        inspected in the Node Editor. The cost is a larger number of nodes.
 
+ADDING TO IT
 
-Naming template can be changed in rig_tail_constants.py
-Rig component {rigname}s can be changed under RIGPARTS in rig_tail_constants.py
+    A new phase or step goes into all three rig_tail_ functions. Wrap it in
+    rt_maya.timed so that the build log shows its time.
+
+THINGS TO WATCH FOR
+
+    Loop over rig_tail_cache.active_parts(), not RIGPARTS. RIGPARTS also
+    has the parts that are excluded from a build.
+
+    Nothing may delete the FK or IK chains before restore_bn_for_build has
+    run. They hold the shape of the BN chain.
+
+Functions:
+    rig_tail_multiple: build every included rig part
+    rig_tail_selected: build the chains of the selected joints
+    rig_tail_single: build one rig part
+    main: open the Tail Builder window
+    main_setup: open the Tail Setup window
+    setup_tails: run Tail Setup, from rig_tail_setup
+    build_rig_tail: the build phase, for every included part
+    rig_tail_fk: the FK curve, controls and joints of one part
+    rig_tail_ik: the IK curves, clusters and controls of one part
+    restore_bn_for_build: turn the BN chains back into plain joints
+    guard_unique_rigparts: stop if two chains have one rig part name
 '''
 
 import maya.cmds as cmds
@@ -120,12 +146,9 @@ def build_rig_tail(fk, ik):
         fk (bool): Build FK components
         ik (bool): Build IK components
     '''
-    # Rest anchor (see rig_tail_restpose): record each BN joint's rest pose once,
-    # now, while BN is still at true rest -- cleanup/setup have run but the IK
-    # curve/spline (which smooths) and the OPM network (which drives BN off
-    # rest) have not. rig_tail_ik then builds the curve from this stored rest
-    # instead of live positions, so rebuilds stay consistent. Guarded to
-    # capture on the first build only; see rig_tail_restpose.
+    # Rest anchor: record each BN joint's rest pose now, before the IK curve
+    # and the OPM network move BN off it. rig_tail_ik builds the curve from
+    # this. Only the first build captures; see rig_tail_restpose.
     rt_rest.capture_rest_pose(rt_cache.active_parts())
 
     for rigname in rt_cache.active_parts():
@@ -164,9 +187,8 @@ def rig_tail_fk(rigname, typ=rt_constants.TYPE_FK):
     scale_grp = rt_naming.fstr(rigname, rt_constants.SCALE_GRP)
     rt_maya.create_group(spline_grp_fk, parent=rig_systems_grp)
     rt_maya.create_group(scale_grp, parent=rig_systems_grp)
-    # No FK cluster group: nothing deforms the FK curve. Clusters are IK
-    # only, up-vectors included - see rig_tail_curve.create_clusters_on_curve.
-    # cleanup still removes the group, so older scenes lose their empty one.
+    # No FK cluster group, since nothing deforms the FK curve. Cleanup still
+    # removes the empty one that older scenes have.
 
     # Create curve
     curve_fk = rt_curve.create_curve(rigname, jnt_pos, typ)
@@ -261,35 +283,24 @@ def restore_bn_for_build(rignames=None):
     '''
     Put the BN skeleton back to plain joints before the build touches it.
 
-    THE PRECONDITION EVERY BUILD ASSUMES. A first-ever build gets a plain
-    posed skeleton and works from it. On a rebuild the skeleton's shape
-    lives only in the previous build's offsetParentMatrix network, and the
-    first thing the pipeline does is delete the FK/IK chains that network
-    reads (rig_tail_cleanup.create_rename_joints), which would collapse the
-    whole chain onto its parent before cleanup had even run.
+    EVERY BUILD ASSUMES THIS. In a built rig the skeleton's shape is only in
+    the offsetParentMatrix network, and that network reads the FK/IK chains.
+    Cleanup deletes those chains first (create_rename_joints), which would
+    collapse the BN chain onto its parent.
 
-    Establishing the precondition up front is deliberately not the same fix
-    as reordering the pipeline to rebuild chains after teardown. That
-    reorder only holds if disconnecting a joint leaves its
-    offsetParentMatrix on its last value; this holds whatever disconnect
-    does, because afterwards nothing drives BN at all.
-
-    Restores to the stored REST pose where there is one, so a rebuild fired
-    on a posed rig re-anchors to rest rather than freezing the pose into the
-    skeleton. See rig_tail_cleanup.capture_bn_poses.
+    Restores to the stored REST pose where there is one, so rebuilding a
+    posed rig doesn't freeze the pose into the skeleton. See
+    rig_tail_cleanup.capture_bn_poses.
 
     Runs before set_joints/set_joints_auto, and only on the parts being
-    built - an excluded part's rig is still live and still driving its
-    joints.
+    built. An excluded part's rig still drives its joints.
 
     Arguments
         rignames (list): parts to restore, or None for the active roster
     '''
     # Chain detection only: fills JOINTS_BN without duplicating FK/IK, which
-    # is the very step that must not run first. Timed separately from the
-    # restore because it is a second full scene scan on top of the one
-    # set_joints_auto does straight after, and the two are worth telling
-    # apart before deciding whether that is worth sharing.
+    # must not run first. Timed separately because it scans the whole scene,
+    # as set_joints_auto does again after it.
     with rt_maya.timed('cleanup.detect_bn'):
         rt_cleanup.detect_joints_bn()
     parts = rignames if rignames is not None else rt_cache.active_parts()
@@ -303,9 +314,16 @@ def restore_bn_for_build(rignames=None):
 def rig_tail_single(root=None, fk=True, ik=True, start_jnt=None, end_jnt=None):
     '''
     Rig a single tail from a single joint chain.
-    Example
-        rt.rig_tail_test('tail', root='tail_spline_grp', fk=True, ik=True)
-        rt.rig_tail_test('tail', root='tail_spline_grp', fk=False, ik=True)
+
+    root is both the name of the rig and the only rig part: RIGPARTS becomes
+    [root].
+
+    Arguments
+        root (str): Name of the rig and of its rig part
+        fk (bool): Build FK components
+        ik (bool): Build IK components
+        start_jnt (str): First joint of the chain; None finds it by name
+        end_jnt (str): Last joint of the chain; None finds it by name
     '''
     rt_constants.RIGPARTS = [root]
     # Named outright, so build it even if the roster had it excluded
@@ -350,10 +368,8 @@ def rig_tail_multiple(root=None, fk=True, ik=True):
         with timer.phase('cleanup'):
             rt_cleanup.set_root(root)
             restore_bn_for_build()
-            # Untimed until now, and the cleanup phase has been reporting
-            # far more time than its steps account for. This is where the
-            # FK/IK chains are duplicated - two chains per rig part, every
-            # joint - so it is the prime suspect for the gap.
+            # Timed on its own, since duplicating the FK/IK chains here can
+            # take a large part of the cleanup phase
             with rt_maya.timed('cleanup.set_joints'):
                 rt_cleanup.set_joints_auto()
             rt_cleanup.cleanup_rig(fk, ik)
@@ -391,8 +407,7 @@ def rig_tail_selected(root=None, fk=True, ik=True):
             rt_cleanup.set_root(root)
             # Roster first, then the BN restore, then the chains. set_joints
             # deletes the FK/IK chains the live rig is driving BN through, so
-            # it must not run until BN can hold its own pose - see
-            # restore_bn_for_build.
+            # restore_bn_for_build has to run before it.
             picked = []
             for jnt in selected:
                 if cmds.objectType(jnt, i='joint'):
@@ -420,16 +435,13 @@ def guard_unique_rigparts(rignames=None):
     Abort the build when a rig part name is carried by more than one joint
     chain in the scene.
 
-    Every node a build creates is named after its rig part - controls,
-    curves, groups, the FK and IK skeletons - so two chains answering to one
-    rig part have the build wiring a single rig out of both, and there is no
-    correct guess to make. Joint Chain Builder and Setup can carry on (the
-    first works off the viewport selection, the second picks the chain under
-    ROOT and says which), which is what makes it safe to keep a replacement
-    tail in the scene alongside the one it replaces - right up to the build.
+    Every node a build creates is named after its rig part, so two chains
+    with one name would be wired into a single rig. Joint Chain Builder and
+    Tail Setup can work with such a scene. A replacement tail can therefore
+    stay beside the one it replaces until the build.
 
-    Runs BEFORE cleanup, which tears the existing rig down: aborting after
-    that would leave the scene stripped and unbuilt.
+    Runs BEFORE cleanup. Aborting after that would leave the scene without a
+    rig.
 
     Arguments
         rignames (list): rig parts to check, or None for RIGPARTS

@@ -2,96 +2,111 @@
 # rig_tail_fk.py
 author: Daisy Jane @gnitemouse
 
-Rig Tail FK: variable FK for tails, tentacles and trunks.
+Variable FK: a few controls that slide along a tail, each bending the joints
+near it.
 
-A few controls slide along the chain and each bends the joints near them,
-instead of one control per joint. Rotating a control bends the tail under
-it, fading to nothing at the edge of its reach; sliding the control moves
-that bend along the tail.
+This header is a guide to the module. It explains what the animator sees,
+follows the network step by step, and ends with how to change it and what to
+watch for. For the dials, see Variable FK in rig_tail_documentation.md.
 
-OVERVIEW
-    NUM_CTRL_FK controls (3 by default), each with three dials:
-        position (0-10)   where it sits: 0 at the base, 10 at the tip
-        falloff (0.1-10)  how far its bend reaches along the chain
-        rotate            the bend itself
-    A control also reports num_joints, the number of joints currently in
-    its range, for the animator to read.
+USING IT
 
-ARCHITECTURE
-    Controls slide
-        Each control's position drives a pointOnCurveInfo on the FK curve,
-        which places the control's parent group. See set_curveinfo_fk.
-    Joints receive
-        Every joint sits under a stack of SDK groups - one per control,
-        plus one for its own FK control. Each control writes into its own
-        layer, so influences accumulate through the hierarchy instead of
-        fighting over a channel. See create_sdk_groups.
-    Weighting
-        weight = max(0, 1 - |joint_pos - ctrl_pos| / falloff)
-        A symmetric linear tent, normalised by the number of joints in
-        range, so widening the falloff spreads the same total bend further
-        rather than adding more of it. See falloff_rotation.
-    Layering
-        A control also carries the rotation of every control before it, so
-        the chain reads as FK: bending control 1 carries 2 and 3 with it.
-    Twist / roll / offset
-        A separate network on the same SDK stack, so the basectrl dials
-        that drive the IK spline handle work in FK mode too. The BN chain
-        blends between the FK and IK drivers (rig_tail_matrix), so there
-        is no switching network here. See connect_twist_roll.
-    Root turn
-        The up-vector base control turns the root joint, so the tail has
-        one handle at its base in every mode: in IK it gives the root its
-        twist, in FK its whole orientation. See connect_root_turn.
+    rig_tail.rig_tail_fk builds the network once the FK curve and the
+    controls exist:
 
-TWO METRICS, easily confused
-    position   what the animator reads - a fraction of TAIL LENGTH, so 5
-               is halfway down the tail.
-    joint_pos  what the network compares against - a fraction of the
-               curve's PARAMETER range (a normalised Greville abscissa),
-               which is what a pointOnCurveInfo needs to land on a joint.
-    The two diverge wherever joints are unevenly spaced. A remapValue per
-    control converts the first into the second (set_curveinfo_fk); always
-    read it through control_position_plug, never off the raw dial.
+        rt_fk.set_curveinfo_fk(rigname, curve, controls)
+        group = rt_fk.create_sdk_groups(rigname, joints)
+        layers = rt_fk.get_sdk_groups(joints)
+        for n in range(rt_constants.NUM_CTRL_FK):
+            rt_fk.falloff_rotation(rigname, n, joints, layers[n])
 
-KEY DECISIONS
-    Stock nodes only, wired with maya.cmds. The module installs by copying
-    scripts: no compiled plugin, no per-Maya-version or per-platform
-    builds, and a rig opens on any machine that can open Maya, render
-    nodes included. Every intermediate value stays an inspectable plug, so
-    the network can be debugged in the Node Editor and fixed in a scene
-    without a rebuild.
+    rig_tail_connect adds twist, roll and offset, and the turn of the root.
 
-    The cost is node count, which scales with controls x joints, so the
-    weighting is kept lean at four nodes per joint per control. For the
-    compiled alternative see Serguei Kalentchouk's write-up in the credits
-    below: the same job as one C++ node, at the price of a build matrix
-    and scenes that will not open without the plugin.
+WHAT A CONTROL HAS
 
-    Rotation only. Controls transmit rotation; position along the chain,
-    stretch and twist come from their own networks, which keeps each on a
-    separate channel of the SDK stack.
+        position    where it is: 0 at the base, 10 at the tip
+        falloff     how far its bend reaches along the chain
+        rotate      the bend itself
+        num_joints  how many joints are in reach, to read only
 
-    Falloff stays in joint_pos units while position reads in tail length.
-    A width cannot pass through a point-wise remap, and joint units are
-    what make num_joints a meaningful joint count.
+HOW IT WORKS
 
-FUNCTIONS
-    control_position_plug   Plug carrying a control's position in joint_pos units
-    set_curveinfo_fk        Wire controls to slide along the curve
-    falloff_rotation        Distribute one control's rotation across joints in range
-    create_sdk_groups       Build the per-joint SDK stack, one layer per control
-    get_sdk_groups          Collect existing SDK groups, grouped by layer
-    put_jnt_under_sdk_groups  Nest a joint into its stack, keeping its rest pose
-    connect_twist_roll      Give the FK chain twist, roll and offset
-    connect_root_turn       Turn the root joint with the up-vector base control
-    offset_unit_scale       Scene units per unit of offset, so FK matches IK
-    scale_root_offset       Grow the base joint's rest offset with global scale
+    1. The control slides. Its position drives a pointOnCurveInfo on the FK
+       curve, which places its group (set_curveinfo_fk).
+    2. Each joint has a stack of groups above it: one for each variable FK
+       control, and one for its individual control (create_sdk_groups). Each
+       control turns its own layer, so the bends add up through the
+       hierarchy.
+    3. The bend fades with distance (falloff_rotation):
+
+           weight = max(0, 1 - |joint_pos - ctrl_pos| / falloff)
+           joint_rotation = rotation * weight / num_joints
+
+       Because of num_joints, a wider falloff spreads the same bend over
+       more joints. It doesn't add bend.
+    4. A control also adds the rotation of the controls before it, so the
+       tail bends as an FK chain does.
+    5. connect_twist_roll gives the chain the twist, roll and offset dials,
+       which drive the IK spline handle too.
+    6. connect_root_turn lets the up-vector base control turn the first
+       joint. The tail then has a handle at its base in every mode.
+
+POSITION AND JOINT_POS
+
+    These two are easy to confuse:
+
+        position   what the animator sees. A fraction of the tail's length.
+        joint_pos  what the network compares. A fraction of the curve's
+                   parameter range, which pointOnCurveInfo needs.
+
+    They differ wherever the bones have different lengths. A remapValue for
+    each control turns the first into the second. Read it with
+    control_position_plug, never from the dial, so that a control bends the
+    joints it is drawn on. falloff is in joint_pos units.
+
+ADDING TO IT
+
+    A new input that turns or moves the FK joints needs a channel of the
+    stack that nothing else drives. These are taken:
+
+        layer rotate             the variable FK controls
+        first layer translate    stretch, and offset on the first joint
+        SDK_JNT rotate           individual FK, twist and roll
+        joint rotate             the root turn, on the first joint
+
+    Twist and roll go through an add node, so an input can be added there.
+
+THINGS TO WATCH FOR
+
+    The number of nodes grows with controls times joints. Keep the network
+    of one joint small.
+
+    Twist gives every joint the same amount, and the hierarchy adds it up.
+    Weighting it by joint would add it twice.
+
+    FK offset is close to IK offset but not the same. IK moves the joints
+    along the curve, and FK slides the whole chain. offset_unit_scale makes
+    the dial mean the same distance in both.
+
+    connect_root_turn measures the frames of the joint and the control at
+    build, so the rig must be at rest then. The build makes sure of that.
+
+Functions:
+    set_curveinfo_fk: make the controls slide along the curve
+    control_position_plug: a control's position, in joint_pos units
+    falloff_rotation: spread one control's rotation over its joints
+    create_sdk_groups: the stack of groups above every FK joint
+    get_sdk_groups: the existing groups, by layer
+    put_jnt_under_sdk_groups: move a joint under its stack
+    connect_twist_roll: the twist, roll and offset dials for FK
+    connect_root_turn: turn the first joint with the up-vector control
+    offset_unit_scale: scene units for one unit of offset
+    scale_root_offset: the first joint's share of the global scale
 
 Credits:
 - Variable FK based on elephant trunk rig by Jeff Brodsky (vimeo.com/72424469)
-- Serguei Kalentchouk, 'Variable FK Revisited' - the same method built as a
-  compiled C++ node, worth reading if you want to go that way:
+- Serguei Kalentchouk, 'Variable FK Revisited': the same method as a compiled
+  C++ node, which needs fewer nodes but a plugin on every machine:
   https://medium.com/@k_serguei/variable-fk-revisited-9e8435c0c337
 '''
 
@@ -139,21 +154,17 @@ def set_curveinfo_fk(rigname, curve, controls, typ=rt_constants.TYPE_FK):
     Slide each variable-FK control along the curve from its position dial,
     by driving its parent group from a pointOnCurveInfo.
 
-    The remapValue in that chain is what keeps a control drawn on the
-    joints it actually rotates. poci.turnOnPercentage takes a fraction of
-    the curve's PARAMETER range rather than of its length, and the two
-    diverge wherever the bones are uneven, far enough on a tapered chain to
-    draw a control well away from its own bend. So the ramp carries one
-    point per joint, mapping that joint's length fraction to its Greville
-    fraction. Points are sampled off the curve itself, so degree and CV
-    count cannot drift out of step with create_curve.
+    The remapValue in that chain keeps a control drawn on the joints it
+    rotates. poci.turnOnPercentage takes a fraction of the curve's PARAMETER
+    range, not of its length, and the two differ where the bones are uneven.
+    The ramp has one point per joint, from that joint's length fraction to
+    its Greville fraction. The points are sampled from the curve itself.
 
     falloff_rotation reads the same remap output through
-    control_position_plug, which is what holds the two together.
+    control_position_plug.
 
-    The ramp is built from the REST curve, so a curve stretching under
-    animation drifts the mapping slightly, the same class of static
-    approximation as offset_unit_scale.
+    The ramp is built from the REST curve, so the mapping is slightly off
+    while the curve is stretched.
 
     Position, joint_pos and the curve parameter all run base to tip. Call
     after setting control attributes.
@@ -237,10 +248,9 @@ def falloff_rotation(rigname, n, joints, sdks, typ=rt_constants.TYPE_FK):
         weight = max(0, 1 - |joint_pos - ctrl_pos| / falloff)
         joint_rotation = rotation * weight / num_joints
 
-    A symmetric linear tent - full strength under the control, fading to
-    zero at either edge of the falloff and staying there. Dividing by
-    num_joints means widening the falloff spreads the same total bend over
-    more joints rather than adding more of it.
+    A symmetric linear tent: full strength under the control, fading to zero
+    at either edge of the falloff. Dividing by num_joints means a wider
+    falloff spreads the same total bend over more joints.
 
     `rotation` is this control's rotation plus that of every control before
     it, so the chain reads as FK: bending control 1 carries 2 and 3 along.
@@ -252,19 +262,14 @@ def falloff_rotation(rigname, n, joints, sdks, typ=rt_constants.TYPE_FK):
         num_joints        joints currently in range, computed here from
                           falloff and reported back to the animator
 
-    The weight falls out of a single remapValue per joint. Normalising an
-    input between two bounds is what that node already does, and
-    inputMin/inputMax are connectable, so driving them from ctrl_pos -/+
-    falloff yields the tent's position directly with no arithmetic nodes in
-    front. Those bounds do not vary along the chain, which is why they are
-    built per control rather than per joint.
+    The weight comes from a single remapValue per joint. Its inputMin and
+    inputMax are driven by ctrl_pos -/+ falloff. Those bounds are the same
+    for every joint, so they are built once per control.
 
     A mirror multiply sits between the rotation sum and the weighting. On
-    the mirrored side of an L/R pair the controls stand in a
-    behaviour-mirrored frame (rt_control.mirror_control_frames) pointing two
-    axes the other way from the joints', and negating those two puts gizmo
-    and bend back in agreement, so one value poses the pair as mirror
-    images.
+    the mirrored side of an L/R pair the controls have a mirrored frame
+    (rt_control.mirror_control_frames), with two axes pointing the other way
+    from the joints'. Those two are negated here.
 
     Comparisons against jnt.joint_pos go through control_position_plug, so
     a control rotates the joints it is drawn on. See set_curveinfo_fk.
@@ -325,8 +330,7 @@ def falloff_rotation(rigname, n, joints, sdks, typ=rt_constants.TYPE_FK):
         i += 1
     # Output: f'{rotsum}.output3D' = accumulated rotation
 
-    # One node per control - every control summed above is on this side, in
-    # this frame. See the docstring for what the signs correct.
+    # One node per control. See the docstring for what the signs correct.
     rotation_plug = f'{rotsum}.output3D'
     signs = rt_mirror.control_signs(rigname)
     if signs:
@@ -370,16 +374,12 @@ def falloff_rotation(rigname, n, joints, sdks, typ=rt_constants.TYPE_FK):
         NN = rt_naming.get_index_from_name(jnt)
         sdk_name = f'{control}_{NN:02d}'
 
-        # The tent, in one node. joint_pos is normalised against the window
-        # and clamped there, then the ramp - three linear points running
-        # 0 -> 1 -> 0 - is sampled, clamping again at its end points, so a
-        # joint past the falloff reads 0 with no condition node. The ramp
-        # being symmetric is what saves branching on which side of the
-        # control the joint sits.
+        # The tent, in one node. joint_pos is normalised and clamped to the
+        # window, and the ramp runs 0 -> 1 -> 0 over it. A joint past the
+        # falloff reads 0, so no condition node is needed.
         #
-        # outputMax carries the 1/num_joints scaling: the node returns
-        # outputMin + (outputMax - outputMin) * ramp with outputMin at 0, so
-        # the weight arrives already divided.
+        # outputMax carries the 1/num_joints scaling, so the weight comes
+        # out already divided.
         weight = f'{sdk_name}_weight_remapValue'
         rt_maya.create_node('remapValue', weight)
         # value is a compound of (position, floatValue, interp), so a ramp
@@ -416,27 +416,20 @@ def create_sdk_groups(rigname, joints, typ=rt_constants.TYPE_FK):
 
         sdk_01 > sdk_02 > sdk_03 > ctrl_sdk > joint
 
-    A layer each is what lets the controls' influences accumulate through
-    the hierarchy instead of contending for one channel: falloff_rotation
-    writes a single control's weighted rotation into a single layer, while
-    twist, roll and stretch each own a different channel of the same stack.
-    Every layer also carries a copy of the joint's joint_pos, so the
-    weighting network can read it locally.
+    falloff_rotation writes one control's weighted rotation into one layer,
+    so the influences add up through the hierarchy. Every layer also has a
+    copy of the joint's joint_pos for the weighting network.
 
     Built from the tip down, with each layer's transform baked into
     offsetParentMatrix as it is placed, leaving local rotate at zero for
     falloff_rotation to drive.
 
-    Existing groups are reused where they stand, so a rebuild after a light
-    teardown leaves almost nothing to do here.
+    Existing groups are reused where they are, so there is little to do
+    after a light teardown.
 
     One scene query up front picks between two inner loops. With no SDK
-    group for this part in the scene every group below is created here, so
-    the reuse tests can only answer the same way for all of them and the
-    fresh loop skips them. It also skips the match/bake pair, which on two
-    groups created at identity matches what already matches and bakes an
-    identity, and creates each group nested and unlocked outright rather
-    than placing and unlocking it afterwards.
+    group for this part in the scene, the fresh loop skips the reuse tests
+    and the match/bake pair, and creates each group nested and unlocked.
 
     Arguments
         rigname (str): Name of rig component
@@ -470,7 +463,7 @@ def create_sdk_groups(rigname, joints, typ=rt_constants.TYPE_FK):
             rt_maya.match_transform(fkjnt_grp, basectrl, moc=0)
 
     # SDK_GRP and SDK_JNT both end with the SDK label, so one pattern covers
-    # the whole stack - the same pattern restore_fk_joint_chain deletes by.
+    # the whole stack. restore_fk_joint_chain deletes by the same pattern.
     sdk_pattern = f'{typ}_{rigname}_*_{rt_constants.SDK}'
     fresh = not cmds.ls(sdk_pattern, type='transform')
 
@@ -573,18 +566,15 @@ def put_jnt_under_sdk_groups(jnt, first_sdk_grp, last_sdk_grp):
     '''
     Nest a joint into its SDK stack without moving it.
 
-    The stack takes the joint's place in the hierarchy: it is parented
-    alongside the joint under the joint's own parent, cleared, placed on the
-    joint and baked, and the joint then moves underneath it. Its rest
-    transform ends up baked into the top group's offsetParentMatrix, which
-    leaves local rotate at zero for falloff_rotation to drive - a rest
-    orientation left on that channel would be overwritten the instant the
-    connection is made.
+    The stack takes the joint's place in the hierarchy: it is parented under
+    the joint's own parent, cleared, placed on the joint and baked, and the
+    joint then moves underneath it. The rest transform ends up in the top
+    group's offsetParentMatrix, which leaves local rotate at zero for
+    falloff_rotation to drive.
 
-    The joint moves ONCE, which is what the ordering buys. Joints are
-    wrapped tip-first, so a joint already carries the whole wrapped chain
-    below it and every reparent drags that subtree along - the most
-    expensive command in the build on a long part.
+    The joint moves only ONCE. Joints are wrapped tip-first, so a joint has
+    the whole wrapped chain below it, and reparenting that is slow on a long
+    tail.
 
     Returns immediately if the joint is already nested, which is the usual
     case on a rebuild.
@@ -620,7 +610,7 @@ def put_jnt_under_sdk_groups(jnt, first_sdk_grp, last_sdk_grp):
         if transf != last_sdk_grp:
             cmds.ungroup(transf)
     else:
-        # No parent - simple case
+        # No parent
         rt_maya.match_transform(first_sdk_grp, jnt, moc=0)
         rt_maya.parent_to(jnt, last_sdk_grp, a=1)
 
@@ -633,18 +623,15 @@ def connect_twist_roll(rigname, joints):
 
     Builds the FK-side equivalent of what those three dials do to the IK
     spline handle, so they work in either mode. The BN chain blends between
-    the FK and IK drivers (rig_tail_matrix), so there is no switching
-    network here - both sides simply exist.
+    the FK and IK drivers (rig_tail_matrix), so no switch is needed here.
 
     twist   linear world-space ramp, zero at the base to full at the tip.
         Every joint gets the SAME local increment (twist / N) about the aim
         axis, on its SDK_JNT layer: local rotations compound down a serial
-        chain, so a constant increment integrates into a linear ramp by
-        itself. Weighting by joint index would double-compound it into a
-        curve - do not do that.
+        chain, so a constant increment adds up to a linear ramp. Do not
+        weight it by joint index, which would add it twice.
     roll    rigid roll of the whole chain, no ramp. Only the FIRST joint
-        takes the value; the rest inherit it through the hierarchy. Adding
-        it per joint, as twist does, would stack into a staircase.
+        takes the value; the rest inherit it through the hierarchy.
     offset  slides the chain along its own length, on the base joint's
         layer-1 translate. An APPROXIMATION of the IK meaning: on the
         spline handle offset re-samples joints along the curve, which has
@@ -652,9 +639,8 @@ def connect_twist_roll(rigname, joints):
         or gently curved tail, not on a tight curl.
 
     Sources come from rt_ctrlall.resolved_plug, never the basectrl
-    attribute directly - with the Main Controller dashboard active the
-    tail's own value is only one input of its override condition, and
-    reading behind that makes the cog's 'All Twist' look dead in FK mode.
+    attribute directly, or the cog's 'All Twist' would do nothing in FK
+    mode.
 
     All three carry an L/R mirror sign (rig_tail_mirror), so a pair obeys
     MIRROR_BEHAVIOR on the aim axis the way curl and wave do on theirs.
@@ -691,7 +677,7 @@ def connect_twist_roll(rigname, joints):
     roll_src = rt_ctrlall.resolved_plug(rigname, 'roll')
     offset_src = rt_ctrlall.resolved_plug(rigname, 'offset')
 
-    # L/R mirror signs for the aim axis - the one all three dials act on
+    # L/R mirror signs for the aim axis, which all three dials act on
     aim_key = rt_mirror.aim_axis()
     rot_sign = rt_mirror.rotation_signs(rigname).get(aim_key, 1.0)
     trn_sign = rt_mirror.translation_signs(rigname).get(aim_key, 1.0)
@@ -765,7 +751,7 @@ def connect_twist_roll(rigname, joints):
         rt_maya.create_node('multiplyDivide', scale_node)
         cmds.setAttr(f'{scale_node}.operation', 1)  # multiply
     cmds.connectAttr(offset_src, f'{scale_node}.input1X', f=1)
-    # Translation sign, not the rotation one - see the docstring
+    # Translation sign, not the rotation one (see the docstring)
     cmds.setAttr(f'{scale_node}.input2X',
                  offset_unit_scale(rigname) * trn_sign)
     # The unit scale is measured at build scale; IK's offset is a curve
@@ -791,13 +777,11 @@ def connect_root_turn(rigname, ctrl, joint):
     '''
     Turn the FK chain at its root with the up-vector base control.
 
-    In the IK modes the root joint aims along the curve, so bending the
-    curve near the base turns the root with nothing at the root moving,
-    and this control gives it its twist. FK's root turns only with the
-    base control or a falloff that reaches it, which the variable FK layout
-    rarely gives, and a root left behind swings the whole tail. Driving
-    FK's root from the same control gives the tail one base handle in
-    every mode, and the matcher an exact way to turn FK's root.
+    In the IK modes the root joint aims along the curve, and this control
+    gives it its twist. FK's root would turn only with the base control or a
+    falloff that reaches it, which the variable FK layout rarely gives.
+    Driving FK's root from the same control gives the tail one base handle
+    in every mode, and Match and Switch an exact way to turn FK's root.
 
     The control's local rotation M becomes the same turn in world space on
     the joint's own rotate channels, which nothing else drives:
@@ -903,11 +887,9 @@ def offset_unit_scale(rigname):
     Scene units the chain slides per 1.0 of `offset`, so FK and IK offset
     read the same at the same dial value.
 
-    The two are not natively in the same units. On the spline handle
-    `.offset` is a CURVE PARAMETER shift - one unit moves the joints by one
-    parameter's worth of arc length - while the FK network writes scene
-    units straight onto a translate. Left unconverted, switching mode with
-    offset dialled in jumps.
+    On the spline handle `.offset` is a CURVE PARAMETER shift, while the FK
+    network writes scene units onto a translate. Without the conversion, the
+    tail would jump when the mode is switched with an offset set.
 
     Measured against the curve the IK handle solves against, since its
     parameter range is what offset indexes. The FK curve is the fallback

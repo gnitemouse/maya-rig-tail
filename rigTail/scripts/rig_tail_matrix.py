@@ -1,37 +1,70 @@
 '''
-rig_tail_matrix.py
+# rig_tail_matrix.py
 author: Daisy Jane @gnitemouse
 
-Drives the BN (bind) joints from the FK/IK driver chains with pure
-matrix math. Each BN joint keeps translate/rotate/jointOrient zeroed
-and receives its whole transform through the offsetParentMatrix (OPM)
-plug - no constraints, no decomposition, no Euler conversions.
+Drives the BN joints from the FK and IK chains with matrices.
 
-Per BN joint the OPM is a product of up to three layers:
+This header is a guide to the module. It explains what drives a joint,
+follows the network of one joint, and ends with how to add to it and what to
+watch for.
 
-    OPM = fx (curl*wave*noise) * baseLocal * squashInv(parent)
+USING IT
 
-    baseLocal - the driver joint's worldMatrix, blended between the FK
-        and IK chains (blendMatrix driven by the cog switch attribute
-        when both are built), multiplied by the inverse of the parent
-        driver's worldMatrix. This yields motion local to the parent;
-        the BN hierarchy itself supplies the rest.
-    fx        - composeMatrix pure rotations from rig_tail_anim,
-        multiplied in front so each joint rotates about its own pivot.
-    squashInv - inverse of the parent's squash scale. rig_tail_stretch
-        drives BN scaleY/Z, and a scaled parent would shear every OPM
-        child and compound down the chain; this term cancels it.
+    rig_tail_connect calls it for each rig part, before the effects are
+    built:
 
-Missing layers are skipped: with no FX and no squash, baseLocal drives
-the OPM directly. Rebuild-safe: nodes are looked up by name and
-reused, and stale connections from previous builds are broken.
+        rt_matrix.build_matrix_offset_network(rigname, fk, ik)
+
+WHAT DRIVES A JOINT
+
+    Translate, rotate and jointOrient of a BN joint stay at zero. Its
+    transform comes in through offsetParentMatrix:
+
+        offsetParentMatrix = effects * baseLocal * squashInv
+
+        effects    the rotations of curl, wave and noise (rig_tail_anim).
+                   They come first, so a joint turns about its own pivot.
+        baseLocal  the motion of the FK or IK joint, relative to the one
+                   above it
+        squashInv  the inverse of the parent's squash. Without it, a scaled
+                   joint would shear every joint under it.
+
+    A part that isn't needed is left out.
+
+HOW THE NETWORK IS BUILT
+
+    1. Every BN joint of the part is set to zero.
+    2. For each joint, a blendMatrix takes the world matrices of its FK and
+       IK joints. The mode switch sets the blend.
+    3. A multMatrix multiplies that by the inverse of the same blend one
+       joint up. The result is baseLocal. The first joint uses the inverse
+       of its parent in the scene.
+    4. The effect and squash matrices are multiplied in, and the result is
+       connected to offsetParentMatrix.
+
+ADDING TO IT
+
+    A new layer: decide where it goes in the product, and add its plug to
+    matrix_plugs in create_matrix_nodes_for_joint. A new effect only has to
+    be added to the list in build_matrix_offset_network.
+
+THINGS TO WATCH FOR
+
+    From step 1 until step 4 is done, the pose of the skeleton exists only
+    in the FK and IK joints. A build that stops in between leaves the BN
+    joints stacked on one point. rig_tail_restpose has the rest pose.
+
+    baseLocal uses the parent of the driver, not the BN parent. An effect on
+    the BN parent is then passed on to the joints under it and not
+    cancelled.
+
+    The mode comes from rig_tail_ctrlall.ikfk_driver, the plug that the
+    controls use too. The joints and the controls must never be in different
+    modes.
 
 Functions:
-    build_matrix_offset_network: Zero BN joints, build OPM network for chain
-    create_matrix_nodes_for_joint: Build the network for one BN joint
-    _get_driver_joint: Pick the FK or IK driver joint for an index
-    _get_compose_output_attr: composeMatrix output attr (Maya version)
-    _get_parent_squash_inverse: Matrix plug cancelling parent BN squash scale
+    build_matrix_offset_network: build the network for one rig part
+    create_matrix_nodes_for_joint: build the network for one joint
 '''
 
 import maya.cmds as cmds
@@ -129,11 +162,8 @@ def _get_driver_joint(rigname, index, fk, ik):
     return None
 
 
-# Which output attribute composeMatrix carries, resolved once per session.
-# It is a property of the running Maya, not of the node, so the answer
-# cannot differ between nodes - but this is asked for every FX layer of
-# every BN joint of every rig part, which was up to two attributeQuery
-# calls each. None until the first detection.
+# Which output attribute composeMatrix has, found once per session since it
+# depends only on the running Maya. None until the first detection.
 _COMPOSE_OUTPUT = None
 
 

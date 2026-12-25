@@ -2,34 +2,75 @@
 # rig_tail_build_ui.py
 author: Daisy Jane @gnitemouse
 
-Tail Builder window.
-The Qt binding comes from rig_tail_qt, which picks PySide6 or PySide2
-to match the running Maya.
+The Tail Builder window and its editors.
 
-Main window (RigTailUI) shows the current configuration, the build
-options, and buttons that open pop-up editors:
-  - RigPartsEditor: edit RIGPARTS or fill it from selected joints
-  - NamingTemplateEditor: edit naming templates per section
-    (type labels, controls/joints, groups, curves/clusters, spline,
-    ikfk attributes)
-  - ConstantsEditor: edit numeric constants (control counts and sizes)
+This header is a guide to the module. It covers what the window does with
+the settings, how it stays in step with Tail Setup, and how to add to it.
+For what each button and option does, see Tail Builder in
+rig_tail_documentation.md.
 
-Three buttons along the bottom: Remove Rig strips an existing rig back
-to skeleton + geometry (destructive, confirms first), Build Rig keeps
-unchanged tails as they are (the joint cache decides), and Force Rebuild
-tears everything down first. The force flag lasts exactly one click - it
-is never persisted, so a saved config can never leave every build
-forcing. The other options, including the two geometry settings Bind
-Geometry (BIND_GEOMETRY) and Keep Weights (KEEP_WEIGHTS), are committed
-to rig_tail_constants on build AND on close, so they survive reopening.
+USING IT
 
-A build that would add rig joints to an already-painted skinCluster at
-weight 0 - the joint-count-change case, where the rig looks built and the
-mesh still follows the joints it was painted to - confirms first
-(confirm_unpainted_influences).
+        import rig_tail_build_ui
+        rig_tail_build_ui.show_ui()
 
-All edited values live in rig_tail_constants and can be imported or
-exported through a user-chosen JSON config file (Load/Save Config).
+HOW THE WINDOW WORKS
+
+    1. load_current_values fills the fields from rig_tail_constants, and
+       save_current_values writes them back, on a build and on close.
+    2. Build Rig checks that there is something to build, writes the fields,
+       and calls rig_tail.rig_tail_multiple. It closes the window if the
+       build works.
+    3. Force Rebuild does the same with FORCE_REBUILD on. That is set for
+       the one click and never saved.
+    4. Remove Rig asks first, then calls rig_tail_cleanup.remove_rig.
+
+    The editors write to rig_tail_constants when OK is clicked. Renaming and
+    removing a built part in RigPartsEditor change the scene right away.
+
+HOW THE TWO WINDOWS STAY IN STEP
+
+    Tail Builder and Tail Setup share one set of settings. Each has some of
+    them in its own fields and writes those back later. With both open, one
+    could write old values over a config that the other has loaded. So the
+    window that changes something calls one of these:
+
+        reload_windows    after Load Config. The other window reads its
+                          fields again.
+        commit_windows    before Save Config. Every open window writes its
+                          fields, so the file has the changes of both.
+        refresh_windows   after a change to rig parts, names, sizes or the
+                          root name. The other window redraws its summary.
+
+    The windows find each other by object name (settings_windows). The shelf
+    buttons reload these modules, so a module global would be lost while its
+    window is still open.
+
+ADDING TO IT
+
+    A new option: add its setting to rig_tail_constants, a checkbox in
+    setup_ui, and a line in load_current_values and in save_current_values.
+    If update_display shows it, call refresh_windows after changing it.
+
+THINGS TO WATCH FOR
+
+    Get Qt from rig_tail_qt, never from PySide.
+
+    confirm_unpainted_influences asks before a build adds joints without
+    weights to a painted mesh. Such a rig looks finished, but the mesh
+    doesn't follow the new joints.
+
+Functions:
+    show_ui: open the Tail Builder, closing the one that is open
+    get_maya_window: Maya's main window, for parenting
+    settings_windows: the open Tail Builder and Tail Setup windows
+    commit_windows: write the fields of every open window
+    reload_windows: read the fields again in the other window
+    refresh_windows: redraw the summary of the other window
+    RigTailUI: the Tail Builder window
+    RigPartsEditor: the editor for the list of rig parts
+    NamingTemplateEditor: the editor for naming templates
+    ConstantsEditor: the editor for control counts and sizes
 '''
 
 import os
@@ -617,15 +658,11 @@ class RigTailUI(QtWidgets.QDialog):
         '''
         Snapshot the main-window checkboxes into rig_tail_constants.
 
-        The RIGPARTS / naming / size editors already write to the constants
-        module when their OK is clicked, so those survive reopening the
-        window. The main-window checkboxes had no such path - they were
-        read only at build time - so they reset on reopen. Called from
-        closeEvent so any close persists them, not only a build.
+        Called on a build and from closeEvent, so the options are still set
+        when the window is opened again.
 
-        Conditioned the same way as the build: individual FK needs FK, so
-        an unreachable combination is never stored. Stretchy has no such
-        condition - it builds against whichever chains are built.
+        Individual FK needs FK, so it is stored as off without it. Stretchy
+        works with whichever chains are built.
         '''
         fk = self.chk_fk.isChecked()
         ik = self.chk_ik.isChecked()
@@ -679,10 +716,9 @@ class RigTailUI(QtWidgets.QDialog):
             self._summary_line('ROOT', f"'{rt_constants.ROOT}'"),
             self._summary_line('RIGPARTS', parts),
         ]
-        # Excluded parts are not built, so say so here rather than leaving
-        # RIGPARTS reading as the build list it no longer is. Labelled
-        # EXCLUDE, not RIGPARTS_EXCLUDE, to keep the value column near the
-        # left edge.
+        # RIGPARTS isn't the list of what is built, so show the excluded
+        # parts too. Labelled EXCLUDE, not RIGPARTS_EXCLUDE, to keep the
+        # value column near the left edge.
         excluded = [p for p in parts
                     if p in set(rt_constants.RIGPARTS_EXCLUDE or [])]
         if excluded:
@@ -810,7 +846,7 @@ class RigTailUI(QtWidgets.QDialog):
         if not filepath:
             return
         if rt_constants.save_config(filepath):
-            # LOADED_CONFIG now names the saved file, in both windows
+            # Both windows show the name of the saved file (LOADED_CONFIG)
             self.update_display()
             refresh_windows(self)
             QtWidgets.QMessageBox.information(
@@ -921,19 +957,13 @@ class RigTailUI(QtWidgets.QDialog):
         Warn before a preserving bind adds rig joints to an existing
         skinCluster at weight 0, and let the build be called off.
 
-        This is the joint-count-change trap. Nothing errors: the painted
-        weights stay on the joints that had them, the joints the chain has
-        gained since join the cluster weightless, and the mesh goes on
-        following the old joints while the new ones do nothing. The rig
-        looks built and the tail deforms wrong, which is the worst way for
-        a build to fail - so it is said out loud, before the build, while
-        the two checkboxes that decide it are still on screen.
+        This happens when a painted chain has gained joints. Nothing errors:
+        the new joints join the skinCluster without weights, and the mesh
+        goes on following the old ones.
 
-        Reads the chains from the scene (detect_joints_bn) because the
-        cached JOINTS_BN is empty in a fresh session; it is the same
-        non-destructive detection Setup and the build both start from.
-        Best-effort - a scene this cannot read is not a reason to block a
-        build, and the build's own log warning still covers it.
+        Reads the chains from the scene (detect_joints_bn), because the
+        cached JOINTS_BN is empty in a fresh session. If the check fails, the
+        build goes ahead, and its own log warning covers the case.
 
         Arguments:
             parts (list): Rig parts this build will act on
@@ -1015,8 +1045,7 @@ class RigTailUI(QtWidgets.QDialog):
                 'No built rig found in this scene.')
             return
 
-        # Say what it will actually take before asking - the answer differs
-        # from "the rig" whenever a built part is excluded
+        # Say what it will take before asking, since an excluded part stays
         parts, kept = rt_cleanup.removal_scope()
         if not parts:
             QtWidgets.QMessageBox.information(self, 'Remove Rig',
@@ -1085,11 +1114,9 @@ class RigPartsEditor(QtWidgets.QDialog):
     apart. Removing a part that is built in the scene asks first, then
     removes its rig on the spot, like Rename not deferred to OK.
 
-    Excluded parts stay in RIGPARTS - they keep their name, stay
-    renameable, and still resolve for L/R pairing - they are simply left
-    alone: Setup does not orient or mirror them and leaves their geometry
-    bound, and the build neither tears their rig down nor rebuilds it.
-    See rt_constants.RIGPARTS_EXCLUDE.
+    Excluded parts stay in RIGPARTS and can be renamed. Setup does not
+    orient or mirror them, and the build leaves their rig as it is. See
+    rt_constants.RIGPARTS_EXCLUDE.
 
     The editor is shared by both windows, so `phase` names the caller
     ('Setup' or 'Build') for the wording that would otherwise have to
@@ -1299,9 +1326,9 @@ class RigPartsEditor(QtWidgets.QDialog):
                 'Joint Chain Builder, or add the rig part by name with Add.')
             return
 
-        # Every part listed is included - keeping an exclusion would
-        # silently hold back a part the user just picked. Parts already
-        # listed keep their order; the rest go to their slot on the cog.
+        # Every part listed is included, since the user just picked it.
+        # Parts already listed keep their order; the rest go to their slot
+        # on the cog.
         self.parts_list.clear()
         for name in rt_cache.order_parts(rignames):
             self._insert_part(name)
@@ -1369,9 +1396,8 @@ class RigPartsEditor(QtWidgets.QDialog):
         success, message = rt_cleanup.rename_rigpart(old, new)
         if success:
             item.setText(new)
-            # The scene rename is already committed, so keep the stored
-            # exclusion in step even if the dialog is cancelled afterwards -
-            # otherwise it would still name a part that no longer exists.
+            # The scene is already renamed, so rename the stored exclusion
+            # too, even if the dialog is cancelled afterwards.
             stored = rt_constants.RIGPARTS_EXCLUDE or []
             rt_constants.RIGPARTS_EXCLUDE = [new if p == old else p for p in stored]
             # Backend already updated RIGPARTS/ROOT/caches; refresh main UI

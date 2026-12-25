@@ -2,66 +2,113 @@
 # rig_tail_connect.py
 author: Daisy Jane @gnitemouse
 
-Final wiring phase of the build. rig_tail creates the pieces (joints,
-curves, clusters, controls, node networks); connect_rig_tail assembles
-them into one working rig and creates nothing new of its own beyond
-attributes and constraints.
+Connects the pieces of a build into a working rig: the hierarchy, the dials,
+the mode switch, and the geometry.
 
-Per rig part it parents the FK/IK systems into the hierarchy and
-constrains them to the base control; creates the switch and channel-box
-attributes; wires IKFK mode switching; then hands off to rig_tail_matrix
-for the BN offsetParentMatrix network, rig_tail_anim for FX and
-rig_tail_stretch for squash and stretch, and binds the geometry to the
-BN joints last.
+This header is a guide to the module. It follows the connect phase step by
+step, explains where the dials are and how a mode is switched, and ends with
+how to add to it and what to watch for. For what the modes do, see Modes in
+rig_tail_documentation.md.
 
-Attributes have fixed homes. The per-tail IKFK switch lives on the cog
-control and the stretch, twist and animation dials on the base control,
-mirrored onto every control as proxies. With the Main Controller
-dashboard active (rig_tail_ctrlall) the cog also carries ALL TAILS values
-and per-tail Inherit flags, so consumers must read
-rt_ctrlall.resolved_plug() and rt_ctrlall.ikfk_driver() rather than the
-basectrl or cog plug directly.
+USING IT
 
-Mode switching is constraint weights, not rebuilding. Each curve cluster
-is parent-constrained to one control per mode (spline/ik/float), and set
-driven keys on the switch attribute fade those weights along with control
-and joint visibility, so only the active mode has influence. The spline
-set is fixed at bot/mid/top, and spline_control_index maps its five main
-controls onto however many clusters NUM_CTRL_IK made.
+    A build uses this module in two phases:
 
-The control cache spares repeated rt_control.get_controls_ik() scene
-scans within one build. It is cleared at the start of every build and
-cleanup, so it never outlives the scene state it was read from.
+        rig_tail_cleanup.setup_rig    calls connect_root, connect_cog and
+                                      connect_basectrl, which make the dials
+        rig_tail                      calls connect_rig_tail at the end
+
+HOW THE CONNECT PHASE RUNS
+
+    connect_rig_tail does steps 1 to 5 for each rig part:
+
+    1. connect_fk and connect_ik parent the joints and controls into the
+       rig and wire the mode switch.
+    2. rig_tail_space adds the Space switch. The controls are at rest in
+       their final places by now.
+    3. rig_tail_matrix drives the BN joints.
+    4. rig_tail_anim builds the effects, and connect_stretch wires the
+       stretch dials.
+    5. The geometry is bound to the BN joints.
+    6. match_fk_to_ik_rest moves the FK joints onto the IK joints, so that
+       a switch at rest doesn't move the tail.
+    7. rig_tail_meta records the finished rig in its manifest.
+
+WHERE THE DIALS ARE
+
+    root control   visibility and display (rootctrl_attr_specs)
+    cog control    the IKFK switch of each tail, and with Main Controller
+                   the ALL TAILS dials and Inherit flags
+    base control   stretch, twist and effect dials of its tail
+    others         proxies of the dials of their tail
+
+HOW A MODE IS SWITCHED
+
+    1. constrain_spline_controls constrains each cluster to a control of
+       SplineIK, IK and Float at once.
+    2. setup_switch_ik keys the weights of those constraints on the switch,
+       so only one of them counts. It keys the visibility too.
+    3. setup_switch_fk does the same for the visibility of FK. The BN joints
+       change between FK and IK in rig_tail_matrix, which reads the same
+       switch.
+
+ADDING TO IT
+
+    A new dial on the base control: create it in connect_basectrl, at its
+    place in the channel box. Add it to rig_tail_ctrlall.routed_attr_specs,
+    so that ALL TAILS can drive it, and to the proxies in
+    add_proxy_attributes_to_controls. Read it with
+    rig_tail_ctrlall.resolved_plug.
+
+    A new mode: every cluster needs a target for it in
+    constrain_spline_controls, and a set of keys in setup_switch_ik.
+
+THINGS TO WATCH FOR
+
+    Never read a dial from the base control or the switch from the cog. The
+    Main Controller can override both. rig_tail_ctrlall.resolved_plug and
+    ikfk_driver return the plug to read.
+
+    Maya can only add an attribute at the end of the channel box.
+    enforce_attr_order deletes and adds attributes to change the order, so
+    the caller has to connect them again.
+
+    get_cached_controls_ik saves scene searches within one build. The cache
+    is cleared at the start of each build.
 
 Functions:
-    Entry:
-        connect_rig_tail: assemble one built rig part into a working rig
-        match_fk_to_ik_rest: snap FK onto the IK-solved rest, last
+    Run:
+        connect_rig_tail: the whole connect phase
+        match_fk_to_ik_rest: move the FK rest pose onto the IK one
     Hierarchy:
-        connect_root / connect_cog / connect_basectrl: parent and
-            constrain the control hierarchy
-        connect_fk / connect_ik: parent a mode's system into the rig
-        connect_spline_fk / connect_spline_ik: wire a mode's curve,
-            clusters and handle
-        connect_effects / connect_stretch: hand off to rig_tail_anim
-            and rig_tail_stretch
+        connect_root: parent the root and add its attributes
+        connect_cog: parent the cog and add the switches
+        connect_basectrl: parent a base control and add its dials
+        connect_fk: connect the FK side of a part
+        connect_ik: connect the IK side of a part
+        connect_spline_fk: parent the FK curve
+        connect_spline_ik: parent the spline handle, curves and controls
+        connect_effects: connect the stretch, if it is on
+        connect_stretch: connect the stretch and squash dials
     Attributes:
-        rootctrl_attr_specs: the root control's visibility/display set,
-            in channel-box order
-        enforce_attr_order: rebuild a node's attributes into that order
-        add_ikfk_attributes_to_basectrl / add_twist_attributes_to_basectrl
-        add_attributes_ikfk_switch: the cog's per-tail switch
-        add_switch_proxies_to_control / add_proxy_attributes_to_controls
-        connect_twist_roll_ik: the twist dials onto the spline handle,
-            carrying the mirror sign
+        rootctrl_attr_specs: the root control's attributes, in order
+        enforce_attr_order: put a node's attributes in order
+        add_ikfk_attributes_to_basectrl: a proxy of the switch
+        add_twist_attributes_to_basectrl: the twist, roll and offset dials
+        add_attributes_ikfk_switch: the switches on the cog
+        add_switch_proxies_to_control: the Inherit and switch proxies
+        add_proxy_attributes_to_controls: the dial proxies
+        connect_twist_roll_ik: twist, roll and offset on the spline handle
     Switching:
-        constrain_spline_controls: one constraint per cluster, three
-            targets
-        weight_mid_to_its_place: weight mid by where it actually sits
-        setup_switch_fk / setup_switch_ik / setup_switch_upvec: the
-            driven keys that fade each mode
+        constrain_spline_controls: constrain each cluster to every mode
+        weight_mid_to_its_place: how far mid follows bot and top
+        setup_switch_fk: key the FK side on the switch
+        setup_switch_ik: key the IK side on the switch
+        setup_switch_upvec: key the up-vector controls on the switch
     Cache:
-        cache_controls_ik / get_cached_controls_ik / clear_control_cache
+        cache_controls_ik: store the IK controls of a part
+        get_cached_controls_ik: the stored IK controls
+        clear_control_cache: forget them
 '''
 
 import maya.cmds as cmds
@@ -97,6 +144,7 @@ def cache_controls_ik(rigname):
     return _CONTROL_CACHE[rigname]
 
 def clear_control_cache():
+    '''Forget the stored IK controls of every part.'''
     _CONTROL_CACHE.clear()
 
 def get_cached_controls_ik(rigname):
@@ -106,6 +154,7 @@ def get_cached_controls_ik(rigname):
 # CONNECTIONS ==========================================================
 
 def connect_rig_tail(fk, ik):
+    '''Run the connect phase for every included rig part (see the header).'''
     logger.info('-----------------------------------------------------')
     logger.info('Connect Rig Components')
 
@@ -227,16 +276,12 @@ def rootctrl_attr_specs(fk, ik, root_ctrl):
     '''
     The root control's VISIBILITY / DISPLAY attributes, in channel-box order.
 
-    One ordered list drives creation, ordering and the post-build values, so
-    the three cannot drift apart. Every build lands on this exact state:
-    geometry and controls shown, everything structural hidden, and the
-    export-geometry display override unlocked.
+    One ordered list is used for creation, order and the values after a
+    build: geometry and controls shown, everything structural hidden, and
+    the export-geometry display override unlocked.
 
-    'Locators' is only included when the control already carries it. It
-    belongs to the incoming autorigger rig - this rig builds no locators
-    group for it to drive - so it is positioned and defaulted where it
-    exists, rather than invented as a dead attribute in a scene that never
-    had one.
+    'Locators' is only included when the control already has it. It comes
+    from another autorigger, and this rig builds no locators group.
 
     Arguments
         fk (bool): FK is being built
@@ -272,9 +317,8 @@ def rootctrl_attr_specs(fk, ik, root_ctrl):
         ('clusters', 'Clusters', rt_naming.fstr('', rt_constants.CLUSTERS_GRP), 0, None),
         ('dispDivider', 'DISPLAY', None, None, None),
     ]
-    # export_geo is only created when there is a geometry group to drive, so
-    # only claim a slot for it then - a reorder must not delete an attribute
-    # that the block below would not put back.
+    # export_geo is only created when there is a geometry group to drive. A
+    # reorder must not delete an attribute that isn't put back.
     if cmds.objExists(rt_naming.fstr('', rt_constants.GEOMETRY_GRP)):
         specs.append(
             ('export_geo', 'Export Geometry', None, 0, 'Unlocked:Wireframe:Locked'))
@@ -285,23 +329,16 @@ def enforce_attr_order(node, wanted):
     '''
     Make a node's dynamic attributes appear in the wanted order.
 
-    Maya appends each new attribute to the end of the channel box and offers
-    no reorder command, so an attribute keeps whatever position it was first
-    created at, however far that is from where it belongs on a rig built
-    before it existed. Deleting and re-adding is the only way to move one.
+    Maya adds each new attribute at the end of the channel box and has no
+    reorder command. Deleting and re-adding is the only way to move one.
 
-    Only acts when the order is actually wrong, so a rebuild of an
-    up-to-date rig neither churns attributes nor drops their values. When it
-    does act, the caller must re-add every attribute (and remake its
-    connections) straight afterwards.
+    Only acts when the order is wrong, so a rebuild keeps the values. When
+    it does act, the caller must re-add every attribute and its connections.
 
-    The test is that what is already there forms an exact PREFIX of the
-    wanted order, not merely that it is in the right relative order: any
-    attribute still missing gets appended at the end, so it can only land in
-    the right place if every attribute already present precedes it. A scene
-    holding just 'geo' and 'controls' therefore does need the rebuild -
-    'visibilityDivider' belongs in front of both, and adding it would
-    otherwise strand the VISIBILITY heading below them.
+    The attributes already there must be an exact PREFIX of the wanted
+    order. The right relative order isn't enough, because a missing
+    attribute is added at the end. With only 'geo' and 'controls' there,
+    'visibilityDivider' would end up below them.
 
     Arguments
         node (str): Node holding the attributes
@@ -394,6 +431,8 @@ def connect_root(fk, ik):
                 f"(display layer?); skipping export_geo display override.")
 
 def connect_cog(fk, ik):
+    '''Parent the cog under the root, with the switches and the ALL TAILS
+    dials.'''
     root_ctrl = rt_naming.fstr('', rt_constants.ROOT_CTRL)
     cog_ctrl = rt_naming.fstr('', rt_constants.COG_CTRL)
     logger.debug(f'Connect cog \'{cog_ctrl}\'')
@@ -409,6 +448,7 @@ def connect_cog(fk, ik):
         rt_ctrlall.add_dashboard_to_cog(cog_ctrl, fk, ik)
 
 def connect_basectrl(rigname, fk, ik):
+    '''Parent one base control under the cog and add its dials.'''
     cog_ctrl = rt_naming.fstr('', rt_constants.COG_CTRL)
     basectrl_grp = rt_naming.fstr(rigname, rt_constants.BASECTRL_GRP)
     basectrl = rt_naming.fstr(rigname, rt_constants.BASECTRL)
@@ -440,6 +480,8 @@ def connect_basectrl(rigname, fk, ik):
 # CONNECT FK ===========================================================
 
 def connect_fk(rigname, fk, ik):
+    '''Connect the FK joints and controls of one part. Does nothing without
+    fk.'''
     if not fk:
         return
     logger.debug(f'{rigname}: Connect FK')
@@ -634,6 +676,8 @@ def connect_effects(rigname, fk, ik):
         connect_stretch(rigname, fk, ik)
 
 def connect_stretch(rigname, fk, ik):
+    '''Connect the stretch and squash dials to the nodes of
+    rig_tail_stretch.build_stretch.'''
     logger.debug(f'{rigname}: Connect stretch')
     basectrl = rt_naming.fstr(rigname, rt_constants.BASECTRL)
 
@@ -673,9 +717,8 @@ def add_twist_attributes_to_basectrl(rigname, basectrl, fk, ik):
     twist/roll/offset are created once and drive BOTH modes' networks:
     the IK spline handle's native .twist/.roll/.offset (connect_spline_ik)
     and the FK SDK network (rig_tail_fk.connect_twist_roll). The BN chain
-    follows a blendMatrix of the FK and IK drivers (rig_tail_matrix), so
-    wiring both is what makes one dial work in whichever mode is active -
-    there is no separate switching network to build.
+    follows a blendMatrix of the FK and IK drivers (rig_tail_matrix), so one
+    dial works in whichever mode is active.
 
     This list MUST stay in step with rig_tail_ctrlall.routed_attr_specs,
     or the dashboard's ALL values cannot reach the attributes.
@@ -718,10 +761,9 @@ def add_attributes_ikfk_switch(control, fk, ik):
     # defaulted, since a rebuild reuses the existing attribute and would
     # otherwise keep whatever mode the switch was left in.
     dv = rt_constants.IKFK_SWITCH[3]
-    # The switch is created for the whole roster - an excluded part is not
-    # rebuilt but its rig still needs its switch in the channel box. Only
-    # the parts actually being rebuilt have their mode reset; an excluded
-    # part keeps the mode it was left in, like the rest of its state.
+    # The switch is created for the whole roster. An excluded part is not
+    # rebuilt, but its rig still needs its switch, and keeps its mode. Only
+    # the parts being rebuilt have their mode reset.
     rebuilt = set(rt_cache.active_parts())
     for rigname in rt_constants.RIGPARTS:
         ln_ikfk = rt_naming.fstr(rigname, rt_constants.IKFK)
@@ -735,14 +777,11 @@ def add_switch_proxies_to_control(rigname, control):
     The two proxies every control of a tail carries: whose dials are live
     (Inherit) and which mode it is in (IKFK Switch).
 
-    Split out from the dial proxies so the up-vector controls can take
-    these without the STRETCH and TWIST sections - they shape the spline's
-    up reference rather than the tail, so those dials would mean nothing
-    on them, but the mode and the flag still govern them.
+    Separate from the dial proxies, because the up-vector controls take
+    only these. The STRETCH and TWIST dials would mean nothing on them.
 
-    Channel box order: ALL TAILS / Inherit, then IKFK. The flag comes
-    first because it decides whether the dials under it are the live
-    ones - reading them without it says nothing.
+    Channel box order: ALL TAILS / Inherit, then IKFK. The flag comes first
+    because it decides whether the dials under it are live.
 
     Arguments
         rigname (str): Name of rig component
@@ -752,10 +791,8 @@ def add_switch_proxies_to_control(rigname, control):
     if rt_ctrlall.active():
         rt_ctrlall.add_override_to_control(rigname, control)
 
-    # The switch lives on the cog and only exists when IK is built. An
-    # FK-only rig has no mode to switch to, so proxying it would point at
-    # a missing attribute - skip the whole section rather than leave a
-    # divider labelling nothing.
+    # The switch is on the cog and only exists when IK is built. Without it,
+    # skip the whole section, divider included.
     ikfk_switch = rt_naming.fstr(rigname, rt_constants.IKFK)
     if cmds.objExists(cog_ctrl) and \
             cmds.attributeQuery(ikfk_switch, n=cog_ctrl, ex=1):
@@ -829,19 +866,12 @@ def weight_mid_to_its_place(constraint, bot, top, mid_grp):
     Weight the spline mid control's constraint by where it actually sits
     between bot and top.
 
-    Even weights move mid halfway through any disagreement between the
-    pair, which is only right if it sits halfway, and it does not:
-    match_target places it on the middle JOINT, and a chain whose joints
-    bunch toward the base puts that joint well past the midpoint of the
-    line bot to top. Both ends moving together hides the difference. The
-    stretch spread pins bot and moves top, which is when it shows, as mid
-    falling behind mid_rot: its neighbour at the same position, spreading
-    by its own rest fraction.
+    mid is placed on the middle JOINT, which is not halfway between bot and
+    top when the bones have different lengths. With even weights mid would
+    fall behind mid_rot when the stretch dial moves top away from bot.
 
-    maintainOffset is what makes the weights safe to set here rather than
-    at creation: each target reproduces mid's rest pose alone, so at rest
-    every weighting averages the same value and the rest pose cannot move.
-    The weights only decide how mid interpolates once the ends disagree.
+    The constraint has maintainOffset, so the weights don't change the rest
+    pose. They only decide how mid moves when bot and top move apart.
 
     Arguments
         constraint (str): The mid group's parentConstraint
@@ -968,14 +998,11 @@ def setup_switch_upvec(rigname, typ=rt_constants.TYPE_IK):
     cluster_handle_bse = rt_naming.fstr(rigname, rt_constants.CLUSTER_UPV_HANDLE, typ, TAG='base')
     cluster_handle_end = rt_naming.fstr(rigname, rt_constants.CLUSTER_UPV_HANDLE, typ, TAG='end')
 
-    # These handles are the spline solver's up reference - it reads their
-    # xformMatrix (rt_stretch.build_advanced_twist) and rotates the up
-    # vectors by it - so their REST orientation is what the tail's twist is
-    # measured from. maintainOffset separates that from how the control is
-    # drawn: the handle keeps the world-aligned rest the up vectors were
-    # measured in, while the control sits in the chain's frame for the
-    # animator. Without it the handle copies the control outright, and
-    # orienting the control re-twists the tail.
+    # These handles are the spline solver's up reference
+    # (rt_stretch.build_advanced_twist), so the tail's twist is measured from
+    # their REST orientation. maintainOffset keeps that while the control
+    # itself is oriented along the chain. Without it, orienting the control
+    # would twist the tail.
     for ctrl, handle in ((upvec_bsectrl, cluster_handle_bse),
                          (upvec_endctrl, cluster_handle_end)):
         if not cmds.objExists(handle):
