@@ -162,6 +162,7 @@ Functions:
     match_selected: match_and_switch for the tails of the selection
     can_match: whether a direction is supported, and whether it is exact
     check_match: raise what a match would raise, and change nothing
+    rigs_on_switch: the tails that one match switches together
     Used by rig_tail_space too:
         set_world: put a control at a world matrix through its free channels
         write_switch: write an enum switch, keyed if it is animated
@@ -338,7 +339,7 @@ def _plan(rig, mode, source=None):
     if plug is None:
         raise ValueError(f'{rig.rigname}: FK-only rig has no mode switch')
 
-    rigs = _rigs_on_plug(rig, plug)
+    rigs = rigs_on_switch(rig)
     source = {r: r.mode() if source is None else r.mode_index(source) for r in rigs}
     for r in rigs:
         ok, _exact, why = can_match(r, target, source[r])
@@ -357,7 +358,9 @@ def match_selected(mode, key=None, fit_layout=False):
     them is refused, none is switched.
 
     Return
-        dict: as match_and_switch, merged over the tails
+        dict: as match_and_switch, merged over the tails. When two characters
+            have a tail of the same name, the keys carry the namespace
+            (rig_tail_meta.rig_label)
 
     Raises
         As match_and_switch
@@ -372,10 +375,16 @@ def match_selected(mode, key=None, fit_layout=False):
         return {}
     for rig in rigs:
         _plan(rig, mode)
-    done = {}
+    labels = {rig: rt_meta.rig_label(rig) for rig in rigs}
+    done, handled = {}, set()
     for rig in rigs:
-        if rig.rigname not in done:
-            done.update(match_and_switch(rig, mode, key, fit_layout))
+        if rig in handled:
+            continue
+        on_switch = {r.rigname: r for r in rigs_on_switch(rig)}
+        for name, modes in match_and_switch(rig, mode, key, fit_layout).items():
+            r = on_switch[name]
+            done[labels.get(r) or rt_meta.rig_label(r)] = modes
+        handled.update(on_switch.values())
     return done
 
 
@@ -1831,8 +1840,16 @@ def write_switch(plug, index, key):
         cmds.setKeyframe(node, attribute=attr, value=index)
 
 
-def _rigs_on_plug(rig, plug):
-    '''Every tail in the rig's namespace that one switch plug decides.'''
+def rigs_on_switch(rig):
+    '''
+    Every tail that changes mode with this one: the tail alone, or on a rig
+    built before v1.1 all the tails that follow the cog's ALL IKFK.
+    match_and_switch matches them together.
+
+    Compare the RigParts and not their names, since two characters in a
+    scene can each have a tail of the same name.
+    '''
+    plug = rig.mode_plug()
     rigs = [r for r in rt_meta.find_rigs(rig.namespace) if r.mode_plug() == plug]
     return rigs or [rig]
 

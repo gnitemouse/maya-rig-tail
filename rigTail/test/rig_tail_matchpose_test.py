@@ -44,7 +44,8 @@ WHAT ELSE IS TESTED
 
     Tails that share a stretch dial. The matcher sets it only if every tail
     that uses it needs the same value (test_shared_length). Switching one
-    tail never switches another (test_shared_switch).
+    tail never switches another (test_shared_switch). Two characters can
+    each have a tail of the same name (test_repeated_names).
 
     A mode switch that can't be set refuses the match before anything
     changes (test_stuck_switch). Any other channel that can't be set is left
@@ -71,7 +72,9 @@ Functions:
 
 import itertools
 import math
+import os
 import random
+import tempfile
 import time
 
 import maya.cmds as cmds
@@ -903,6 +906,45 @@ def test_shared_switch(seed=3):
     return _report('OWN SWITCHES', checks)
 
 
+def test_repeated_names(seed=3):
+    '''
+    Two characters that each have a C_tail: match_selected switches both,
+    each holding its pose, and the result tells them apart.
+    '''
+    matcher = _matcher()
+    folder = tempfile.mkdtemp()
+    path = os.path.join(folder, 'rig_tail_match_fixture.ma').replace('\\', '/')
+    rt_fixture.build_fixture(('C_tail',), force=True)
+    cmds.file(rename=path)
+    cmds.file(save=True, type='mayaAscii', force=True)
+    cmds.file(new=True, force=True)
+    for ns in ('hero', 'crowd'):
+        cmds.file(path, reference=True, namespace=ns)
+    rigs = [rt_meta.find_rig('C_tail', ns) for ns in ('hero', 'crowd')]
+    for i, rig in enumerate(rigs):
+        rig.set_mode('float')
+        pose_ik_family(rig, 'float', seed + i)
+    rt_fixture.evaluate()
+    before = [rt_fixture.bn_matrices(r) for r in rigs]
+    cmds.select([r.float_ctrls[1] for r in rigs])
+    done = matcher.match_selected('ik')
+    rt_fixture.evaluate()
+    checks = [('both are in the result', sorted(done) == ['crowd:C_tail', 'hero:C_tail'],
+               str(done))]
+    for rig, pose in zip(rigs, before):
+        err = rt_fixture.compare_matrices(pose, rt_fixture.bn_matrices(rig))
+        checks += [
+            (f'{rig.namespace} switched', rig.mode() == rig.mode_index('ik'), str(rig.mode())),
+            (f'{rig.namespace} held its pose', _within(err), _fmt(err))]
+    one = matcher.match_and_switch(rigs[0], 'spline')
+    checks.append(('match_and_switch still answers by rig name',
+                   list(one) == ['C_tail'], str(one)))
+    cmds.file(new=True, force=True)
+    os.remove(path)
+    os.rmdir(folder)
+    return _report('REPEATED NAMES', checks)
+
+
 def _locator():
     '''A locator with a drv attribute, for driving a channel.'''
     loc = cmds.spaceLocator()[0]
@@ -1286,6 +1328,7 @@ def run_all(force=False, global_scales=(1.0, 2.0)):
             results['refused'] = test_refused(rig)
             results['fk length'] = test_fk_length(rig)
             results['shared switch'] = test_shared_switch()
+            results['repeated names'] = test_repeated_names()
             results['stuck switch'] = test_stuck_switch()
             results['driven channels'] = test_driven_channels()
             results['shared length'] = test_shared_length()

@@ -107,6 +107,7 @@ Functions:
         find_rigs: every tail in the scene, or in one namespace
         find_rig: one tail by name
         rig_from_node: the tail a control or joint belongs to
+        rig_label: a tail's name for a message, told apart from others
         RigPart: what one manifest says
         rig_scale: the scale a tail is under
         animated: whether a channel is driven, and whether by keys
@@ -579,6 +580,17 @@ def find_rig(rigname, namespace=None):
         raise ValueError(f"'{rigname}' is in several namespaces ({spaces}); "
                          f'name one')
     return matches[0] if matches else None
+
+
+def rig_label(rig):
+    '''
+    A tail's name for a message or a result: its rig name, with the
+    namespace in front when another tail in the scene has the same name.
+    '''
+    same = [r for r in find_rigs() if r.rigname == rig.rigname]
+    if len(same) > 1 and rig.namespace:
+        return f'{rig.namespace}:{rig.rigname}'
+    return rig.rigname
 
 
 def rig_from_node(node):

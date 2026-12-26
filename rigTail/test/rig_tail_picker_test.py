@@ -32,6 +32,7 @@ Functions:
     test_rig_row: the Root and Cog buttons, also with one of them missing
     test_rig_row_references: each character's own root and cog
     test_modes: Match Pose to, Switch Mode to, and the marked mode
+    test_modes_references: two characters with a tail of the same name
     test_stuck: what can't be set is refused, with no undo step
     test_pose: Reset, Mirror, Flip and Key, and warnings in the status line
     test_inherit: the Inherit row
@@ -545,6 +546,54 @@ def test_modes(force=False):
     return c.result()
 
 
+def test_modes_references(force=False):
+    '''
+    Two characters with a tail of the same name, both picked: Match Pose to
+    and Switch Mode to change both, and the status line tells them apart.
+    '''
+    import rig_tail_pose_test as rt_pose_test
+    c = _Checks('MODES, REFERENCES')
+    folder = tempfile.mkdtemp()
+    path = os.path.join(folder, 'rig_tail_picker_fixture.ma').replace('\\', '/')
+    with rt_fixture.isolated_constants():
+        rt_fixture.build_fixture(('C_tail',), force=force)
+        cmds.file(rename=path)
+        cmds.file(save=True, type='mayaAscii', force=True)
+        cmds.file(new=True, force=True)
+        for ns in ('hero', 'crowd'):
+            cmds.file(path, reference=True, namespace=ns)
+        _app()
+        import rig_tail_picker as rt_picker
+        picker = rt_picker.TailPicker()
+        rigs = [rt_meta.find_rig('C_tail', ns) for ns in ('hero', 'crowd')]
+        for i, rig in enumerate(rigs):
+            rig.set_mode('Float')
+            rt_pose_test.pose_tail(rig, 4 + i)
+        _show(picker, *rigs)
+        rt_fixture.evaluate()
+        before = [_channels(r.float_ctrls) for r in rigs]
+        picker.match_pose('IK')
+        c.check('Match Pose to poses both',
+                all(_channels(r.float_ctrls) != b for r, b in zip(rigs, before)))
+        c.check('and names both', all(f'{r.namespace}:C_tail' in picker.status.text()
+                                      for r in rigs), picker.status.text())
+        for match in (True, False):
+            mode = 'SplineIK' if match else 'IK'
+            picker.switch_mode(mode, match=match)
+            how = 'matched' if match else 'raw'
+            c.check(f'Switch Mode to, {how}, switches both',
+                    all(r.mode() == r.mode_index(mode) for r in rigs),
+                    str([r.mode() for r in rigs]))
+            c.check(f'Switch Mode to, {how}, names both',
+                    all(f'{r.namespace}:C_tail' in picker.status.text()
+                        for r in rigs), picker.status.text())
+        picker.close()
+        cmds.file(new=True, force=True)
+    os.remove(path)
+    os.rmdir(folder)
+    return c.result()
+
+
 def test_stuck(force=False):
     '''
     With a mode switch or a dial that can't be set, Match Pose to, Switch
@@ -869,6 +918,7 @@ def run_all(force=False):
         'rig row': test_rig_row(True),
         'rig row references': test_rig_row_references(True),
         'modes': test_modes(True),
+        'modes, references': test_modes_references(True),
         'stuck': test_stuck(True),
         'pose': test_pose(True),
         'inherit': test_inherit(True),

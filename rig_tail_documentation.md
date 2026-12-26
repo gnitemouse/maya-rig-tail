@@ -1063,7 +1063,7 @@ animated.
 | Function | What it does |
 |---|---|
 | `match_and_switch(rig, mode, key=None, fit_layout=False)` | Matches one tail and switches it. `rig` is any node of the tail, or a `RigPart`. Raises `ValueError`, and changes nothing, if the switch is locked or driven by anything but ordinary keys |
-| `match_selected(mode, key=None, fit_layout=False)` | Does the same for every tail with a selected node. If one of them can't be matched, none is switched |
+| `match_selected(mode, key=None, fit_layout=False)` | Does the same for every tail with a selected node, of any character in the scene. If one of them can't be matched, none is switched |
 | `can_match(rig, mode, source=None)` | Returns whether a match is possible, whether it is exact, and the reason if not |
 | `check_match(rig, mode, source=None)` | Raises the error that `match_and_switch` would raise, and changes nothing |
 
@@ -1655,6 +1655,7 @@ such as `GRP`, `CTRL` and `JNT`.
 | `find_rigs(namespace=None)` | Returns a `RigPart` for every tail in the scene, or in one namespace |
 | `find_rig(rigname, namespace=None)` | Returns one tail by name. Raises an error if two namespaces have it |
 | `rig_from_node(node)` | Returns the tail that a control or joint belongs to |
+| `rig_label(rig)` | Returns a tail's name, with its namespace if another tail in the scene has the same name |
 | `rig_scale(rig)` | Returns the scale the rig is under |
 | `animated(plug)` | Returns whether a channel is driven, and whether by keys on the time slider |
 | `blocked_by(plug)` | Returns what keeps a channel from being set, or None. Check it before writing to a control |

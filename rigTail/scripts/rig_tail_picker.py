@@ -833,7 +833,7 @@ class TailPicker(QtWidgets.QDialog):
                 lst.scrollToItem(item)
         lst.blockSignals(False)
         self._tail_picked(nodes[0])
-        self._report(f"Picked {', '.join(r.rigname for r in rigs)}")
+        self._report(f"Picked {', '.join(rt_meta.rig_label(r) for r in rigs)}")
         return rigs
 
     def _clicked(self, ctrls):
@@ -932,10 +932,11 @@ class TailPicker(QtWidgets.QDialog):
         handled = set()
         with rt_matchpose.undo_chunk('rigTail picker switch'), self._busy():
             for rig in tails:
-                if not rig.modes or rig.rigname in handled:
+                if not rig.modes or rig in handled:
                     continue
+                name = rt_meta.rig_label(rig)
                 if not match:
-                    ok = self._run(f'{rig.rigname}: {mode}', rig.set_mode, mode)
+                    ok = self._run(f'{name}: {mode}', rig.set_mode, mode)
                 else:
                     try:
                         supported, _exact, why = rt_matchpose.can_match(rig, mode)
@@ -943,15 +944,15 @@ class TailPicker(QtWidgets.QDialog):
                         self._report(str(exc), warn=True)
                         continue
                     if not supported:
-                        self._report(f'{rig.rigname}: cannot match to {mode}: {why}', warn=True)
+                        self._report(f'{name}: cannot match to {mode}: {why}', warn=True)
                         continue
-                    self._working(f'Matching {rig.rigname} to {mode}...')
-                    ok = self._run(f'{rig.rigname}: {mode}',
+                    self._working(f'Matching {name} to {mode}...')
+                    ok = self._run(f'{name}: {mode}',
                                    rt_matchpose.match_and_switch, rig, mode)
                     if isinstance(ok, dict):
-                        handled.update(ok)
+                        handled.update(rt_matchpose.rigs_on_switch(rig))
                 if ok is not None:
-                    done.append(rig.rigname)
+                    done.append(name)
             # Keep the toggle's selection. Active Mode follows the new mode
             if done and self._toggle:
                 self._select_toggle(self._toggle)
@@ -990,7 +991,7 @@ class TailPicker(QtWidgets.QDialog):
                 ready.append((rig, current))
             else:
                 refused = True
-                self._report(f'{rig.rigname}: cannot match {current} to '
+                self._report(f'{rt_meta.rig_label(rig)}: cannot match {current} to '
                              f'{mode}: {why}', warn=True)
         if ready:
             self._match_tails(ready, mode)
@@ -1002,14 +1003,15 @@ class TailPicker(QtWidgets.QDialog):
         done, handled = [], set()
         with rt_matchpose.undo_chunk('rigTail picker match pose'), self._busy():
             for rig, current in ready:
-                if rig.rigname in handled:
+                if rig in handled:
                     continue
-                self._working(f'Matching {rig.rigname} {current} to {mode}...')
-                out = self._run(f'{rig.rigname}: {current} matched to {mode}',
+                name = rt_meta.rig_label(rig)
+                self._working(f'Matching {name} {current} to {mode}...')
+                out = self._run(f'{name}: {current} matched to {mode}',
                                 self._match_from, rig, mode)
                 if isinstance(out, dict):
-                    handled.update(out)
-                    done.append(rig.rigname)
+                    handled.update(rt_matchpose.rigs_on_switch(rig))
+                    done.append(name)
             if done and self._toggle:
                 self._select_toggle(self._toggle)
         self.sync()
@@ -1088,7 +1090,7 @@ class TailPicker(QtWidgets.QDialog):
             for rig in tails:
                 try:
                     if rig.set_inherit(cog):
-                        done.append(rig.rigname)
+                        done.append(rt_meta.rig_label(rig))
                 except ValueError as exc:
                     refused.append(str(exc))
         self.sync()
