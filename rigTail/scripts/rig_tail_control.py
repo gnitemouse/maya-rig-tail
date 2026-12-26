@@ -1047,8 +1047,8 @@ def set_attributes_visibility_fk(fk_controls):
         # Show rotate
         for axis in 'XYZ':
             cmds.setAttr(f'{ctrl}.rotate{axis}', k=1, cb=0, l=0)
-        # Show visibility
-        rt_maya.set_visibility(ctrl, 1, k=0, cb=1, l=0) # Unlock and show cb
+        # Show visibility, unless a kept control's is locked or driven
+        rt_maya.set_visibility(ctrl, 1, k=0, cb=1, l=0, keep_locked=True)
 
 def set_attributes_visibility_ik(ik_controls):
     '''
@@ -1080,8 +1080,8 @@ def set_attributes_visibility_ik(ik_controls):
                 rk, rcb, rl = 1, 0, 0
             for axis in 'XYZ':
                 cmds.setAttr(f'{ctrl}.rotate{axis}', k=rk, cb=rcb, l=rl)
-            # Show visibility
-            rt_maya.set_visibility(ctrl, 1, k=0, cb=1, l=0) # Unlock and show cb
+            # Show visibility, unless a kept control's is locked or driven
+            rt_maya.set_visibility(ctrl, 1, k=0, cb=1, l=0, keep_locked=True)
 
 
 # CONTROL UTILITY ======================================================

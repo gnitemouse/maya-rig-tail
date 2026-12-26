@@ -19,6 +19,8 @@ Functions:
         is excluded or not in RIGPARTS
     test_build_leaves_driven_keys: a build keeps the driven keys it didn't
         make, and leaves none of its own behind
+    test_build_leaves_driven_channels: a build leaves a locked or driven
+        visibility and switch alone, and finishes
     test_remove_part: remove named parts, with others left and as the last
     test_remove_rig_scope: Remove Rig takes parts that aren't in RIGPARTS,
         leaves excluded ones, and doesn't count parts that were never built
@@ -40,6 +42,8 @@ import rig_tail as rt
 import rig_tail_cache as rt_cache
 import rig_tail_cleanup as rt_cleanup
 import rig_tail_constants as rt_constants
+import rig_tail_matchpose_test as rt_matchpose_test
+import rig_tail_maya as rt_maya
 import rig_tail_meta as rt_meta
 import rig_tail_restpose as rt_restpose
 import rig_tail_test_fixture as rt_fixture
@@ -73,15 +77,19 @@ class Checks(object):
 
 
 class Log(logging.Handler):
-    '''Collects the cleanup module's messages while it is attached.'''
+    '''Collects a module's messages while it is attached.'''
+
+    def __init__(self, module=rt_cleanup):
+        super().__init__()
+        self.module = module
 
     def __enter__(self):
         self.lines = []
-        rt_cleanup.logger.addHandler(self)
+        self.module.logger.addHandler(self)
         return self
 
     def __exit__(self, *exc):
-        rt_cleanup.logger.removeHandler(self)
+        self.module.logger.removeHandler(self)
         return False
 
     def emit(self, record):
@@ -357,6 +365,56 @@ def test_build_leaves_driven_keys(force=False):
         check('full teardown', other + dials)
         c('full teardown: the driven key of a deleted control goes too',
           not cmds.ls(driven[gone][1]))
+    return c.ok()
+
+
+def test_build_leaves_driven_channels(force=False):
+    '''
+    A build that keeps the controls leaves a visibility or a switch alone
+    when it is locked, or driven by anything but keys. It says so, and
+    finishes.
+    '''
+    c = Checks('A BUILD LEAVES DRIVEN CHANNELS ALONE')
+    rt_fixture.guard_unsaved(force)
+    plugs = ('A_tail_02_ctrl.visibility', 'IK_A_tail_ik_01_ctrl.visibility',
+             'root_ctrl.controls', f'{COG}.A_tail_ikfk')
+    for name, drive in rt_matchpose_test.STUCK.items():
+        with rt_fixture.isolated_constants():
+            _scene(('A_tail', 'B_tail'))
+            for plug in plugs:
+                # Off what the build writes, so that a write would show
+                cmds.setAttr(plug, 2 if plug.endswith('_ikfk') else 0)
+                drive(plug)
+            rt_fixture.evaluate()
+            values = {p: cmds.getAttr(p) for p in plugs}
+            kept = cmds.ls('A_tail_02_ctrl', uuid=True)
+            rt_constants.EFFECTS['noise'] = False
+            with Log(rt_maya) as log:
+                _build()
+            rt_fixture.evaluate()
+            c(f'{name}: the controls were kept',
+              cmds.ls('A_tail_02_ctrl', uuid=True) == kept)
+            got = {p: cmds.getAttr(p) for p in plugs}
+            c(f'{name}: every channel holds its value', got == values,
+              f'{values} {got}')
+            silent = [p for p in plugs if not any(
+                p in line and 'leaving it unchanged' in line for line in log.lines)]
+            c(f'{name}: a warning names each one', not silent, str(silent))
+            c(f'{name}: the rig is whole', all(
+                cmds.listConnections(f'{j}.offsetParentMatrix', s=True, d=False)
+                for j in _joints('A_tail')))
+
+    with rt_fixture.isolated_constants():
+        _scene(('A_tail',))
+        for plug in plugs[:3]:
+            cmds.setAttr(plug, 0)
+        _build()
+        c('free channels are still set',
+          all(cmds.getAttr(p) == 1 for p in plugs[:3]))
+        cmds.setAttr('BN_A_tail_03_jnt.visibility', 0, lock=True)
+        rt_cleanup.remove_rig()
+        c('Remove Rig still shows a joint whose visibility was locked',
+          cmds.getAttr('BN_A_tail_03_jnt.visibility'))
     return c.ok()
 
 
@@ -646,9 +704,9 @@ def run_all(force=False):
     rt_fixture.guard_unsaved(force)
     results = {t.__name__: t(force=True) for t in (
         test_build_leaves_standing, test_build_leaves_driven_keys,
-        test_remove_part, test_remove_rig_scope, test_no_leftovers,
-        test_fresh_session, test_overlapping_names, test_rescue,
-        test_other_rigging)}
+        test_build_leaves_driven_channels, test_remove_part,
+        test_remove_rig_scope, test_no_leftovers, test_fresh_session,
+        test_overlapping_names, test_rescue, test_other_rigging)}
     print('\n=== REMOVAL TEST SUMMARY ===')
     for name, ok in results.items():
         print(f'  {"PASS" if ok else "FAIL"}  {name}')

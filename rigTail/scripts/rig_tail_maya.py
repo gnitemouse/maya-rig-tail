@@ -112,7 +112,7 @@ Functions:
         add_attribute_enum: add or update an enum or proxy attribute
         edit_attribute: change an attribute's definition
         remove_attribute: delete an attribute
-        set_attr_value: set a value, unless the plug is locked
+        set_attr_value: set a value, unless the plug is locked or driven
         attribute_is_reusable: whether it can be edited in place
         attribute_is_proxy: whether it is a proxy
         set_channel_flags: lock, hide or show channels
@@ -120,7 +120,7 @@ Functions:
         set_joint_channels: make a joint's channels keyable or not
         finalize_joint_channels: the same for every joint of the rig
     Visibility and color:
-        set_visibility: a node's visibility and its channel
+        set_visibility: a node's visibility and its channel, unless driven
         set_transform_visibility: the channels of a transform
         set_curve_visibility: the visibility of a curve
         set_group_visibility: the visibility of a group
@@ -152,6 +152,7 @@ from contextlib import contextmanager
 from logger_config import logger_setup, abort_build
 import rig_tail_constants as rt_constants
 import rig_tail_layout as rt_layout
+import rig_tail_meta as rt_meta
 import rig_tail_naming as rt_naming
 import re
 import time
@@ -1201,9 +1202,12 @@ def set_channel_flags(node, attrs, k=None, cb=None, l=None,
     return True
 
 
-def set_visibility(node, value, k=1, cb=1, l=0):
+def set_visibility(node, value, k=1, cb=1, l=0, keep_locked=False):
     """
     Set Visibility on/off and show/hide or lock attribute.
+
+    A visibility that something other than keys drives is logged and left
+    alone. Setting it would fail, or slip back at the next evaluation.
 
     Arguments:
         node (str): Node to set visibility
@@ -1211,14 +1215,21 @@ def set_visibility(node, value, k=1, cb=1, l=0):
         k (int): Keyable flag
         cb (int): Channel box flag
         l (int): Lock flag
+        keep_locked (bool): Leave a locked visibility alone too. Off, it is
+            unlocked, as Tail Setup and Remove Rig need for the skeleton
     """
     if not cmds.objExists(node):
         logger.error(f"'{node}' does not exist.")
         return
     # No attributeQuery for 'visibility': every DAG node has it, and this
     # runs on every group, control and joint the build touches.
-    set_channel_flags(node, ['visibility'], l=False)
-    cmds.setAttr(f"{node}.visibility", value)
+    plug = f"{node}.visibility"
+    if not keep_locked:
+        set_channel_flags(node, ['visibility'], l=False)
+    if rt_meta.blocked_by(plug):
+        logger.warning(f"'{plug}' is locked or driven; leaving it unchanged")
+        return
+    cmds.setAttr(plug, value)
     set_channel_flags(node, ['visibility'], k=k, cb=cb, l=l)
 
 
@@ -1771,7 +1782,9 @@ def set_attr_value(plug, value):
     Set an attribute, skipping it when Maya will not accept the value.
 
     For the states a build sets at its end, such as visibility and the IKFK
-    mode. A locked or driven channel is logged and left alone.
+    mode. A channel that is locked, or driven by anything but keys, is logged
+    and left alone. Maya would take a value on a driven key or an animation
+    layer, and drop it at the next evaluation.
 
     Arguments:
         plug (str): node.attribute
@@ -1783,7 +1796,7 @@ def set_attr_value(plug, value):
     if not cmds.objExists(plug):
         logger.warning(f"'{plug}' does not exist; cannot set it")
         return False
-    if not cmds.getAttr(plug, settable=True):
+    if not cmds.getAttr(plug, settable=True) or rt_meta.blocked_by(plug):
         logger.warning(f"'{plug}' is locked or driven; leaving it unchanged")
         return False
     try:

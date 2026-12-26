@@ -941,7 +941,7 @@ def _drive_connection(plug):
 STUCK = {
     'a layer': _drive_layer,
     'a connection': _drive_connection,
-    'an expression': lambda p: cmds.expression(s=f'{p} = {cmds.getAttr(p)};'),
+    'an expression': lambda p: cmds.expression(s=f'{p} = {float(cmds.getAttr(p))};'),
     'a driven key': _drive_key,
     'a lock': lambda p: cmds.setAttr(p, lock=True),
 }

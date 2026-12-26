@@ -266,6 +266,9 @@ rigging in the scene are never touched.
 
 - A rebuild resets the pose and the keys on a tail's controls, so finish
   building before you animate.
+- If a mode switch, a visibility switch on the root control or the visibility of
+  a control is locked, or driven by anything but ordinary keys, a rebuild leaves
+  it alone, with a warning.
 - Undo doesn't bring back the old default of a dial if the build changed it. The
   dial's value does come back. [Posing](#posing)'s **Reset** then uses the new
   default.
