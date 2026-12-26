@@ -56,7 +56,7 @@ THINGS TO WATCH FOR
 
     baseLocal uses the parent of the driver, not the BN parent. An effect on
     the BN parent is then passed on to the joints under it and not
-    cancelled.
+    undone.
 
     The mode comes from rig_tail_ctrlall.ikfk_driver, the plug that the
     controls use too. The joints and the controls must never be in different
@@ -81,8 +81,8 @@ def build_matrix_offset_network(rigname, fk, ik):
     '''
     Zero the BN chain and build each joint's offsetParentMatrix network.
 
-    The driver's jointOrient is already folded into its worldMatrix, so
-    nothing has to cancel it here.
+    The driver's jointOrient is already part of its worldMatrix, so nothing
+    has to undo it here.
 
     Arguments
         rigname (str): Name of rig part
@@ -98,7 +98,7 @@ def build_matrix_offset_network(rigname, fk, ik):
 
     joints = rt_constants.JOINTS_BN[rigname]
     # The same plug the mode SDKs read: the joints are what 'the tail is in
-    # FK' means, so they must never read a different mode than the controls
+    # FK' means, so they must never read a different mode from the controls
     ikfk_plug = rt_ctrlall.ikfk_driver(rigname)
 
     # Build FX list from constants
@@ -112,7 +112,8 @@ def build_matrix_offset_network(rigname, fk, ik):
 
     logger.debug(f'{rigname}: Zeroing OPM and local TRS on {len(joints)} BN joints')
 
-    # Zero everything before building network (no bind-time baking)
+    # Zero everything before building the network; nothing is kept from
+    # the bind pose
     identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 
     # jointOrient exists on every joint and these are all joints, so no
@@ -144,7 +145,7 @@ def build_matrix_offset_network(rigname, fk, ik):
 
 def _get_driver_joint(rigname, index, fk, ik):
     '''
-    Get appropriate driver joint for a given index.
+    The driver joint for an index: IK when IK is built, FK otherwise.
 
     Arguments
         rigname (str): Rig component name
@@ -163,25 +164,26 @@ def _get_driver_joint(rigname, index, fk, ik):
 
 
 # Which output attribute composeMatrix has, found once per session since it
-# depends only on the running Maya. None until the first detection.
+# depends only on the running Maya. None until it is first found.
 _COMPOSE_OUTPUT = None
 
 
 def _get_compose_output_attr(node):
     '''
-    Detect composeMatrix output attribute name (Maya version-dependent).
-    Maya 2020+: .outputMatrix
-    Maya 2019-: .output
+    Find the name of composeMatrix's output attribute, which depends on the
+    Maya version.
+    Maya 2020 and later: .outputMatrix
+    Maya 2019 and earlier: .output
 
-    Detected once and cached for the session (see _COMPOSE_OUTPUT); an
-    unrecognized node is not cached, so a genuine oddity still warns every
-    time rather than poisoning the answer for the rest of the build.
+    Found once and kept for the session (see _COMPOSE_OUTPUT). A node with
+    neither isn't kept, so a real problem still warns every time rather
+    than giving a wrong result for the rest of the build.
 
     Arguments
         node (str): composeMatrix node name
 
     Return
-        str: Full attribute path (e.g. 'node.outputMatrix' or 'node.output')
+        str: Full attribute path ('node.outputMatrix' or 'node.output')
     '''
     global _COMPOSE_OUTPUT
     if _COMPOSE_OUTPUT:
@@ -201,14 +203,15 @@ def _get_compose_output_attr(node):
 
 def _get_parent_squash_inverse(rigname, parent_index):
     '''
-    Get matrix plug that cancels the parent BN joint's squash scale.
+    The matrix plug that undoes the parent BN joint's squash scale.
 
     The squash network (rig_tail_stretch) drives BN scaleY/Z through
     {rigname}_squash_NN_multiplyDivide. Children are positioned by
     offsetParentMatrix, which is multiplied by the parent's world matrix,
     so the parent's squash scale would shear every child position.
-    Appending inverse(parentSquash) at the end of the child's OPM chain
-    cancels it exactly (diagonal scale matrices multiply elementwise).
+    Adding inverse(parentSquash) at the end of the child's OPM chain undoes
+    it exactly, because diagonal scale matrices multiply element by
+    element.
 
     Arguments
         rigname (str): Rig component name
@@ -216,7 +219,7 @@ def _get_parent_squash_inverse(rigname, parent_index):
 
     Return
         str or None: composeMatrix output plug, or None when no squash
-            network exists (stretchy disabled)
+            network exists (stretchy off)
     '''
     parent_mult = f'{rigname}_squash_{parent_index:02d}_multiplyDivide'
     if not cmds.objExists(parent_mult):
@@ -244,7 +247,7 @@ def create_matrix_nodes_for_joint(
     fk=True, ik=True):
     '''
     Create the offsetParentMatrix network for a single BN joint, in the
-    layers the module docstring gives.
+    layers the module header gives.
 
     The FK/IK blendMatrix is only weighted by the switch attribute when
     both chains are built; a single-chain build drives the blendMatrix
@@ -288,11 +291,11 @@ def create_matrix_nodes_for_joint(
             cmds.setAttr(f'{ikfk_remap}.operation', 2)
             cmds.setAttr(f'{ikfk_remap}.colorIfTrueR', 1)
             cmds.setAttr(f'{ikfk_remap}.colorIfFalseR', 0)
-        # Outside the create guard: turning the dashboard on or off changes
-        # which plug this reads, and a surviving node would otherwise keep
-        # the old one
+        # Outside the creation check: turning the Main Controller on or off
+        # changes which plug this reads, and a node kept from an earlier
+        # build would otherwise keep the old one
         rt_maya.ensure_connect(ikfk_plug, f'{ikfk_remap}.firstTerm')
-        # FK is not necessarily the last mode; re-derive threshold each build
+        # FK isn't always the last mode, so the threshold is set each build
         cmds.setAttr(f'{ikfk_remap}.secondTerm', fk_mode - 0.5)
 
         # Connect alternate driver to target[0] for blending
@@ -301,8 +304,8 @@ def create_matrix_nodes_for_joint(
         # Connect blend weight from remap condition
         rt_maya.ensure_connect(f'{ikfk_remap}.outColorR', f'{blend_mtx}.target[0].weight')
     else:
-        # Re-run safety: break stale blend target left by a previous
-        # both-chains build so the unrigged chain cannot bleed in
+        # On a rerun, disconnect a blend target left by an earlier build of
+        # both chains, so the chain that isn't built can't affect the joint
         for attr in ('target[0].targetMatrix', 'target[0].weight'):
             plug = f'{blend_mtx}.{attr}'
             for src in cmds.listConnections(plug, s=True, d=False, p=True) or []:
@@ -312,8 +315,9 @@ def create_matrix_nodes_for_joint(
     bn_parent = cmds.listRelatives(bn_jnt, p=True, f=True)
     bn_parent = bn_parent[0] if bn_parent else None
 
-    # baseLocal = bn_parent.worldInverseMatrix * driver.worldMatrix
-    # Driver's worldMatrix already includes its jointOrient, no cancellation needed
+    # baseLocal = driver world * inverse of the parent's driver world; the
+    # first joint uses its BN parent's worldInverseMatrix. The driver's
+    # worldMatrix already includes its jointOrient, so nothing undoes it
     baselocal_mult = f'{rigname}_{NN:02d}_baseLocal_multMatrix'
     if not cmds.objExists(baselocal_mult):
         rt_maya.create_node('multMatrix', baselocal_mult)
@@ -325,7 +329,8 @@ def create_matrix_nodes_for_joint(
             rt_maya.ensure_connect(f'{bn_parent}.worldInverseMatrix[0]', f'{baselocal_mult}.matrixIn[1]')
     else:
         rt_maya.ensure_connect(f'{blend_mtx}.outputMatrix', f'{baselocal_mult}.matrixIn[0]') # driver-child world
-        # parent term is driver parent inverse, not bn_parent, so curl propagates
+        # The parent term is the driver parent's inverse, not bn_parent's,
+        # so curl on a parent is passed on to its children
         parent_NN = rt_naming.get_index_from_name(bn_parent)
         parent_blend = f'{rigname}_{parent_NN:02d}_ikfk_blendMatrix'
         parent_inv = f'{rigname}_{NN:02d}_driverParentInv_inverseMatrix'
@@ -334,9 +339,9 @@ def create_matrix_nodes_for_joint(
             rt_maya.ensure_connect(f'{parent_blend}.outputMatrix', f'{parent_inv}.inputMatrix')
         rt_maya.ensure_connect(f'{parent_inv}.outputMatrix', f'{baselocal_mult}.matrixIn[1]')
 
-    # Assemble the OPM chain: FX layers go before baseLocal so each joint
-    # rotates about its own pivot, squash compensation goes last so it
-    # meets the parent's world matrix first.
+    # Put the OPM chain together: FX layers go before baseLocal so each
+    # joint rotates about its own pivot, and the squash correction goes last
+    # so it meets the parent's world matrix first.
     # OPM = fxCurl * fxWave * fxNoise * baseLocal * squashInvParent
     matrix_plugs = []
     for fx_name in fx_list:
@@ -349,10 +354,10 @@ def create_matrix_nodes_for_joint(
 
     matrix_plugs.append(f'{baselocal_mult}.matrixSum')
 
-    # Volume-preserving squash scales the parent BN joint's Y/Z; the OPM
-    # translation lives in parent space, so without compensation the
-    # parent scale shears every child position and the error compounds
-    # down the chain (tail end drifts off the end control on bent poses).
+    # Squash scales the parent BN joint's Y and Z, and the OPM translation
+    # is in parent space. Without a correction the parent's scale shears
+    # every child position, and the error adds up down the chain: the end
+    # of the tail moves off the end control on bent poses.
     if index > 0 and rt_constants.EFFECTS.get('stretchy'):
         squash_inv = _get_parent_squash_inverse(rigname, parent_NN)
         if squash_inv:
@@ -367,8 +372,8 @@ def create_matrix_nodes_for_joint(
             rt_maya.create_node('multMatrix', final_mult)
         for idx, plug in enumerate(matrix_plugs):
             rt_maya.ensure_connect(plug, f'{final_mult}.matrixIn[{idx}]')
-        # Re-run safety: drop stale inputs left over when FX/squash
-        # options shrink between builds
+        # On a rerun, drop inputs left over when fewer FX or squash layers
+        # are built than before
         for idx in cmds.getAttr(f'{final_mult}.matrixIn', mi=True) or []:
             if idx >= len(matrix_plugs):
                 plug = f'{final_mult}.matrixIn[{idx}]'
@@ -377,7 +382,8 @@ def create_matrix_nodes_for_joint(
                 cmds.removeMultiInstance(plug, b=True)
         rt_maya.ensure_connect(f'{final_mult}.matrixSum', f'{bn_jnt}.offsetParentMatrix')
 
-    # Ensure local TRS stays at zero (critical for matrix approach)
+    # Clear local translate and rotate and reset scale to 1: the joint's
+    # position and rotation come from offsetParentMatrix
     for attr in ('translateX', 'translateY', 'translateZ',
                  'rotateX', 'rotateY', 'rotateZ'):
         cmds.setAttr(f'{bn_jnt}.{attr}', 0, l=0)

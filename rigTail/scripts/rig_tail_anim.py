@@ -6,7 +6,7 @@ Builds the animation effects: curl, wave and noise, and the loop clock they
 run on.
 
 This header is a guide to the module. It describes the effects, explains how
-they reach the joints and why some are nodes and some are expressions, and
+they move the joints and why some are nodes and some are expressions, and
 ends with how to add one and what to watch for. For the dials, see Animation
 effects in rig_tail_documentation.md.
 
@@ -26,13 +26,13 @@ THE EFFECTS
             the tip, and the shares add up to 1. One joint can't bend more
             than CURL_MAX_JOINT_DEGREES, which keeps the tip from folding
             out of the coil.
-    wave    A sine wave that travels along the chain.
+    wave    A sine wave that moves along the chain.
     noise   A slow wave with a small jitter on top.
     loop    A clock that starts again every loop_frame frames. Wave and
             noise use whole numbers of cycles with it, so the end meets the
             start.
 
-HOW AN EFFECT REACHES THE JOINTS
+HOW AN EFFECT MOVES THE JOINTS
 
     1. Each effect has a composeMatrix for each joint, made by
        rig_tail_matrix, and writes a rotation into it.
@@ -107,30 +107,30 @@ import rig_tail_mirror as rt_mirror
 
 logger = logger_setup(__name__)
 
-# 2*pi, matching the literal used inside the loop expression.
+# 2*pi, written into the expressions as this literal.
 TWO_PI = 6.28318530718
-# Default value of the basectrl 'loop_frame' attribute. When the Loop
-# effect is NOT built there is no loop node normalizing time, so wave and
-# noise scale raw time by TWO_PI / LOOP_FRAME_DEFAULT to run at the same
-# speed as a loop-built rig with loop toggled off (whose loop node outputs
-# time1.outTime * TWO_PI / loop_frame at the default loop_frame).
+# Default value of the base control's 'loop_frame' attribute. When the
+# Loop effect isn't built there is no loop node to scale time, so wave and
+# noise scale raw time by TWO_PI / LOOP_FRAME_DEFAULT. They then run at the
+# same speed as on a rig with Loop built and loop off, whose loop node
+# outputs time1.outTime * TWO_PI / loop_frame.
 LOOP_FRAME_DEFAULT = 60
 # Time-source expression for wave/noise when the Loop effect is not built.
 UNLOOPED_TIME_SRC = f'(time1.outTime * {TWO_PI / LOOP_FRAME_DEFAULT})'
-# Degrees of TOTAL bend, base to tip, per unit of a curl attribute. The
+# Degrees of total bend, base to tip, per unit of a curl attribute. The
 # attributes run -10..10, so 108 is three full turns at each end. Curl
-# names the whole chain's wrap rather than a per-joint angle (see
-# build_curl), which is what makes a 12-joint and an 80-joint tail curl by
-# the same amount.
+# sets the whole chain's bend rather than an angle for each joint (see
+# build_curl), so tails with few joints and with many curl by the same
+# amount.
 CURL_DEGREES_PER_UNIT = 108.0
 
-# Ceiling on the bend any SINGLE joint takes. The falloff profile peaks at
-# the tip, and a chain with few joints cannot carry the total above without
-# giving that last joint an angle that folds it out of the coil. Capping
-# the ANGLE rather than the total is what lets the total go high: a dense
-# chain spreads the wrap thinly enough never to reach the guard, a sparse
-# one saturates its last joints and stops tightening. So the tightness on
-# offer is limited by the joint count, which is the truth of the thing.
+# The most bend any one joint takes. The falloff profile peaks at the tip,
+# and a chain with few joints can't take the total above without giving
+# that last joint an angle that folds it out of the coil. Limiting the
+# angle rather than the total lets the total go high: a chain with many
+# joints spreads the bend thinly enough never to meet the limit, and one
+# with few joints holds its last joints at the limit and stops curling
+# tighter. So how tight a tail can curl depends on its joint count.
 CURL_MAX_JOINT_DEGREES = 90.0
 
 
@@ -144,11 +144,11 @@ def _mel_float(value):
     '''
     A Python float as a MEL literal that reads back as the same double.
 
-    repr round-trips, but can spell a number '1e-17', and MEL wants a
-    decimal point before the exponent.
+    repr reads back as the same number, but can write it as '1e-17', and
+    MEL wants a decimal point before the exponent.
 
     Arguments
-        value (float): Value to spell
+        value (float): Value to write
 
     Return
         str: MEL float literal
@@ -161,15 +161,15 @@ def _mel_float(value):
 
 def _expression_is_current(expr, code, plugs):
     '''
-    Whether an expression holds this code AND is the thing driving every
-    plug it should.
+    Whether an expression holds this code and is what drives every plug it
+    should.
 
     Matching code isn't enough, since an expression can be connected to
     nothing without any error. skipConversionNodes steps over the
     unitConversion that Maya inserts on an angle plug.
 
     The plugs go to listConnections in one call. It returns one entry per
-    CONNECTED destination. If every entry is this expression and there are
+    connected destination. If every entry is this expression and there are
     as many as plugs, it drives all of them.
 
     Arguments
@@ -223,8 +223,8 @@ def sync_expressions(specs):
     every expression.
 
     The others are removed together (remove_expressions). Each target plug is
-    cleared before it is written, since an orphaned unitConversion can still
-    be on it.
+    cleared before it is written, since a unitConversion left from a deleted
+    expression can still be on it.
 
     Arguments
         specs (list): (expression name, code, driven plugs) triples
@@ -256,7 +256,7 @@ def drop_per_joint_expressions(*patterns):
     rebuilt every time.
 
     Arguments
-        patterns (str): Name patterns for the superseded expressions
+        patterns (str): Name patterns for the older expressions
 
     Return
         int: nodes deleted
@@ -272,8 +272,8 @@ SIN_CYCLE_SAMPLES = 64
 
 # Wave's phase is 2*pi*u*frequency plus a wrapped time term. u is at most 1,
 # frequency is capped by the basectrl attribute, and wrapped_time_expression
-# keeps time within one cycle. The WHOLE phase is therefore bounded, however
-# long the timeline runs. The margin below adds one cycle either side.
+# keeps time within one cycle. The whole phase therefore has a limit,
+# however long the timeline runs. The margin below adds one cycle each side.
 WAVE_PHASE_MAX_CYCLES = 6
 SIN_SPAN_START = -TWO_PI
 SIN_SPAN_CYCLES = WAVE_PHASE_MAX_CYCLES + 2
@@ -290,8 +290,8 @@ def sin_span_curve(name):
     and holds its end key.
 
     Tangents are left to Maya. keyTangent measures its angle against an x
-    axis in SECONDS, so an angle computed from the slope would depend on the
-    scene's frame rate.
+    axis in seconds, so an angle worked out from the slope would depend on
+    the scene's frame rate.
 
     Arguments
         name (str): Node name
@@ -340,8 +340,8 @@ def step_curve(name, breakpoints):
 
 def wrapped_time_expression(rigname, loop_time, speed_plug):
     '''
-    t*speed, computed and wrapped to [0, TWO_PI) inside ONE expression, so
-    the sine curve never gets an input outside its keys.
+    t*speed, worked out and wrapped to [0, TWO_PI) inside one expression,
+    so the sine curve never gets an input outside its keys.
 
     The multiply is in the expression and not in a multiplyDivide node,
     which stores its output in single precision. At high frame numbers the
@@ -350,9 +350,10 @@ def wrapped_time_expression(rigname, loop_time, speed_plug):
 
     Arguments
         rigname (str): Name of rig component
-        loop_time (str): Optional loop time output plug; unbuilt when None,
-            in which case raw time1.outTime is read and scaled to match
-        speed_plug (str): Resolved, already-halved wave_speed source
+        loop_time (str): Optional loop time output plug; None when Loop
+            isn't built, and then raw time1.outTime is read and scaled to
+            match
+        speed_plug (str): The resolved wave_speed source, already halved
 
     Return
         str: Plug holding the wrapped result, in [0, TWO_PI)
@@ -382,7 +383,7 @@ def build_anim_effects(rigname, fk, ik):
     '''
     Build every enabled animation effect for one rig part.
 
-    Each effect writes into its own composeMatrix, pre-created by
+    Each effect writes into its own composeMatrix, created beforehand by
     rig_tail_matrix.build_matrix_offset_network. The mirror signs are
     measured once here for every effect (see rt_mirror).
 
@@ -413,7 +414,7 @@ def build_anim_effects(rigname, fk, ik):
         build_noise(rigname, basectrl, joints, loop_time, signs)
 
 def add_anim_attributes_to_basectrl(rigname, basectrl):
-    '''Add the dials of the effects that are on. This list MUST match
+    '''Add the dials of the effects that are on. This list must match
     rig_tail_ctrlall.routed_attr_specs.'''
     logger.debug(f'{rigname}: Add animation effect attributes to basectrl')
 
@@ -452,11 +453,12 @@ def add_anim_attributes_to_basectrl(rigname, basectrl):
 
 def build_loop(rigname, basectrl):
     '''
-    Create the one expression node that outputs loop_time in seconds,
-    from time1.outTime.
+    Create the one expression node that outputs loop_time: time1.outTime
+    as a phase, 2*pi for every loop_frame frames, wrapped to one loop while
+    loop is on.
 
     Return
-        str: Output attr plug for loop time (e.g.'node.loop_time')
+        str: Output attr plug for loop time (for example 'node.loop_time')
     '''
     logger.trace(f'{rigname}: Loop System (Modulo Time)')
     modulo_expr = f'{rigname}_loop_time_expression'
@@ -466,8 +468,8 @@ def build_loop(rigname, basectrl):
         cmds.createNode('network', n=loop_time)
         cmds.addAttr(loop_time, ln='loop_time', at='time', k=1)
 
-    # resolved_plug: override condition output when the main controller
-    # dashboard is active, the basectrl attribute otherwise
+    # resolved_plug: the override condition output with the Main
+    # Controller, the base control's attribute otherwise
     loop_src = rt_ctrlall.resolved_plug(rigname, 'loop')
     frame_src = rt_ctrlall.resolved_plug(rigname, 'loop_frame')
 
@@ -493,8 +495,8 @@ if ($loop_enabled > 0.5) {{
 
 def build_wave(rigname, basectrl, joints, loop_time=None, signs=None):
     '''
-    Build the wave effect: a sinusoidal traveling wave with adjustable
-    falloff, as a node graph per joint rather than an expression.
+    Build the wave effect: a sine wave moving along the chain, with a
+    falloff dial, as a node graph per joint rather than an expression.
 
     Wave = sin(2pi*u*frequency + time*speed) * amplitude * (u^falloff) * sign
 
@@ -510,11 +512,11 @@ def build_wave(rigname, basectrl, joints, loop_time=None, signs=None):
     Arguments
         rigname (str): Name of rig component
         basectrl (str): Base control with wave attributes
-        joints (list): List of BN joints (joint 00 will be skipped in matrix network)
+        joints (list): List of BN joints (the matrix network skips joint 00)
         loop_time (str): Optional loop time output plug
         signs (dict): Per-axis mirror signs from
             rt_mirror.rotation_signs; None
-            leaves every axis driving its own direction raw
+            leaves every axis unsigned
     '''
     logger.trace(f'{rigname}: Wave Animation Effect')
     if not joints or len(joints) < 2:
@@ -525,13 +527,13 @@ def build_wave(rigname, basectrl, joints, loop_time=None, signs=None):
     wave_axes = [('X', 'waveX'), ('Y', 'waveY'), ('Z', 'waveZ')]
     span = float(len(joints) - 1)
 
-    # First, so the graph meets free plugs: a superseded wave expression
-    # holds the very composeMatrix inputs it is about to take
+    # First, so the graph finds free plugs: an older wave expression holds
+    # the same composeMatrix inputs the graph is about to take
     drop_per_joint_expressions(f'{rigname}_*_wave?_expression',
                                f'{rigname}_wave_expression')
 
-    # resolved_plug: override condition output when the main controller
-    # dashboard is active, the basectrl attribute otherwise
+    # resolved_plug: the override condition output with the Main
+    # Controller, the base control's attribute otherwise
     freq_src = rt_ctrlall.resolved_plug(rigname, 'wave_frequency')
     speed_src = rt_ctrlall.resolved_plug(rigname, 'wave_speed')
     falloff_src = rt_ctrlall.resolved_plug(rigname, 'wave_falloff')
@@ -575,8 +577,8 @@ def build_wave(rigname, basectrl, joints, loop_time=None, signs=None):
     t_speed_wrapped = wrapped_time_expression(rigname, loop_time,
                                               f'{mode}.outputG')
 
-    # All three amplitudes in one node, the mirror sign riding on the
-    # per-unit factor as it does in build_curl
+    # All three amplitudes in one node, with the mirror sign on the factor
+    # for each unit as in build_curl
     amp = f'{rigname}_wave_amp_multiplyDivide'
     if not cmds.objExists(amp):
         cmds.createNode('multiplyDivide', n=amp)
@@ -637,8 +639,8 @@ def build_wave(rigname, basectrl, joints, loop_time=None, signs=None):
         ensure_connect(f'{sin_node}.output', f'{val_fall}.input1X')
         ensure_connect(f'{falloff}.outputX', f'{val_fall}.input2X')
 
-        # One node carries all three axes: the same sin*falloff against
-        # the three amplitudes
+        # One node for all three axes: the same sin*falloff times the
+        # three amplitudes
         out = f'{rigname}_wave_{NN:02d}_out_multiplyDivide'
         if not cmds.objExists(out):
             cmds.createNode('multiplyDivide', n=out)
@@ -657,8 +659,9 @@ def build_wave(rigname, basectrl, joints, loop_time=None, signs=None):
 
 def build_curl(rigname, basectrl, joints, signs=None):
     '''
-    Build the curl effect: a progressive static bend with adjustable
-    falloff, as a node graph per joint rather than an expression.
+    Build the curl effect: a bend that grows down the chain and doesn't
+    move by itself, with a falloff dial, as a node graph per joint rather
+    than an expression.
 
     Math, for joint i of n (u = i / (n - 1), 0 at the base, 1 at the tip):
 
@@ -666,7 +669,7 @@ def build_curl(rigname, basectrl, joints, signs=None):
         rotate_i = clamp(curl * CURL_DEGREES_PER_UNIT * share_i,
                          +/- CURL_MAX_JOINT_DEGREES)
 
-    The shares SUM TO ONE, so a curl attribute is the total bend of the
+    The shares add up to one, so a curl attribute is the total bend of the
     whole chain. The falloff only decides where that bend is: near the tip
     when it is high, almost even when it is low. Without the sum, a chain
     with more joints would curl more.
@@ -676,17 +679,17 @@ def build_curl(rigname, basectrl, joints, signs=None):
     curl_falloff gets most of that back.
 
     The profile (u**falloff and its sum) is built once per chain and shared
-    by all three axes. The tip always contributes u**falloff = 1, so the
-    divisor cannot be zero. The clamp is one node per joint, with the three
+    by all three axes. The tip always adds u**falloff = 1, so the divisor
+    can't be zero. The clamp is one node per joint, with the three
     axes on its R/G/B channels.
 
     Arguments
         rigname (str): Name of rig component
         basectrl (str): Base control with curl attributes
-        joints (list): List of BN joints (joint 00 will be skipped)
+        joints (list): List of BN joints (joint 00 is skipped)
         signs (dict): Per-axis mirror signs from
             rt_mirror.rotation_signs; None
-            leaves every axis curling its own direction raw
+            leaves every axis unsigned
     '''
     logger.trace(f'{rigname}: Curl Animation Effect')
     if not joints or len(joints) < 2:
@@ -695,13 +698,13 @@ def build_curl(rigname, basectrl, joints, signs=None):
 
     signs = signs or rt_mirror.NO_MIRROR
     curl_axes = [('X', 'curlX'), ('Y', 'curlY'), ('Z', 'curlZ')]
-    # Rotation axis -> the clamp channel carrying it (one clamp per joint)
+    # Rotation axis -> its clamp channel (one clamp per joint)
     clamp_channel = {'X': 'R', 'Y': 'G', 'Z': 'B'}
     curl_joints = list(enumerate(joints[1:], 1))
     span = float(len(joints) - 1)
 
-    # Shared falloff profile: u ** curl_falloff per joint, and their live sum.
-    # Live, because curl_falloff can be animated.
+    # Shared falloff profile: u ** curl_falloff per joint, and their sum,
+    # as nodes because curl_falloff can be animated.
     total = f'{rigname}_curl_falloffSum_plusMinusAverage'
     if not cmds.objExists(total):
         cmds.createNode('plusMinusAverage', n=total)
@@ -717,8 +720,8 @@ def build_curl(rigname, basectrl, joints, signs=None):
             cmds.createNode('multiplyDivide', n=falloff_node)
         cmds.setAttr(f'{falloff_node}.operation', 3)  # power
         cmds.setAttr(f'{falloff_node}.input1X', i / span)
-        # resolved_plug: override condition output when the dashboard is
-        # active, the basectrl attribute otherwise
+        # resolved_plug: the override condition output with the Main
+        # Controller, the base control's attribute otherwise
         ensure_connect(rt_ctrlall.resolved_plug(rigname, 'curl_falloff'),
                        f'{falloff_node}.input2X')
         ensure_connect(f'{falloff_node}.outputX', f'{total}.input1D[{slot}]')
@@ -731,9 +734,9 @@ def build_curl(rigname, basectrl, joints, signs=None):
         ensure_connect(f'{total}.output1D', f'{weight}.input2X')
         weights[NN] = weight
 
-        # Curl runs both ways, so the guard is symmetric about zero. Set on
-        # every build, not just on creation, so a changed
-        # CURL_MAX_JOINT_DEGREES reaches a rig cleanup kept in place.
+        # Curl runs both ways, so the limit is the same on both sides of
+        # zero. Set on every build, not only on creation, so a changed
+        # CURL_MAX_JOINT_DEGREES applies to a rig that cleanup kept.
         clamp = f'{rigname}_curl_{NN:02d}_clamp'
         if not cmds.objExists(clamp):
             cmds.createNode('clamp', n=clamp)
@@ -747,9 +750,9 @@ def build_curl(rigname, basectrl, joints, signs=None):
         if not cmds.objExists(remap):
             cmds.createNode('multiplyDivide', n=remap)
         cmds.setAttr(f'{remap}.operation', 1)
-        # The mirror sign rides on the degrees-per-unit factor, the one
-        # place a whole axis passes through, so nothing downstream needs to
-        # know which side of a pair it is on
+        # The mirror sign goes on the degrees-per-unit factor, the one place
+        # a whole axis passes through, so nothing after it needs to know
+        # which side of a pair it is on
         cmds.setAttr(f'{remap}.input2X',
                      CURL_DEGREES_PER_UNIT * signs[rot_axis])
         ensure_connect(rt_ctrlall.resolved_plug(rigname, curl_attr), f'{remap}.input1X')
@@ -783,17 +786,17 @@ def build_curl(rigname, basectrl, joints, signs=None):
 
 def build_noise(rigname, basectrl, joints, loop_time=None, signs=None):
     '''
-    Build the noise effect: procedural jitter for kelp and tentacle
-    motion, as one expression per part driving every joint and axis.
+    Build the noise effect: a jitter for kelp and tentacle motion, as one
+    expression per part driving every joint and axis.
 
-    A dominant low-frequency wave travels along the chain, with a smaller
-    higher-frequency jitter on top, under a per-joint falloff that keeps
-    the root near its axis and leaves the tip loose. Given loop_time the
+    A slow wave moves along the chain, with a smaller, faster jitter on
+    top, under a falloff for each joint that keeps the root near its axis
+    and leaves the tip loose. Given loop_time the
     harmonic counts are integers, so the animation loops exactly.
 
-    The seed is per joint index and axis, so an L/R pair already jitters
-    to the same numbers; the mirror signs (rt_mirror) are what turn that
-    into the two sides jittering as mirror images.
+    The seed comes from the joint index and axis, so an L/R pair already
+    jitters by the same numbers; the mirror signs (rt_mirror) make the two
+    sides jitter as mirror images.
 
     Everything that comes from the seed is fixed at build time: the phases,
     the spatial offset, the jitter frequency and the falloff. It is written
@@ -803,11 +806,11 @@ def build_noise(rigname, basectrl, joints, loop_time=None, signs=None):
     Arguments
         rigname (str): Name of rig component
         basectrl (str): Base control with noise attributes
-        joints (list): List of BN joints (joint 00 will be skipped)
+        joints (list): List of BN joints (joint 00 is skipped)
         loop_time (str): Optional loop time output plug
         signs (dict): Per-axis mirror signs from
             rt_mirror.rotation_signs; None
-            leaves every axis jittering its own direction raw
+            leaves every axis unsigned
     '''
     logger.trace(f'{rigname}: Noise Effect (wavy, loopable)')
     if not joints or len(joints) < 2:
@@ -818,14 +821,15 @@ def build_noise(rigname, basectrl, joints, loop_time=None, signs=None):
     effect_axes = ['X', 'Y', 'Z']
     axis_offsets = {'X': 0.0, 'Y': 100.0, 'Z': 200.0}
     span = float(len(joints) - 1)
-    # With no loop node, normalize raw time the same way the loop node does
-    # at its default frame (loop off) so noise speed matches a loop-built rig.
+    # With no loop node, scale raw time as the loop node does at its
+    # default loop_frame with loop off, so noise runs at the same speed as
+    # on a rig with Loop built.
     time_source = loop_time if loop_time else UNLOOPED_TIME_SRC
     # The loop attribute only exists when the Loop effect is built; when it
-    # is not, reference a literal 0 so the expression still compiles and
-    # takes the non-looping branch. resolved_plug: override condition
-    # output when the main controller dashboard is active, the basectrl
-    # attribute otherwise.
+    # isn't, use a literal 0 so the expression still compiles and takes
+    # the branch that doesn't loop. resolved_plug: the override condition
+    # output with the Main Controller, the base control's attribute
+    # otherwise.
     loop_enabled_src = rt_ctrlall.resolved_plug(rigname, 'loop') if loop_time else '0'
     amp_src = rt_ctrlall.resolved_plug(rigname, 'noise')
     freq_src = rt_ctrlall.resolved_plug(rigname, 'noise_frequency')
@@ -872,15 +876,15 @@ def build_noise(rigname, basectrl, joints, loop_time=None, signs=None):
             continue
 
         u = idx / span
-        # traveling subtle wave, spatial dependence
+        # a small wave that moves along the chain: the part that depends on u
         spatial = u * 6.28318530718 * 0.75
         # loose decay so base stays nearly straight
         fall = pow(u, 1.1)
         lines += ['', f'// joint {NN:02d}']
 
         for axis in effect_axes:
-            # deterministic per-joint/axis seed -> [0,1), and the phases and
-            # jitter frequency it fixes
+            # a fixed seed for each joint and axis, in [0,1), and the phases
+            # and jitter frequency it sets
             h = math.sin((idx * 12.9898) + (axis_offsets[axis] * 78.233)) \
                 * 43758.5453
             seed = h - math.floor(h)

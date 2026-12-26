@@ -109,13 +109,13 @@ import rig_tail_fk as rt_fk
 import rig_tail_stretch as rt_stretch
 import rig_tail_anim as rt_anim
 import rig_tail_connect as rt_connect
-# rig_tail_cleanup: teardown + build-structure setup
+# rig_tail_cleanup: teardown, and the setup of the rig's structure
 import rig_tail_cleanup as rt_cleanup
-# rig_tail_setup (the pre-build Setup phase, orient/mirror) is NOT imported
-# here. The build never calls it -- only the setup_tails delegate below
-# does -- so it is imported there instead. That keeps the Build tool
-# importable when the installer was run without the Setup shelf button,
-# which leaves rig_tail_setup off disk entirely.
+# rig_tail_setup (Tail Setup, which orients and mirrors before the build) is
+# not imported here. The build never calls it; only setup_tails below does,
+# so it is imported there. That keeps the Build tool importable when the
+# installer ran without the Setup shelf button, which leaves rig_tail_setup
+# off disk.
 import rig_tail_restpose as rt_rest
 
 # Plain imports, no importlib.reload sweep. Picking up edited code is the
@@ -126,10 +126,11 @@ import rig_tail_restpose as rt_rest
 #
 # Which modules a launcher drops is the difference between them. Setup and
 # Build drop only their own, so rig_tail_constants stays loaded and the
-# settings edited in the UI, the loaded config path and the joint/rest
-# caches -- all module globals there -- carry across relaunches. Reload
-# drops everything for a clean slate, constants included, which re-runs
-# load_config() and returns those settings to their configured values.
+# settings edited in the window, the loaded config path and the joint and
+# rest caches, which are all module globals there, last across relaunches.
+# Reload drops everything for a clean start, constants included, which runs
+# load_config() again and returns those settings to their configured
+# values.
 # To pick up an edited naming template without losing the rest:
 #     import importlib; importlib.reload(rt_constants)
 
@@ -140,15 +141,17 @@ logger = logger_setup(__name__)
 
 def build_rig_tail(fk, ik):
     '''
-    Rebuild-safe build with caching.
+    The build phase for every included rig part: the rest pose, then the
+    FK and IK halves. Safe to run on a part that is already built.
 
     Arguments
         fk (bool): Build FK components
         ik (bool): Build IK components
     '''
     # Rest anchor: record each BN joint's rest pose now, before the IK curve
-    # and the OPM network move BN off it. rig_tail_ik builds the curve from
-    # this. Only the first build captures; see rig_tail_restpose.
+    # and the offsetParentMatrix network move BN off it. rig_tail_ik builds
+    # the curve from this. Only the first build captures it; see
+    # rig_tail_restpose.
     rt_rest.capture_rest_pose(rt_cache.active_parts())
 
     for rigname in rt_cache.active_parts():
@@ -164,14 +167,15 @@ def build_rig_tail(fk, ik):
         if ik:
             with rt_maya.timed('build.ik'):
                 rig_tail_ik(rigname)
-        # FK/IK rest match happens after connect_rig_tail (see
-        # rig_tail_connect.match_fk_to_ik_rest): the IK spline only reaches its
+        # FK is matched to the IK rest after connect_rig_tail (see
+        # rig_tail_connect.match_fk_to_ik_rest): the IK spline only takes its
         # final low-CV shape once the IK system is fully connected, so the IK
-        # joints cannot be read reliably here.
+        # joints can't be read reliably here.
 
 def rig_tail_fk(rigname, typ=rt_constants.TYPE_FK):
     '''
-    Create FK tail using variable FK method.
+    Build one part's FK half: its curve, controls, SDK groups and falloff,
+    the variable FK method.
     '''
     logger.debug('-----------------------------------------------------')
     logger.info(f"{rigname}: Build FK tail")
@@ -221,16 +225,16 @@ def rig_tail_fk(rigname, typ=rt_constants.TYPE_FK):
 
 def rig_tail_ik(rigname, typ=rt_constants.TYPE_IK):
     '''
-    Create IK tail
+    Build one part's IK half: its curves, clusters, spline IK and controls.
     '''
     logger.debug('-----------------------------------------------------')
     logger.info(f"{rigname}: Build IK tail")
     logger.trace(f'joints {rt_constants.JOINTS_IK[rigname]}')
 
     joints = rt_constants.JOINTS_IK[rigname]
-    # Rest anchor: build the IK curve from the captured rest pose so
-    # rebuilds don't compound (falls back to live positions when no rest is
-    # stored). See rig_tail_restpose.
+    # Rest anchor: build the IK curve from the captured rest pose, so
+    # rebuilds don't add up. With no rest stored, it uses the joints'
+    # current positions. See rig_tail_restpose.
     jnt_pos = rt_rest.curve_source_positions(rigname, joints)
 
     # Create groups
@@ -255,8 +259,8 @@ def rig_tail_ik(rigname, typ=rt_constants.TYPE_IK):
     with rt_maya.timed('build.ik.spline'):
         spline_list = rt_curve.create_spline_handle(rigname, joints, curve_ik_spline, typ)
         # Connect curves
-        # jnt_pos is what makes the solver curve rest on the JOINTS rather
-        # than on the low-CV driver curve's smoothed version of them
+        # jnt_pos makes the solver curve rest on the joints rather than on
+        # the low-CV driver curve's smoothed version of them
         rt_curve.connect_driver_to_solver_curve(rigname, curve_ik,
                                                 curve_ik_spline, typ,
                                                 jnt_pos=jnt_pos)
@@ -283,12 +287,12 @@ def restore_bn_for_build(rignames=None):
     '''
     Put the BN skeleton back to plain joints before the build touches it.
 
-    EVERY BUILD ASSUMES THIS. In a built rig the skeleton's shape is only in
-    the offsetParentMatrix network, and that network reads the FK/IK chains.
-    Cleanup deletes those chains first (create_rename_joints), which would
-    collapse the BN chain onto its parent.
+    Every build depends on this. In a built rig the skeleton's shape is
+    only in the offsetParentMatrix network, and that network reads the FK
+    and IK chains. Cleanup deletes those chains first (create_rename_joints),
+    which would collapse the BN chain onto its parent.
 
-    Restores to the stored REST pose where there is one, so rebuilding a
+    It restores the stored rest pose where there is one, so rebuilding a
     posed rig doesn't freeze the pose into the skeleton. See
     rig_tail_cleanup.capture_bn_poses.
 
@@ -296,11 +300,11 @@ def restore_bn_for_build(rignames=None):
     built. An excluded part's rig still drives its joints.
 
     Arguments
-        rignames (list): parts to restore, or None for the active roster
+        rignames (list): Parts to restore, or None for the active parts
     '''
-    # Chain detection only: fills JOINTS_BN without duplicating FK/IK, which
-    # must not run first. Timed separately because it scans the whole scene,
-    # as set_joints_auto does again after it.
+    # Chain detection only: fills JOINTS_BN without duplicating FK and IK,
+    # which mustn't run first. Timed separately because it scans the whole
+    # scene, as set_joints_auto does again after it.
     with rt_maya.timed('cleanup.detect_bn'):
         rt_cleanup.detect_joints_bn()
     parts = rignames if rignames is not None else rt_cache.active_parts()
@@ -326,13 +330,13 @@ def rig_tail_single(root=None, fk=True, ik=True, start_jnt=None, end_jnt=None):
         end_jnt (str): Last joint of the chain; None finds it by name
     '''
     rt_constants.RIGPARTS = [root]
-    # Named outright, so build it even if the roster had it excluded
+    # Asked for by name, so build it even if RIGPARTS_EXCLUDE has it
     rt_cache.include_parts([root])
     guard_unique_rigparts([root])
     # build_performance_scope: viewport refresh suspended, evaluation
-    # manager in DG mode, one undo chunk -- the build runs much faster
-    # with no behaviour change (see rig_tail_maya)
-    # build_timer: logs where the time actually went, per phase
+    # manager in DG mode, one undo chunk. The build runs much faster and
+    # does the same thing (see rig_tail_maya)
+    # build_timer: logs where the time went, per phase
     with rt_maya.build_performance_scope(), \
             rt_maya.build_timer('rig_tail_single') as timer, \
             rt_layout.recording():
@@ -353,7 +357,7 @@ def rig_tail_single(root=None, fk=True, ik=True, start_jnt=None, end_jnt=None):
 
 def rig_tail_multiple(root=None, fk=True, ik=True):
     '''
-    Rig multiple tails with each part defined in RIGPARTS (see rig_tail_constants).
+    Rig every included part in RIGPARTS (see rig_tail_constants).
 
     Arguments
         root (str): Name of rig; name of root group
@@ -361,7 +365,7 @@ def rig_tail_multiple(root=None, fk=True, ik=True):
         ik (bool): Build IK components
     '''
     guard_unique_rigparts()
-    # See rig_tail_single for the performance scope and timer rationale
+    # rig_tail_single says why the performance scope and timer are used
     with rt_maya.build_performance_scope(), \
             rt_maya.build_timer('rig_tail_multiple') as timer, \
             rt_layout.recording():
@@ -385,35 +389,36 @@ def rig_tail_multiple(root=None, fk=True, ik=True):
 
 def rig_tail_selected(root=None, fk=True, ik=True):
     '''
-    Rig tail on user selected joints.
-    Select start(base) joint on each joint chain.
-    Auto-detect rigname and end_jnt.
+    Rig the chains of the selected joints.
+
+    Select a joint on each chain. The rig part and the end of each chain
+    are found from the joint.
     '''
     selected = cmds.ls(sl=True)
     if not selected:
         abort_build(logger, 'Select joint to rig tail')
 
-    # The roster is discovered from the selection below, so the check is on
-    # the rig parts those joints name.
+    # The rig parts come from the selection below, so the check is on the
+    # rig parts of those joints.
     guard_unique_rigparts(
         [r for r in (rt_naming.get_rigname(j, rt_constants.JOINT)
                      for j in selected if cmds.objectType(j, i='joint')) if r])
 
-    # See rig_tail_single for the performance scope and timer rationale
+    # rig_tail_single says why the performance scope and timer are used
     with rt_maya.build_performance_scope(), \
             rt_maya.build_timer('rig_tail_selected') as timer, \
             rt_layout.recording():
         with timer.phase('cleanup'):
             rt_cleanup.set_root(root)
-            # Roster first, then the BN restore, then the chains. set_joints
-            # deletes the FK/IK chains the live rig is driving BN through, so
-            # restore_bn_for_build has to run before it.
+            # Rig parts first, then the BN restore, then the chains.
+            # set_joints deletes the FK and IK chains the rig drives BN
+            # through, so restore_bn_for_build has to run before it.
             picked = []
             for jnt in selected:
                 if cmds.objectType(jnt, i='joint'):
                     rigname = rt_naming.get_rigname(jnt, rt_constants.JOINT)
                     rt_cache.add_part(rigname)
-                    # Selected outright, so build it even if it was excluded
+                    # Selected by hand, so build it even if it was excluded
                     rt_cache.include_parts([rigname])
                     picked.append((rigname, jnt))
             restore_bn_for_build([r for r, _ in picked])
@@ -432,19 +437,19 @@ def rig_tail_selected(root=None, fk=True, ik=True):
 
 def guard_unique_rigparts(rignames=None):
     '''
-    Abort the build when a rig part name is carried by more than one joint
-    chain in the scene.
+    Stop the build when more than one joint chain in the scene has a rig
+    part's name.
 
     Every node a build creates is named after its rig part, so two chains
     with one name would be wired into a single rig. Joint Chain Builder and
     Tail Setup can work with such a scene. A replacement tail can therefore
     stay beside the one it replaces until the build.
 
-    Runs BEFORE cleanup. Aborting after that would leave the scene without a
-    rig.
+    It runs before cleanup. Stopping after that would leave the scene
+    without a rig.
 
     Arguments
-        rignames (list): rig parts to check, or None for RIGPARTS
+        rignames (list): Rig parts to check, or None for RIGPARTS
     '''
     duplicates = rt_cleanup.duplicate_rigparts(rignames)
     if not duplicates:
@@ -463,18 +468,18 @@ def guard_unique_rigparts(rignames=None):
 
 def setup_tails(root=None, dry_run=None):
     '''
-    Convenience delegate to rig_tail_setup.setup_tails (the Setup phase).
+    Run rig_tail_setup.setup_tails, Tail Setup.
 
     Setup is optional and never runs during the build; it orients and
-    mirrors the skeleton beforehand. See rig_tail_setup for details.
+    mirrors the skeleton before it. See rig_tail_setup.
 
     Arguments
-        root (str): Rig root name; sets rt_constants.ROOT when given.
-        dry_run (bool): override MIRROR_DRYRUN; None uses the setting.
-            When true, nothing is unbound or modified.
+        root (str): Rig root name; sets rt_constants.ROOT when given
+        dry_run (bool): Overrides MIRROR_DRYRUN; None uses the setting.
+            When true, nothing is created, unbound or changed
 
     Return
-        dict: summary from rig_tail_setup.run_setup.
+        dict: the summary from rig_tail_setup.setup_tails
     '''
     # Imported here rather than at module scope so the Build tool stays
     # usable if Setup is unavailable. See the import block at the top.
@@ -484,11 +489,11 @@ def setup_tails(root=None, dry_run=None):
 
 def main():
     '''
-    Launch the Tail Builder UI (the build phase).
+    Open the Tail Builder window.
     '''
     # Reloaded here, not left to the import: the shelf button already
-    # purges the UI module, but a hand-typed rt.main() in the Script
-    # Editor would otherwise reopen the window from stale code.
+    # drops the UI module, but rt.main() typed in the Script Editor would
+    # otherwise reopen the window from old code.
     import importlib
     import rig_tail_build_ui as rt_build_ui
     importlib.reload(rt_build_ui)
@@ -496,7 +501,8 @@ def main():
 
 def main_setup():
     '''
-    Launch the Tail Setup UI (skeleton orient / mirror, pre-build).
+    Open the Tail Setup window, which orients and mirrors the skeleton
+    before the build.
     '''
     import importlib
     import rig_tail_setup_ui as rt_setup_ui

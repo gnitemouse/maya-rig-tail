@@ -25,9 +25,9 @@ USING IT
 WHAT A CONTROL HAS
 
         position    where it is: 0 at the base, 10 at the tip
-        falloff     how far its bend reaches along the chain
+        falloff     how far along the chain its bend goes
         rotate      the bend itself
-        num_joints  how many joints are in reach, to read only
+        num_joints  how many joints are in range, to read only
 
 HOW IT WORKS
 
@@ -53,7 +53,7 @@ HOW IT WORKS
 
 POSITION AND JOINT_POS
 
-    These two are easy to confuse:
+    These two are not the same:
 
         position   what the animator sees. A fraction of the tail's length.
         joint_pos  what the network compares. A fraction of the curve's
@@ -127,7 +127,7 @@ logger = logger_setup(__name__)
 
 def control_position_plug(control):
     '''
-    Output plug carrying a control's position in joint_pos units.
+    The output plug of a control's position, in joint_pos units.
 
     Anything comparing a control against jnt.joint_pos must read this, not
     the raw dial: the dial is in tail length, joint_pos is a curve
@@ -155,7 +155,7 @@ def set_curveinfo_fk(rigname, curve, controls, typ=rt_constants.TYPE_FK):
     by driving its parent group from a pointOnCurveInfo.
 
     The remapValue in that chain keeps a control drawn on the joints it
-    rotates. poci.turnOnPercentage takes a fraction of the curve's PARAMETER
+    rotates. poci.turnOnPercentage takes a fraction of the curve's parameter
     range, not of its length, and the two differ where the bones are uneven.
     The ramp has one point per joint, from that joint's length fraction to
     its Greville fraction. The points are sampled from the curve itself.
@@ -163,7 +163,7 @@ def set_curveinfo_fk(rigname, curve, controls, typ=rt_constants.TYPE_FK):
     falloff_rotation reads the same remap output through
     control_position_plug.
 
-    The ramp is built from the REST curve, so the mapping is slightly off
+    The ramp is built from the rest curve, so the mapping is slightly off
     while the curve is stretched.
 
     Position, joint_pos and the curve parameter all run base to tip. Call
@@ -178,9 +178,9 @@ def set_curveinfo_fk(rigname, curve, controls, typ=rt_constants.TYPE_FK):
     basectrl = rt_naming.fstr(rigname, rt_constants.BASECTRL)
     crvshape = cmds.listRelatives(curve, s=True, ni=True)[0]
 
-    # Ramp points read off the curve, not off the joint list: the FK curve
-    # carries one CV per joint at the joint positions, so its CVs give both
-    # metrics, and its own degree keeps greville_fractions in step.
+    # Ramp points read from the curve, not from the joint list: the FK
+    # curve has one CV per joint at the joint positions, so its CVs give
+    # both measures, and its own degree keeps greville_fractions in step.
     num_cv, _spans, degree = rt_maya.get_num_cv(curve)
     cv_pos = [cmds.pointPosition(f'{curve}.cv[{i}]', w=True)
               for i in range(num_cv)]
@@ -220,8 +220,8 @@ def set_curveinfo_fk(rigname, curve, controls, typ=rt_constants.TYPE_FK):
             cmds.setAttr(f'{remap}.value[{idx}].value_Position', in_v)
             cmds.setAttr(f'{remap}.value[{idx}].value_FloatValue', out_v)
             cmds.setAttr(f'{remap}.value[{idx}].value_Interp', 1) # linear
-        # Drop any ramp points left over from a shorter chain: a stale entry
-        # past the end of the new ramp would still be interpolated through
+        # Drop any ramp points left from a longer chain: an old entry past
+        # the end of the new ramp would still be interpolated through
         for idx in cmds.getAttr(f'{remap}.value', mi=True) or []:
             if idx >= len(ramp_in):
                 cmds.removeMultiInstance(f'{remap}.value[{idx}]', b=True)
@@ -252,12 +252,12 @@ def falloff_rotation(rigname, n, joints, sdks, typ=rt_constants.TYPE_FK):
     at either edge of the falloff. Dividing by num_joints means a wider
     falloff spreads the same total bend over more joints.
 
-    `rotation` is this control's rotation plus that of every control before
-    it, so the chain reads as FK: bending control 1 carries 2 and 3 along.
+    rotation is this control's rotation plus that of every control before
+    it, so the chain works as FK: bending control 1 moves 2 and 3 with it.
 
     Control attributes:
-        position (0-10)   where the control sits, in TAIL-LENGTH units
-        falloff (0.1-10)  reach along the chain, in joint_pos units
+        position (0-10)   where the control sits, in tail-length units
+        falloff (0.1-10)  how far along the chain it acts, in joint_pos units
                           (default 2)
         num_joints        joints currently in range, computed here from
                           falloff and reported back to the animator
@@ -294,7 +294,7 @@ def falloff_rotation(rigname, n, joints, sdks, typ=rt_constants.TYPE_FK):
         rt_maya.create_node('multDoubleLinear', ctrlpos)
         cmds.connectAttr(f'{ctrl}.position', f'{ctrlpos}.input1', f=1)
         cmds.setAttr(f'{ctrlpos}.input2', 0.1)
-    # The plug to COMPARE against joint_pos is the remap's output, not this
+    # The plug to compare with joint_pos is the remap's output, not this
     # node's: set_curveinfo_fk runs first (see rig_tail.rig_tail_fk), so the
     # remap is already there on a full build
     ctrlpos_plug = control_position_plug(control)
@@ -342,20 +342,20 @@ def falloff_rotation(rigname, n, joints, sdks, typ=rt_constants.TYPE_FK):
                      signs['X'], signs['Y'], signs['Z'], type='double3')
         rotation_plug = f'{mirror_node}.output'
 
-    # 1 / num_joints, which rides on each weight ramp's outputMax below
+    # 1 / num_joints, which goes on each weight ramp's outputMax below
     # rather than needing a divide per joint
     inv_numjnt = f'{control}_inv_num_joints_multiplyDivide'
     if not cmds.objExists(inv_numjnt):
         rt_maya.create_node('multiplyDivide', inv_numjnt)
         cmds.setAttr(f'{inv_numjnt}.operation', 2) # divide
         cmds.setAttr(f'{inv_numjnt}.input1X', 1)
-    # setRange holds num_joints at a minimum of 1, so this cannot divide by 0
+    # setRange holds num_joints at a minimum of 1, so this can't divide by 0
     cmds.connectAttr(f'{ctrl}.num_joints', f'{inv_numjnt}.input2X', f=1)
 
-    # The control's reach, as the pair of joint_pos values its ramp spans.
+    # The control's range, as the pair of joint_pos values its ramp spans.
     # The window can never collapse: falloff's attribute minimum of 0.1,
     # scaled by 0.1 above, holds (max - min) at 0.02 or more, so the
-    # normalisation inside every remapValue below has a non-zero divisor.
+    # normalization inside every remapValue below has a non-zero divisor.
     falloff_min = f'{control}_falloff_min_plusMinusAverage'
     rt_maya.create_node('plusMinusAverage', falloff_min)
     cmds.setAttr(f'{falloff_min}.operation', 2) # subtract
@@ -374,12 +374,12 @@ def falloff_rotation(rigname, n, joints, sdks, typ=rt_constants.TYPE_FK):
         NN = rt_naming.get_index_from_name(jnt)
         sdk_name = f'{control}_{NN:02d}'
 
-        # The tent, in one node. joint_pos is normalised and clamped to the
+        # The tent, in one node. joint_pos is normalized and clamped to the
         # window, and the ramp runs 0 -> 1 -> 0 over it. A joint past the
         # falloff reads 0, so no condition node is needed.
         #
-        # outputMax carries the 1/num_joints scaling, so the weight comes
-        # out already divided.
+        # outputMax holds the 1/num_joints scaling, so the weight comes out
+        # already divided.
         weight = f'{sdk_name}_weight_remapValue'
         rt_maya.create_node('remapValue', weight)
         # value is a compound of (position, floatValue, interp), so a ramp
@@ -409,7 +409,7 @@ def falloff_rotation(rigname, n, joints, sdks, typ=rt_constants.TYPE_FK):
 
 def create_sdk_groups(rigname, joints, typ=rt_constants.TYPE_FK):
     '''
-    Build the stack of SDK groups that every FK joint hangs from.
+    Build the stack of SDK groups above every FK joint.
 
     One group per variable-FK control, plus one for the joint's own FK
     control, nested and topped by the joint:
@@ -427,9 +427,10 @@ def create_sdk_groups(rigname, joints, typ=rt_constants.TYPE_FK):
     Existing groups are reused where they are, so there is little to do
     after a light teardown.
 
-    One scene query up front picks between two inner loops. With no SDK
-    group for this part in the scene, the fresh loop skips the reuse tests
-    and the match/bake pair, and creates each group nested and unlocked.
+    One scene query first picks between two inner loops. With no SDK group
+    for this part in the scene, the loop for new groups skips the reuse
+    tests and the match and bake steps, and creates each group nested and
+    unlocked.
 
     Arguments
         rigname (str): Name of rig component
@@ -437,7 +438,8 @@ def create_sdk_groups(rigname, joints, typ=rt_constants.TYPE_FK):
         typ (str): Type identifier (TYPE_FK)
 
     Return
-        fkjnt_grp (str): Top group containing entire FK joint chain with SDK groups
+        fkjnt_grp (str): Top group of the whole FK joint chain and its SDK
+            groups
     '''
     logger.trace(f'{rigname}: Create {rt_constants.NUM_CTRL_FK + 1} SDK groups above '
                  f'each of {len(joints)} {typ} joints '
@@ -485,16 +487,16 @@ def create_sdk_groups(rigname, joints, typ=rt_constants.TYPE_FK):
                 sdk_grp = rt_naming.fstr(rigname, rt_constants.SDK_JNT, typ, NN)
 
             if fresh:
-                # Nested at creation and left unlocked. A new group sits at
-                # identity, so creating it under the layer above places it
-                # there outright; and falloff_rotation connects onto rotate
-                # further down, which a locked plug refuses.
+                # Nested when created, and left unlocked. A new group sits
+                # at identity, so creating it under the layer above places
+                # it there; and falloff_rotation connects onto rotate later,
+                # which a locked plug refuses.
                 kwargs = {'p': prev_sdk_grp} if prev_sdk_grp else {}
                 sdk_grp = rt_maya.create_node('transform', sdk_grp, **kwargs)
                 rt_maya.set_channel_flags(
                     sdk_grp, ['translate', 'rotate', 'scale'],
                     k=False, cb=False)
-                # Visibility is 1 on a new node, so only its flags are owed
+                # Visibility is 1 on a new node, so only its flags are set
                 rt_maya.set_channel_flags(sdk_grp, ['visibility'],
                                           k=False, cb=True, l=False)
             elif not cmds.objExists(sdk_grp):
@@ -572,7 +574,7 @@ def put_jnt_under_sdk_groups(jnt, first_sdk_grp, last_sdk_grp):
     group's offsetParentMatrix, which leaves local rotate at zero for
     falloff_rotation to drive.
 
-    The joint moves only ONCE. Joints are wrapped tip-first, so a joint has
+    The joint moves only once. Joints are wrapped tip first, so a joint has
     the whole wrapped chain below it, and reparenting that is slow on a long
     tail.
 
@@ -626,32 +628,33 @@ def connect_twist_roll(rigname, joints):
     the FK and IK drivers (rig_tail_matrix), so no switch is needed here.
 
     twist   linear world-space ramp, zero at the base to full at the tip.
-        Every joint gets the SAME local increment (twist / N) about the aim
-        axis, on its SDK_JNT layer: local rotations compound down a serial
-        chain, so a constant increment adds up to a linear ramp. Do not
-        weight it by joint index, which would add it twice.
-    roll    rigid roll of the whole chain, no ramp. Only the FIRST joint
-        takes the value; the rest inherit it through the hierarchy.
+        Every joint gets the same local step (twist / N) about the aim
+        axis, on its SDK_JNT layer: local rotations add up down a chain,
+        so a constant step adds up to a linear ramp. Don't weight it by
+        joint index, which would add it twice.
+    roll    rigid roll of the whole chain, no ramp. Only the first joint
+        takes the value; the rest follow it through the hierarchy.
     offset  slides the chain along its own length, on the base joint's
-        layer-1 translate. An APPROXIMATION of the IK meaning: on the
-        spline handle offset re-samples joints along the curve, which has
-        no exact analog in a chain shaped by rotations. Close on a straight
-        or gently curved tail, not on a tight curl.
+        layer-1 translate. It comes close to the IK meaning but isn't the
+        same: on the spline handle, offset moves the joints along the
+        curve, which has no exact match in a chain shaped by rotations.
+        Close on a straight or gently curved tail, not on a tight curl.
 
     Sources come from rt_ctrlall.resolved_plug, never the basectrl
     attribute directly, or the cog's 'All Twist' would do nothing in FK
     mode.
 
-    All three carry an L/R mirror sign (rig_tail_mirror), so a pair obeys
-    MIRROR_BEHAVIOR on the aim axis the way curl and wave do on theirs.
-    twist and roll turn the chain and take the ROTATION sign; offset slides
-    it and takes the TRANSLATION one, which mirrors under the opposite rule.
+    All three are multiplied by an L/R mirror sign (rig_tail_mirror), so a
+    pair follows MIRROR_BEHAVIOR on the aim axis the way curl and wave do on
+    theirs. twist and roll turn the chain and take the rotation sign;
+    offset slides it and takes the translation one, which mirrors by the
+    opposite rule.
 
-    Channels are chosen to avoid contention: FK stretch drives layer-1
-    translate on joints 1..N but skips joint 0, leaving the base joint's
-    free for offset. SDK_JNT.rotate may already carry an individual FK
-    control under INDIV_FK, so twist and roll route through an add node
-    rather than overwriting it.
+    The channels are chosen so no two drivers share one: FK stretch drives
+    layer-1 translate on joints 1..N but skips joint 0, leaving the base
+    joint's free for offset. With INDIV_FK, SDK_JNT.rotate may already be
+    driven by an individual FK control, so twist and roll go through an add
+    node rather than replacing it.
 
     Arguments
         rigname (str): Name of rig component
@@ -682,9 +685,9 @@ def connect_twist_roll(rigname, joints):
     rot_sign = rt_mirror.rotation_signs(rigname).get(aim_key, 1.0)
     trn_sign = rt_mirror.translation_signs(rigname).get(aim_key, 1.0)
 
-    # twist / N, shared by every joint (see docstring: the constant term
-    # is what produces a linear ramp once it compounds down the hierarchy).
-    # The mirror sign rides on the divisor rather than a node of its own.
+    # twist / N, shared by every joint (see the docstring: the constant step
+    # makes a linear ramp once it adds up down the hierarchy). The mirror
+    # sign goes on the divisor rather than on a node of its own.
     twist_step = f'{rt_constants.TYPE_FK}_{rigname}_twist_step_multiplyDivide'
     if not cmds.objExists(twist_step):
         rt_maya.create_node('multiplyDivide', twist_step)
@@ -693,7 +696,7 @@ def connect_twist_roll(rigname, joints):
     cmds.setAttr(f'{twist_step}.input2X', n * rot_sign)
 
     # An unsigned roll goes straight onto the base joint's layer; only a
-    # negated one needs a node to carry the sign
+    # negated one needs a node for the sign
     roll_plug = roll_src
     roll_mult = f'{rt_constants.TYPE_FK}_{rigname}_roll_mirror_multiplyDivide'
     if rot_sign < 0:
@@ -717,13 +720,13 @@ def connect_twist_roll(rigname, joints):
             rt_maya.create_node('plusMinusAverage', sum_node)
             cmds.setAttr(f'{sum_node}.operation', 1)  # add
 
-        # Reroute whatever currently drives this SDK_JNT layer through the
-        # sum node instead of overwriting it. Skip if it is already this
-        # sum node (rebuild-safe: re-running must not feed the node's own
-        # output back into itself). The source is found past any unit
-        # conversion: a mirrored control's multiplyDivide reaches the layer
-        # through one into radians, and moving that conversion onto the sum
-        # would convert the rotation twice.
+        # Route whatever drives this SDK_JNT layer through the sum node
+        # instead of replacing it. Skip it if it is already this sum node,
+        # so a rebuild doesn't feed the node's own output back into itself.
+        # The source is found past any unit conversion: a mirrored control's
+        # multiplyDivide is connected to the layer through one into radians,
+        # and moving that conversion onto the sum would convert the rotation
+        # twice.
         existing = cmds.listConnections(f'{sdk_jnt}.rotate', s=True,
                                         d=False, p=True, scn=True) or []
         if existing and existing[0].split('.')[0] != sum_node:
@@ -764,8 +767,8 @@ def connect_twist_roll(rigname, joints):
                      f'{offset_world}.input2', f=1)
 
     root = scale_root_offset(rigname, base_sdk)
-    # Maya refuses a compound connection while a child plug is driven,
-    # which is how this channel was wired before the root scaled
+    # Maya refuses a compound connection while a child plug is driven, as
+    # it is on a rig from a build where the root didn't scale
     for child in 'XYZ':
         rt_maya.break_connection(f'{base_sdk}.translate{child}')
     cmds.connectAttr(f'{offset_world}.output',
@@ -779,7 +782,8 @@ def connect_root_turn(rigname, ctrl, joint):
 
     In the IK modes the root joint aims along the curve, and this control
     gives it its twist. FK's root would turn only with the base control or a
-    falloff that reaches it, which the variable FK layout rarely gives.
+    falloff wide enough to include it, which the variable FK layout rarely
+    gives.
     Driving FK's root from the same control gives the tail one base handle
     in every mode, and Match and Switch an exact way to turn FK's root.
 
@@ -837,8 +841,8 @@ def scale_root_offset(rigname, base_sdk):
     The base joint's share of the rig's global scale, as a translate sum
     the offset dial adds onto.
 
-    FK carries global scale in its bone lengths (rig_tail_stretch), which
-    covers every joint but the first: the base joint hangs from the FK
+    FK gets global scale in its bone lengths (rig_tail_stretch), which
+    covers every joint but the first: the base joint sits under the FK
     group at its rest offset, and the group follows the base control
     without its scale. Under a global scale of g that offset has to grow
     by (g - 1) times itself, as the IK chain's root does along with the
@@ -884,18 +888,18 @@ def scale_root_offset(rigname, base_sdk):
 
 def offset_unit_scale(rigname):
     '''
-    Scene units the chain slides per 1.0 of `offset`, so FK and IK offset
-    read the same at the same dial value.
+    Scene units the chain slides per 1.0 of offset, so FK and IK offset
+    move the tail the same at the same dial value.
 
-    On the spline handle `.offset` is a CURVE PARAMETER shift, while the FK
+    On the spline handle .offset shifts the curve parameter, while the FK
     network writes scene units onto a translate. Without the conversion, the
     tail would jump when the mode is switched with an offset set.
 
     Measured against the curve the IK handle solves against, since its
     parameter range is what offset indexes. The FK curve is the fallback
     for an FK-only build, where there is no IK to match and the scale only
-    has to stay sane. Returns 1.0 if neither curve is available, leaving
-    the raw behaviour rather than guessing.
+    has to be reasonable. Returns 1.0 if neither curve is there, keeping
+    the dial unscaled rather than guessing.
 
     Arguments
         rigname (str): Name of rig component

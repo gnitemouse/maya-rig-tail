@@ -35,7 +35,7 @@ HOW A TEARDOWN IS CHOSEN
     2. Light (cleanup_connections): keeps the nodes and only disconnects
        them, so the build can use them again. It is used for the rest.
 
-    rig_tail_cache answers whether something changed. Both ways keep the BN
+    rig_tail_cache says whether something changed. Both ways keep the BN
     joints and the geometry bound to them. The networks of effects that are
     switched off are deleted in both (cleanup_disabled_effects).
 
@@ -50,7 +50,7 @@ HOW A REMOVAL WORKS
     4. If no other part is built, the skeleton and geometry are moved out
        and the root group is deleted. A hierarchy that other rigging uses is
        kept.
-    5. The nodes that a teardown by name doesn't reach are deleted.
+    5. The nodes that a teardown by name misses are deleted.
 
 HOW CHAINS ARE FOUND
 
@@ -121,6 +121,7 @@ Functions:
         set_joints_auto: find or make the chains of every part
         set_joints: find or make the chains of one part
         create_rename_joints: rename BN, or copy FK and IK from it
+        rename: rename a node, if it exists
         fk_ik_match_bn: whether FK and IK are still in line with BN
         restore_fk_joint_chain: take the FK joints out of their groups
         fk_sdk_structure_is_current: whether those groups can be reused
@@ -150,16 +151,16 @@ import rig_tail_meta as rt_meta
 
 logger = logger_setup(__name__)
 
-# The conversion sweep is scene-wide, so running it per rig part would
-# re-walk every conversion node in the scene to find the same orphans each
-# time. While cleanup_rig holds it deferred, callers only record that one is
-# due and it runs once at the end; a standalone caller still sweeps
-# immediately, so the helper is safe to call on its own.
+# The conversion sweep covers the whole scene, so running it per rig part
+# would walk every conversion node in the scene again to find the same
+# unused ones. While cleanup_rig defers it, callers only record that one is
+# due, and it runs once at the end. A caller on its own still sweeps at
+# once, so the helper is safe to call by itself.
 _DEFER_CONVERSION_SWEEP = False
 _CONVERSION_SWEEP_PENDING = False
 
 # The utility node types the build creates and a teardown deletes. It is
-# both the TYPE filter for cmds.ls and the set of name suffixes, since the
+# both the type filter for cmds.ls and the set of name suffixes, since the
 # build names each node for its type (see cleanup_rigname).
 UTILITY_NODE_TYPES = ['condition', 'multiplyDivide', 'plusMinusAverage',
                       'multDoubleLinear', 'pointMatrixMult', 'blendTwoAttr',
@@ -167,31 +168,31 @@ UTILITY_NODE_TYPES = ['condition', 'multiplyDivide', 'plusMinusAverage',
                       'pointOnCurveInfo', 'remapValue', 'aimMatrix']
 
 # Node types Maya has renamed (see rig_tail_maya). cmds.ls(type=<old
-# spelling>) matches nothing on a Maya that renamed them, so every typed
-# scan here resolves its list first
+# spelling>) matches nothing on a Maya that renamed them, so every scan by
+# type here passes its list through resolve_node_types first
 NODE_TYPE_ALIASES = rt_maya.NODE_TYPE_ALIASES
 
 
 def resolve_node_types(types):
     '''
-    A node type list the RUNNING Maya's cmds.ls will actually answer for.
+    The node type names that the running Maya's cmds.ls knows.
 
-    Each name is kept if this Maya knows it and swapped for its alias if not
-    (NODE_TYPE_ALIASES), so one list serves every Maya version. Only ever
-    one spelling at a time: cmds.ls warns rather than raises on a type it
-    does not know, which would be a warning per scan per rig part.
+    Each name is kept if this Maya knows it, and swapped for its alias if
+    not (NODE_TYPE_ALIASES), so one list works in every Maya version. Only
+    one spelling is passed: cmds.ls warns rather than raises on a type it
+    doesn't know, which would be a warning per scan per rig part.
 
     A name neither spelling covers is dropped. It is a type from a plugin
     that isn't loaded, matrixNodes or quatNodes.
 
-    allNodeTypes is asked per call rather than cached, because a plugin can
-    load part way through a session and a cached answer would go stale.
+    allNodeTypes is read on each call rather than cached, because a plugin
+    can load partway through a session and a cached list would go stale.
 
     Arguments
         types (list): Node type names, in the build's own spelling
 
     Return
-        list: the names to hand cmds.ls, deduped, order preserved
+        list: the names to pass to cmds.ls, each once, in order
     '''
     known = set(cmds.allNodeTypes() or [])
     resolved = []
@@ -207,15 +208,14 @@ def resolve_node_types(types):
 def fx_expression_patterns(rigname):
     '''
     The FX expression nodes, which no teardown can usefully keep: build_loop,
-    build_wave and build_noise each rebuild their expression from scratch
-    whatever they find.
+    build_wave and build_noise each build their expression again, whatever
+    they find.
 
-    Shared by both teardown paths. The light one takes ONLY these and leaves
-    the rest of the FX network standing, since build_curl reuses its nodes in
-    place.
+    Both teardowns use it. The light one deletes only these and keeps the
+    rest of the FX network, since build_curl reuses its nodes in place.
 
-    The wave and noise patterns are loose enough to catch every naming
-    spelling a scene may be carrying, not only the one in use.
+    The wave and noise patterns are loose enough to catch every spelling of
+    the names a scene may have, not only the one in use.
 
     Arguments
         rigname (str): Name of rig component
@@ -232,10 +232,10 @@ def fx_expression_patterns(rigname):
 
 def fx_effect_patterns(rigname, effect):
     '''
-    The nodes ONE animation effect owns, matched against a leaf name.
+    The nodes one animation effect owns, matched against a leaf name.
 
-    Only the four rig_tail_anim builds. rt_constants.EFFECTS also carries
-    'stretchy', whose network belongs to rig_tail_stretch and comes down
+    Only the effects rig_tail_anim builds. rt_constants.EFFECTS also has
+    'stretchy', whose network belongs to rig_tail_stretch and is deleted
     with the rest of the stretch rig.
 
     Arguments
@@ -266,14 +266,14 @@ def fx_effect_patterns(rigname, effect):
 
 def cleanup_disabled_effects(rigname):
     '''
-    Delete the networks of the animation effects that are switched OFF.
+    Delete the networks of the animation effects that are switched off.
 
     The light teardown keeps the FX network for the build to reuse. For an
     effect that is switched off nothing would delete it, and it would go on
     evaluating at every frame.
 
-    Reads the CURRENT settings, not the previous build. LAST_BUILD is empty
-    after a restart while the nodes are still in the scene.
+    It reads the current settings, not the previous build. LAST_BUILD is
+    empty after a restart while the nodes are still in the scene.
 
     Arguments
         rigname (str): Name of rig component
@@ -288,8 +288,8 @@ def cleanup_disabled_effects(rigname):
     if not patterns:
         return 0
 
-    # One scene scan however many patterns, then match in Python where a
-    # name test is free (see cleanup_anim_effects)
+    # One scene scan however many patterns, then match in Python, where a
+    # name test costs nothing (see cleanup_anim_effects)
     typ = rt_constants.TYPE_FX
     candidates = cmds.ls(f'{rigname}_*', f'{typ}_{rigname}_*') or []
     nodes = [n for n in dict.fromkeys(candidates)
@@ -298,8 +298,8 @@ def cleanup_disabled_effects(rigname):
     if not nodes:
         return 0
 
-    # Expressions first, and as one batch: a delete cascades through a
-    # connected expression's web (see cleanup_anim_effects)
+    # Expressions first, and as one batch: a delete spreads through the
+    # nodes connected to an expression (see cleanup_anim_effects)
     expressions = [n for n in nodes if cmds.nodeType(n) == 'expression']
     removed = rt_maya.remove_nodes(expressions)
     removed += rt_maya.remove_nodes([n for n in nodes
@@ -315,28 +315,28 @@ def cleanup_disabled_effects(rigname):
 def cleanup_rig(fk, ik):
     '''
     Clear the way for a rebuild, across every rig part being built
-    (rig_tail_cache.active_parts: RIGPARTS minus RIGPARTS_EXCLUDE). Runs
-    from build_rig_tail before anything is created.
+    (rig_tail_cache.active_parts: RIGPARTS without RIGPARTS_EXCLUDE). The
+    build runs it before anything is created.
 
-    Each part goes down one of two paths, chosen from the caches:
+    Each part takes one of two ways, chosen from the caches:
 
-        cleanup_rigname     - full: delete and let the build recreate.
-                              Taken when the skeleton or the node layout
-                              changed, or a rebuild was forced.
-        cleanup_connections - light: keep the nodes, cut their drivers.
-                              Taken when both caches say nothing moved.
+        cleanup_rigname       full: delete, and let the build make it
+                              again. Used when the skeleton or the node
+                              layout changed, or a rebuild was forced.
+        cleanup_connections   light: keep the nodes and cut their drivers.
+                              Used when both caches say nothing changed.
 
-    A full teardown always strips BOTH modes, not only the ones being
-    rebuilt: a previous build may have left the other mode's curves,
-    clusters and spline handles behind, and the build recreates only what
-    was asked for.
+    A full teardown always takes down both modes, not only the ones being
+    rebuilt: an earlier build may have left the other mode's curves,
+    clusters and spline handles behind, and the build makes only what was
+    asked for.
 
-    The typed scan of utility nodes and the conversion sweep cover the whole
-    scene, so they run once and not per part.
+    The scan of utility nodes by type and the conversion sweep cover the
+    whole scene, so they run once and not per part.
 
-    A STANDING part (rt_cache.standing_parts: excluded, or built but not
-    listed) is not torn down, so nothing scene-wide here may take its nodes
-    either. See part_sdk_curves.
+    A standing part (rt_cache.standing_parts: excluded, or built but not
+    listed) isn't torn down, so nothing here that covers the whole scene
+    may take its nodes either. See part_sdk_curves.
 
     Arguments
         fk (bool): Clean up FK components
@@ -347,8 +347,8 @@ def cleanup_rig(fk, ik):
 
     # Clear control cache
     rt_connect.clear_control_cache()
-    # The mirror measurement is memoized per build, and Setup can re-orient
-    # a chain between two builds of one session
+    # The mirror measurement is stored per build, and Setup can re-orient a
+    # chain between two builds of one session
     rt_mirror.clear_sign_cache()
     # Before the caches are validated, since this can delete cached joints
     legacy_parts = remove_shared_nodes(rt_cache.active_parts())
@@ -375,9 +375,9 @@ def cleanup_rig(fk, ik):
     try:
         cleanup_dangling_unit_conversions()
 
-        # Shared by every part. Nodes an earlier part already deleted are
-        # filtered downstream by rt_maya.remove_nodes, and cleanup creates
-        # nothing, so one scan stays accurate for the whole loop.
+        # Shared by every part. rt_maya.remove_nodes skips nodes an earlier
+        # part already deleted, and cleanup creates nothing, so one scan
+        # stays correct for the whole loop.
         utility_nodes = cmds.ls(type=resolve_node_types(UTILITY_NODE_TYPES)) or []
 
         for rigname in rt_cache.active_parts():
@@ -426,14 +426,14 @@ def remove_shared_nodes(parts):
     keep some nodes for reuse, so the nodes have to go. The build then
     makes unshared ones in their place.
 
-    A node belongs to the part its name carries (rt_naming.part_owner),
-    which also leaves out Maya's own shared defaults.
+    A node belongs to the part in its name (rt_naming.part_owner), which
+    also leaves out Maya's own shared defaults.
 
     Arguments
         parts (list): Rig part names
 
     Return
-        set: The parts that had shared nodes
+        set: the parts that had shared nodes
     '''
     shared = rt_maya.shared_node_names()
     if not shared:
@@ -446,7 +446,7 @@ def remove_shared_nodes(parts):
             logger.info(f'{rigname}: replacing {len(nodes)} shared nodes '
                         f'from an older build with a full rebuild')
             # Curve readers first: deleted in one batch with the rest, a
-            # curveInfo is evaluated part way through, after its curve
+            # curveInfo is evaluated partway through, after its curve
             # connection has gone, and Maya reports it as an error
             readers = cmds.ls(nodes, type=['curveInfo', 'pointOnCurveInfo']) or []
             if readers:
@@ -457,7 +457,7 @@ def remove_shared_nodes(parts):
 
 
 def _scene_part_owner(parts):
-    '''rt_naming.part_owner over these parts, the roster and what is built.'''
+    '''rt_naming.part_owner over these parts, RIGPARTS and what is built.'''
     return rt_naming.part_owner(set(parts) | set(rt_constants.RIGPARTS)
                                 | set(rt_cache.built_parts()))
 
@@ -471,8 +471,8 @@ def removal_scope(parts=None):
             the included parts and any built part not in RIGPARTS
 
     Return
-        tuple: (parts to remove, built parts left standing). With none left
-            standing the rig hierarchy goes too.
+        tuple: (parts to remove, built parts that stay). With none staying,
+            the rig hierarchy goes too
     '''
     built = rt_cache.built_parts()
     if parts is None:
@@ -487,8 +487,8 @@ def _load_joints(parts):
     never have built them, and without its joint list a part's skeleton
     collapses with the network that poses it.
 
-    The manifest answers first, being what the build used; then the cache,
-    if its joints are all there; then the scene.
+    The manifest comes first, since it is what the build used; then the
+    cache, if its joints are all there; then the scene.
     '''
     try:
         manifests = {rig.rigname: rig for rig in rt_meta.find_rigs('')
@@ -541,9 +541,9 @@ def _part_prefixes(parts):
 
 def _other_rigging(root_grp, parts, joint_ids=()):
     '''
-    What uses the rig hierarchy besides the removed parts: nodes the build did
-    not make under its groups, root or cog, and constraints elsewhere that
-    follow the root or cog. Asked after the parts are torn down.
+    What uses the rig hierarchy besides the removed parts: nodes the build
+    didn't make under its groups, root or cog, and constraints elsewhere
+    that follow the root or cog. Called after the parts are torn down.
 
     The geometry and skeleton groups are not searched, since what they hold
     can move out (_rescue_from_root).
@@ -632,53 +632,55 @@ def _remove_cog_attributes(parts):
 
 def remove_rig(parts=None):
     '''
-    Strip the rig back to bare skeleton + geometry, for handing a scene on
-    or starting over. Animation on the controls goes with the controls. This
+    Strip the rig back to the skeleton and the geometry, to hand a scene on
+    or start over. Animation on the controls goes with the controls. This
     doesn't restore the scene from before the build.
 
-    Kept: BN joints (at their rest pose, as plain joints) and all
+    Kept: the BN joints, at their rest pose, as plain joints, and all
     geometry, still bound to them. Removed: controls, curves, clusters,
-    ikHandles, FX and utility networks, the duplicated FK/IK chains, and
-    the whole rig group hierarchy including root and cog. When other rigging
-    lives in that hierarchy or follows its root or cog (_other_rigging), the
-    hierarchy stays where it is and only the build's share of it goes.
+    ikHandles, FX and utility networks, the FK and IK copies of the chains,
+    and the whole rig group hierarchy, root and cog included. When other
+    rigging lives in that hierarchy or follows its root or cog
+    (_other_rigging), the hierarchy stays where it is and only the build's
+    share of it goes.
 
     With no parts given it takes the included rig parts and any built part
     not in RIGPARTS. An excluded part is left alone. Parts given by name
-    also leave the roster: RIGPARTS, RIGPARTS_EXCLUDE and the cog.
+    are also taken out of RIGPARTS, RIGPARTS_EXCLUDE and the cog.
 
-    While any other part is still built this is a PARTIAL removal and the
-    rig hierarchy STAYS, since that part's controls and joints are in it.
+    While any other part is still built, this is a partial removal and the
+    rig hierarchy stays, since that part's controls and joints are in it.
 
     The order matters:
 
-    1. Load the joint lists (_load_joints), then capture every BN joint's
-       world matrix, while the build's drivers are still live. The build
+    1. Load the joint lists (_load_joints), then read every BN joint's
+       world matrix, while the build's drivers are still connected. The build
        zeroes BN local TRS and drives the pose through offsetParentMatrix
-       (rig_tail_matrix), so deleting that network without capturing first
-       collapses the skeleton onto its parents.
-    2. Full per-part teardown (cleanup_rigname), then delete the FK/IK
-       duplicate chains, which teardown unwraps but does not remove.
-    3. Turn each BN joint back into a plain joint at its captured matrix:
-       incoming drivers detached, opm identity, orientation moved into
-       jointOrient. Only INCOMING connections are cut, so the outgoing
-       worldMatrix -> skinCluster geometry bind survives.
-    4. Move skeleton, geometry and anything else the build did not make out
-       of the rig hierarchy BEFORE deleting the root group. If a node could
-       NOT be moved out, the root group is kept.
-    5. Sweep what the per-part teardown does not reach: orphaned
-       set-driven-key curves and any utility/anim node with a rig part's
-       name.
-    6. Drop the FK/IK/FX caches and the last-build record, so a later
+       (rig_tail_matrix), so deleting that network without reading the pose
+       first collapses the skeleton onto its parents.
+    2. The full teardown of each part (cleanup_rigname), then delete the
+       FK and IK copies of the chains, which the teardown unwraps but
+       doesn't remove.
+    3. Turn each BN joint back into a plain joint at its read matrix:
+       incoming drivers removed, offsetParentMatrix at identity, the
+       orientation moved into jointOrient. Only incoming connections are
+       cut, so the outgoing worldMatrix -> skinCluster bind stays.
+    4. Move the skeleton, the geometry and anything else the build didn't
+       make out of the rig hierarchy before deleting the root group. If a
+       node can't be moved out, the root group is kept.
+    5. Sweep what the teardown of each part misses: set-driven-key
+       curves that drive nothing, and any utility or anim node with a rig
+       part's name.
+    6. Drop the FK, IK and FX caches and the last-build record, so a later
        build finds the chains again from the skeleton.
 
-    Every scene node is addressed by its full DAG path. Two nodes with the
-    same short name under different parents would otherwise raise 'More than
-    one object matches name' and abort the removal.
+    Every scene node is used by its full DAG path. Two nodes with the same
+    short name under different parents would otherwise raise 'More than one
+    object matches name' and stop the removal.
 
     Arguments
-        parts (list): Rig parts to remove and take off the roster; None for
-            the roster-wide removal (see removal_scope)
+        parts (list): Rig parts to remove and take out of RIGPARTS; None
+            for the removal removal_scope gives
 
     Return
         bool: True if a rig was found and removed
@@ -699,9 +701,9 @@ def remove_rig(parts=None):
         logger.warning('Every rig part is excluded; nothing to remove')
         return False
 
-    # 1. Capture the skeleton while the rig still drives it (see
+    # 1. Read the skeleton while the rig still drives it (see
     # capture_bn_poses: rest where it is stored, live otherwise), keyed by
-    # full path so step 3 cannot re-resolve to a different node
+    # full path so step 3 can't find a different node
     _load_joints(parts)
     poses = capture_bn_poses(parts)
     bn_paths = {rigname: [p for p in
@@ -735,17 +737,17 @@ def remove_rig(parts=None):
 
     # 3. Restore the skeleton as plain joints, root to tip
     restore_bn_skeleton(parts, poses=poses, bn_paths=bn_paths)
-    # Leave the skeleton keyable and visible, as the Setup phase does.
-    # Outside the part loop, since it walks the whole BN cache on every
-    # call. Only for the parts being removed: a kept part's joints are still
-    # driven by its rig and must stay non-keyable.
+    # Leave the skeleton keyable and visible, as Setup does. Outside the
+    # part loop, since it walks the whole BN cache on every call. Only for
+    # the parts being removed: a kept part's rig still drives its joints,
+    # which must stay non-keyable.
     rt_maya.finalize_joint_channels(
         True, visibility=1,
         joint_dicts=[{p: rt_constants.JOINTS_BN[p] for p in parts
                       if p in rt_constants.JOINTS_BN}])
 
-    # 4. Rescue skeleton and geometry, then drop the hierarchy, but only
-    # when nothing built remains. A kept part's controls and joints are in
+    # 4. Move the skeleton and geometry out, then delete the hierarchy, but
+    # only when nothing built is left. A kept part's controls and joints are in
     # this hierarchy.
     removed = False
     if kept:
@@ -777,7 +779,7 @@ def remove_rig(parts=None):
     else:
         logger.warning('No rig root group found; nothing to remove')
 
-    # 5. Sweep the DG leftovers
+    # 5. Sweep the DG nodes left over
     swept = _sweep_rig_leftovers(parts)
     cleanup_dangling_unit_conversions()
     swept += cleanup_dangling_curveinfo()
@@ -799,7 +801,7 @@ def remove_rig(parts=None):
         p for p in rt_constants.RIGPARTS_EXCLUDE or [] if p not in leaving]
     if kept:
         # A partial removal: the kept parts are still built, so their
-        # build record has to survive or the next build would treat them as
+        # build record has to stay, or the next build would treat them as
         # new and rebuild what it was told to leave alone
         rt_constants.LAST_BUILD['rigparts'] = [
             p for p in rt_constants.LAST_BUILD.get('rigparts') or []
@@ -827,16 +829,16 @@ def _rigid(matrix):
     '''
     The rigid part of a 4x4 row-major world matrix.
 
-    A BN joint's world matrix is not rigid. Volume preservation drives .sy
-    and .sz (rig_tail_stretch), so a chain at rest still reads a scale near
-    1.0004, and composing the OPM chain leaves shear in the low digits. A
-    joint has no shear attribute, so writing such a matrix straight back
-    bakes scale into the skeleton and hands Maya a transform it cannot
-    store on a joint.
+    A BN joint's world matrix isn't rigid. Volume preservation drives .sy
+    and .sz (rig_tail_stretch), so a chain at rest still reads a scale a
+    little above 1, and multiplying the offsetParentMatrix chain leaves
+    shear in the low digits. A joint has no shear attribute, so writing such a
+    matrix straight back would put scale into the skeleton, and give Maya a
+    transform it can't store on a joint.
 
-    Gram-Schmidt off X, which is the axis the chain aims down: X keeps its
+    Gram-Schmidt from X, the axis the chain aims down: X keeps its
     direction exactly, Z is made perpendicular to X and the incoming Y, and
-    Y is rebuilt from those. Translation is copied untouched, so world
+    Y is built from those. Translation is copied as it is, so world
     positions come back exact; only the scale and the skew go.
 
     Arguments
@@ -848,8 +850,8 @@ def _rigid(matrix):
     x = om.MVector(matrix[0], matrix[1], matrix[2])
     y = om.MVector(matrix[4], matrix[5], matrix[6])
     z = x ^ y
-    # A degenerate basis has no rigid version to find - leave it to the
-    # caller's matrix rather than writing an invalid frame
+    # A degenerate basis has no rigid version to find; keep the caller's
+    # matrix rather than writing an invalid frame
     if x.length() < 1e-9 or z.length() < 1e-9:
         return list(matrix)
     x.normalize()
@@ -863,19 +865,19 @@ def _rigid(matrix):
 
 def capture_bn_poses(parts, rest=True):
     '''
-    World matrix per BN joint, for restoring the skeleton later.
+    The world matrix of each BN joint, for restoring the skeleton later.
 
-    REST, NOT LIVE, wherever a rest pose is stored (rig_tail_restpose). With
-    the live matrices, Remove Rig on a posed rig would freeze the skeleton
-    in that pose. The live matrix is used for a joint with nothing stored: a
-    chain that has never been built, or one that Joint Chain Builder
-    re-spaced.
+    The rest pose, not the live one, wherever a rest pose is stored
+    (rig_tail_restpose). With the live matrices, Remove Rig on a posed rig
+    would freeze the skeleton in that pose. The live matrix is used for a
+    joint with nothing stored: a chain that has never been built, or one
+    that Joint Chain Builder re-spaced.
 
     Every matrix is made rigid on the way out (see _rigid).
 
     Arguments
-        parts (list): rig parts to capture
-        rest (bool): False to force live capture and ignore any stored rest
+        parts (list): Rig parts to read
+        rest (bool): False to read the live pose and ignore any stored rest
 
     Return
         dict: {joint full path: 16-float world matrix}
@@ -915,22 +917,22 @@ def restore_bn_skeleton(parts, poses=None, bn_paths=None):
     Turn the BN chains back into plain joints at their captured pose.
 
     The build drives BN joints through offsetParentMatrix with their own
-    channels at zero, so a built skeleton has its shape ONLY in the node
-    network. Disturbing that network collapses the chain onto its parent.
+    channels at zero, so a built skeleton has its shape only in the node
+    network. Changing that network collapses the chain onto its parent.
 
     This puts the pose in jointOrient, with offsetParentMatrix at identity
     and no incoming connections, as a first build finds it.
 
-    Only INCOMING connections are cut, so the outgoing worldMatrix ->
-    skinCluster geometry bind survives and the mesh keeps deforming.
+    Only incoming connections are cut, so the outgoing worldMatrix ->
+    skinCluster bind stays and the mesh keeps deforming.
 
     Arguments
-        parts (list): rig parts to restore
-        poses (dict): captured matrices from capture_bn_poses. Captured here
-            when not given. Callers that tear the rig down first must
-            capture BEFORE that and pass the result in.
+        parts (list): Rig parts to restore
+        poses (dict): Matrices from capture_bn_poses, read here when not
+            given. Callers that tear the rig down first must read them
+            before that and pass them in
         bn_paths (dict): rigname -> joint paths, when the caller already
-            resolved them
+            has them
 
     Return
         int: joints restored
@@ -947,7 +949,7 @@ def restore_bn_skeleton(parts, poses=None, bn_paths=None):
     restored = 0
     for rigname in parts:
         # Root to tip: each joint is written in world space, so a parent has
-        # to be sitting at its own restored pose before its child is placed
+        # to be at its own restored pose before its child is placed
         for jnt in bn_paths.get(rigname, []):
             if not cmds.objExists(jnt) or jnt not in poses:
                 continue
@@ -957,8 +959,8 @@ def restore_bn_skeleton(parts, poses=None, bn_paths=None):
             cmds.setAttr(f'{jnt}.jointOrient', 0, 0, 0)
             cmds.setAttr(f'{jnt}.scale', 1, 1, 1)
             cmds.xform(jnt, ws=True, matrix=poses[jnt])
-            # The matrix is rigid, so this leaves scale at 1 and shear at 0
-            # rather than re-applying the squash scale the old capture carried
+            # The matrix is rigid, so this leaves scale at 1 and shear at 0,
+            # rather than putting back the squash scale in the live matrix
             rot = cmds.getAttr(f'{jnt}.rotate')[0]
             cmds.setAttr(f'{jnt}.jointOrient', rot[0], rot[1], rot[2])
             cmds.setAttr(f'{jnt}.rotate', 0, 0, 0)
@@ -974,11 +976,11 @@ def unique_path(node):
     Alias of rt_maya.unique_path, for the teardown code that calls it here.
 
     Arguments
-        node (str): Node name or DAG path (None/'' is accepted)
+        node (str): Node name or DAG path; None and '' are accepted
 
     Return
-        str or None: full path, or None when the name is missing or
-        matches more than one node (both are logged)
+        str or None: the full path, or None when the name is missing or
+            matches more than one node, which are both logged
     '''
     return rt_maya.unique_path(node)
 
@@ -986,24 +988,24 @@ def unique_path(node):
 def _rescue_from_root(root_grp, parts, joint_ids=()):
     '''
     Move the skeleton and geometry out of the rig hierarchy to the scene
-    root, so deleting the rig root group cannot take them with it.
+    root, so deleting the rig root group can't take them with it.
 
     Everything directly under the geometry and skeleton groups is moved,
     not only the cached BN chains. On a rig from an older build they can
-    also hold meshes and joints of the rest of the character. Then
-    everything else directly under the root that the build did not make, and
+    also hold meshes and joints of the rest of the character. Then comes
+    everything else directly under the root that the build didn't make, and
     last any kept chain that is elsewhere in the hierarchy.
 
-    Children are addressed by full path (see unique_path). A node that could
-    not be moved is returned to the caller, which keeps the root group.
+    Children are used by full path (see unique_path). A node that can't be
+    moved is returned to the caller, which keeps the root group.
 
     Arguments
         root_grp (str): The rig root group about to be deleted
         parts (list): Rig parts removed
-        joint_ids (list): UUIDs of the BN joints that must outlive it
+        joint_ids (list): UUIDs of the BN joints that must stay
 
     Return
-        tuple: (nodes moved out, list of nodes that could not be moved)
+        tuple: (nodes moved out, list of nodes that couldn't be moved)
     '''
     moved = 0
     stuck = []
@@ -1063,7 +1065,7 @@ _SWEEP_TYPES = [
 
 def _ls_types(types):
     '''
-    cmds.ls(type=...) that tolerates a node type this Maya does not know.
+    cmds.ls(type=...) that allows a node type this Maya doesn't know.
 
     The matrix nodes come from the matrixNodes plugin, and cmds.ls raises on
     the whole query if one type in the list is unknown. On failure this
@@ -1101,9 +1103,9 @@ def _sweep_rig_leftovers(parts, delete=True):
     and the set-driven-key animCurves.
 
     A node is swept when it belongs to one of the parts by name
-    (rt_naming.part_owner) AND its type is in _SWEEP_TYPES. Type is the
+    (rt_naming.part_owner) and its type is in _SWEEP_TYPES. The type is the
     safety net: the skeleton, the meshes and their skinClusters share those
-    names and none of their types are sweepable.
+    names, and none of their types can be swept.
 
     Arguments
         parts (list): Rig part names being removed
@@ -1131,10 +1133,10 @@ def rig_leftovers(parts=None):
     '''
     Rig nodes still in the scene, for checking a removal was complete.
 
-    Reports what Remove Rig is supposed to have deleted: the rig root
-    group unless other rigging keeps it, anything named with a rig type
-    prefix, and any sweepable utility/anim node carrying a part's name.
-    Read-only.
+    It lists what Remove Rig should have deleted: the rig root group unless
+    other rigging keeps it, anything whose name starts with a rig type
+    prefix, and any utility or anim node the sweep would take that has a
+    part's name. It changes nothing.
 
     Arguments
         parts (list): Rig parts to check, defaulting to RIGPARTS
@@ -1164,14 +1166,15 @@ def restore_fk_joint_chain(rigname):
     '''
     Unwrap the FK SDK hierarchy, leaving a plain FK joint chain.
 
-    create_sdk_groups needs each FK joint to arrive as a plain link whose
-    parent is the previous joint. A prior build leaves every joint buried in
-    its own SDK stack, and re-wrapping one of those would parent the new
+    create_sdk_groups needs each FK joint to come in as a plain joint whose
+    parent is the previous joint. An earlier build leaves every joint inside
+    its own SDK stack, and wrapping one of those again would parent the new
     stack under its own descendant, which Maya rejects as a cycle.
 
-    So: lift the joints out to the world, delete the SDK groups, re-chain the
-    joints. The groups go by name pattern rather than by counting layers,
-    which also clears a stack built under a different NUM_CTRL_FK.
+    So it lifts the joints out to the world, deletes the SDK groups, and
+    parents the joints into a chain again. The groups go by name pattern
+    rather than by counting layers, which also clears a stack built under a
+    different NUM_CTRL_FK.
 
     Arguments
         rigname (str): Name of rig component
@@ -1203,8 +1206,8 @@ def restore_fk_joint_chain(rigname):
         cmds.parent(*loose, world=True)
 
     # SDK_GRP and SDK_JNT both end with the SDK label, so one pattern finds
-    # the whole stack. Disconnected first, then deleted in ONE call: there
-    # are NUM_CTRL_FK+1 of these per joint.
+    # the whole stack. Disconnected first, then deleted in one call: there
+    # are NUM_CTRL_FK + 1 of these per joint.
     sdk_pattern = f'{rt_constants.TYPE_FK}_{rigname}_*_{rt_constants.SDK}'
     sdk_groups = cmds.ls(sdk_pattern, type='transform') or []
     rt_maya.disconnect_nodes(sdk_groups)
@@ -1220,11 +1223,12 @@ def restore_fk_joint_chain(rigname):
 
 def fk_sdk_structure_is_current(rigname):
     '''
-    Report whether the scene's FK SDK hierarchy matches what the current
-    builder produces: every FK joint parented directly under its own SDK_JNT
-    group. Returns False when the joints are unwrapped (no prior build) or
-    wrapped in a stale layout (e.g. built by older code with a different SDK
-    layer set), which the joint/control caches cannot detect on their own.
+    Whether the scene's FK SDK hierarchy matches what this build makes:
+    every FK joint parented directly under its own SDK_JNT group. False
+    when the joints are unwrapped, with no earlier build, or wrapped in an
+    old layout, such as one with a different set of SDK layers from an
+    older version. The joint and control caches can't detect that on their
+    own.
 
     Arguments
         rigname (str): Name of rig component
@@ -1252,17 +1256,17 @@ def cleanup_rigname(rigname, fk, ik, utility_nodes=None):
     used by remove_rig.
 
     Numbered below in the order it runs, and the order matters in one place:
-    constraints and skinClusters come off before the nodes carrying them are
-    deleted, so nothing cascades.
+    constraints and skinClusters come off before the nodes they are on are
+    deleted, so the delete spreads to nothing else.
 
-    What SURVIVES: BN joints keep their outgoing worldMatrix -> skinCluster,
-    which is the geometry bind, and lose only their incoming drivers.
-    FK/IK/FX joints hold no skin, so both directions go. The joints stay,
-    and the FK/IK duplicates are unwrapped back to plain chains.
+    What stays: BN joints keep their outgoing worldMatrix -> skinCluster,
+    which is the geometry bind, and lose only their incoming drivers. FK,
+    IK and FX joints have no skin, so both directions go. The joints stay,
+    and the FK and IK copies are unwrapped back to plain chains.
 
-    Work is batched per CHAIN and per SUBTREE rather than per node
-    throughout, since listRelatives and listConnections both answer for a
-    whole list in one command.
+    The work is done per chain and per subtree rather than per node, since
+    listRelatives and listConnections both take a whole list in one
+    command.
 
     Arguments
         rigname (str): Name of rig component
@@ -1270,7 +1274,7 @@ def cleanup_rigname(rigname, fk, ik, utility_nodes=None):
         ik (bool): Clean up IK components
         utility_nodes (list): Every utility node in the scene, when the
             caller has already listed them (cleanup_rig does, once for the
-            whole teardown). Listed here when not given.
+            whole teardown). Listed here when not given
     '''
     logger.debug(f"{rigname}: Cleanup rig part")
     types = ['', rt_constants.TYPE_BN, rt_constants.TYPE_IK, rt_constants.TYPE_FK, rt_constants.TYPE_FX]
@@ -1287,14 +1291,14 @@ def cleanup_rigname(rigname, fk, ik, utility_nodes=None):
             constraints = cmds.listRelatives(chain, type='constraint') or []
             if constraints:
                 cmds.delete(constraints)
-            # BN's outgoing side is the geometry bind - see the docstring
+            # BN's outgoing side is the geometry bind; see the docstring
             keep_skin = joints is rt_constants.JOINTS_BN
             rt_maya.disconnect_nodes(chain, source=True,
                                     destination=not keep_skin)
 
     # 2. Control constraints, in one query and one delete: a constraint is a
-    # child of what it constrains, so the whole control subtree answers at
-    # once. Nothing else is reset on these controls - step 4 deletes them.
+    # child of what it constrains, so one query of the control subtree finds
+    # them all. Nothing else is reset on these controls; step 4 deletes them.
     if cmds.objExists(basectrl):
         constraints = cmds.listRelatives(basectrl, ad=True,
                                          type='constraint', f=True) or []
@@ -1328,7 +1332,7 @@ def cleanup_rigname(rigname, fk, ik, utility_nodes=None):
     # 5. The utility networks: conditions, math nodes, the FK falloff and
     # curve-info nodes.
     #
-    # Found by TYPE and narrowed on name in Python, because every name
+    # Found by type and narrowed by name in Python, because every name
     # pattern given to cmds.ls walks the whole scene. cleanup_rig hands the
     # same scan to every part.
     #
@@ -1371,7 +1375,7 @@ def cleanup_rigname(rigname, fk, ik, utility_nodes=None):
     # Clean up animation effects
     cleanup_anim_effects(rigname, fk, ik)
 
-    # The manifest describes nodes this teardown just deleted
+    # The manifest describes nodes this teardown has deleted
     rt_meta.remove_manifest(rigname)
 
     # Delete scale group
@@ -1396,17 +1400,18 @@ def cleanup_rigname(rigname, fk, ik, utility_nodes=None):
     patterns.extend(n for n in utility_nodes
                     if n.split('|')[-1].startswith(switch_cond)
                     and n.endswith(switch_end))
-    # Guard the unpack: cmds.ls() with no pattern returns the WHOLE scene,
-    # and this one feeds straight into cmds.delete
+    # Guard the unpack: cmds.ls() with no pattern returns the whole scene,
+    # and this one goes straight into cmds.delete
     nodes = cmds.ls(*patterns) if patterns else []
     if nodes:
         cmds.delete(nodes)
 
 def cleanup_connections(rigname, fk, ik):
     '''
-    The light teardown: leave the rig's nodes standing and cut their drivers,
-    where cleanup_rigname deletes and the build rebuilds from nothing. Chosen
-    when the caches report the skeleton and the node layout both unchanged.
+    The light teardown: keep the rig's nodes and cut their drivers, where
+    cleanup_rigname deletes them and the build makes them again. Chosen
+    when the caches report that neither the skeleton nor the node layout
+    changed.
 
     The SDK hierarchy, the control shapes and the whole FX network stay,
     because the build reuses them. The FK utility networks are deleted.
@@ -1415,7 +1420,7 @@ def cleanup_connections(rigname, fk, ik):
 
     The SDK hierarchy can only be reused if it has the layout that this
     version builds (fk_sdk_structure_is_current). An older layout is
-    flattened back to a plain chain first. Building over it would wrap
+    unwrapped back to a plain chain first. Building over it would wrap
     joints twice and end in a parenting cycle.
 
     Arguments
@@ -1462,7 +1467,7 @@ def cleanup_connections(rigname, fk, ik):
     # The FK utility networks, which the build writes again in any case (see
     # the docstring). Deleting them also removes the rotmirror node of a
     # part that isn't mirrored: MIRROR_BEHAVIOR doesn't cause a full
-    # teardown. Underscore after rigname, so 'tail' cannot reach 'tail2'.
+    # teardown. Underscore after rigname, so 'tail' can't match 'tail2'.
     if fk:
         typ = rt_constants.TYPE_FK
         fk_patterns = [
@@ -1481,25 +1486,25 @@ def cleanup_connections(rigname, fk, ik):
         ]
         rt_maya.remove_nodes(dict.fromkeys(cmds.ls(*fk_patterns) or []))
 
-    # The FX network of an ENABLED effect stays, both halves of it
-    # rebuilding in place: build_curl reuses its nodes through objExists and
-    # ensure_connect, and rig_tail_anim.sync_expressions compares each
-    # expression against the code it should hold, rewriting only what
-    # differs. An expression's code is fixed by the rig it describes, so on
-    # an unchanged rig that is a query per expression against a teardown and
-    # a rewrite of every one. A DISABLED effect has no such rebuild coming,
-    # so its network goes now.
+    # The FX network of an effect that is on stays, and both halves of it
+    # are rebuilt in place: build_curl reuses its nodes through objExists
+    # and ensure_connect, and rig_tail_anim.sync_expressions compares each
+    # expression with the code it should have, rewriting only what differs.
+    # The rig decides an expression's code, so on an unchanged rig that is
+    # a query per expression, rather than a teardown and a rewrite of every
+    # one. An effect that is off has no such rebuild coming, so its network
+    # goes now.
     cleanup_disabled_effects(rigname)
 
 def cleanup_anim_effects(rigname, fk, ik):
     '''
-    Delete the whole FX network for one part - expressions, the loop clock,
-    and the curl and wave node webs - on the full teardown path.
+    Delete the whole FX network of one part, in the full teardown: the
+    expressions, the loop clock, and the curl and wave networks.
 
-    Expressions go in the first batch. cmds.delete on a connected expression
-    cascades through its whole web, taking the loop network, its sibling
-    expressions and their composeMatrix nodes, so they are disconnected
-    before anything is deleted.
+    Expressions go in the first batch. cmds.delete on a connected
+    expression spreads through every node connected to it, taking the loop
+    network, the other expressions and their composeMatrix nodes, so they
+    are disconnected before anything is deleted.
 
     Arguments
         rigname (str): Name of rig component
@@ -1523,9 +1528,9 @@ def cleanup_anim_effects(rigname, fk, ik):
         f'{typ}_{rigname}_*_ikfk_remap_condition'
     ]
     # Every pattern above starts with '{rigname}_' or '{typ}_{rigname}_', so
-    # those two are a superset: Maya walks the scene twice instead of twelve
-    # times, and the twelve are then matched in Python where a name test is
-    # free (see cleanup_rigname).
+    # those two cover them all: Maya walks the scene twice instead of once
+    # per pattern, and the patterns are then matched in Python, where a name
+    # test costs nothing (see cleanup_rigname).
     candidates = cmds.ls(f'{rigname}_*', f'{typ}_{rigname}_*') or []
     nodes = [n for n in dict.fromkeys(candidates)
              if any(fnmatch.fnmatchcase(n.split('|')[-1], p)
@@ -1542,7 +1547,7 @@ def part_sdk_curves(anim_curves, parts):
     '''
     The SDK animCurves the build made for these rig parts.
 
-    A curve is claimed by the node it DRIVES, which for the build's own is
+    A curve belongs to the node it drives, which for the build's own is
     always a group or a constraint of one part, whereas the driver is the
     shared cog. The build never puts a driven key on a control, so one that
     is there was set by hand on a dial. skipConversionNodes steps over the
@@ -1558,7 +1563,7 @@ def part_sdk_curves(anim_curves, parts):
         parts (list): Rig part names
 
     Return
-        set: The curves among them that are the build's
+        set: the curves among them that are the build's
     '''
     if not parts or not anim_curves:
         return set()
@@ -1591,10 +1596,11 @@ def cleanup_dangling_unit_conversions():
     from unitConversion (created for time-attribute connections) and
     need sweeping too.
 
-    Deferred while cleanup_rig is running its per-part loop: the sweep is
-    scene-wide, so repeating it per rig part re-walked every conversion
-    node in the scene to find the same orphans each time. cleanup_rig runs
-    the one deferred sweep at the end (see _DEFER_CONVERSION_SWEEP).
+    Deferred while cleanup_rig runs its loop over the parts: the sweep
+    covers the whole scene, so repeating it per rig part would walk every
+    conversion node in the scene again to find the same unused ones.
+    cleanup_rig runs the one deferred sweep at the end (see
+    _DEFER_CONVERSION_SWEEP).
     '''
     global _CONVERSION_SWEEP_PENDING
     if _DEFER_CONVERSION_SWEEP:
@@ -1609,8 +1615,8 @@ def cleanup_dangling_unit_conversions():
 
     # Two queries for the whole scene's conversion nodes, not two per node:
     # cmds.listConnections takes the list, and with connections=True each
-    # answer names the plug it came from, so the owning node reads straight
-    # off it. The per-node version was ~1.4s of a profiled build.
+    # result includes the plug it came from, so the owning node can be read
+    # from it.
     def _wired(source, suffix):
         conns = cmds.listConnections(conversions, s=source, d=not source,
                                      p=True, c=True) or []
@@ -1637,7 +1643,7 @@ def cleanup_dangling_curveinfo():
     builds left in the scene.
 
     A curveInfo with no input curve does nothing, whoever made it, so a
-    scene-wide sweep is safe.
+    sweep of the whole scene is safe.
 
     Return
         int: nodes deleted
@@ -1713,29 +1719,29 @@ def setup_rig(fk, ik):
     connect them. What belongs to the parts being built is moved into the
     groups from the top level of the scene (_own_top_level).
 
-    Runs after cleanup and before any rig part is built, so every later
-    phase can assume the hierarchy is there to parent into. Legacy IK
-    component names are migrated here (rename_components), and RIGPARTS
-    is checked before anything is created.
+    It runs after cleanup and before any rig part is built, so every later
+    phase can count on the hierarchy being there to parent into. Older IK
+    component names are renamed here (rename_components), and RIGPARTS is
+    checked before anything is created.
 
     Arguments
-        fk (bool): Setup FK components
-        ik (bool): Setup IK components
+        fk (bool): Set up FK components
+        ik (bool): Set up IK components
     '''
     logger.debug('-----------------------------------------------------')
     logger.info('Setup rig components')
 
-    # The matrix OPM network needs matrixNodes; load it up front
+    # The offsetParentMatrix network needs matrixNodes; load it first
     rt_maya.ensure_plugins()
 
-    # NOTE: joint orientation and L/R mirroring are NOT done here. They are
-    # a separate Setup phase (rig_tail_setup, run from the Tail Setup UI
-    # or rig_tail_setup.setup_tails) that the user runs on the skeleton
+    # Joint orientation and L/R mirroring aren't done here. They are Tail
+    # Setup (rig_tail_setup, run from the Tail Setup window or
+    # rig_tail_setup.setup_tails), which the artist runs on the skeleton
     # before building. Keeping it out of the build means a rebuild never
-    # silently re-orients joints.
+    # re-orients joints without asking.
 
-    # Sync IKFK_MODES with the build options before the switch attribute
-    # is created (connect_cog): IK-only builds must not offer 'FK'
+    # Match IKFK_MODES to the build options before the switch attribute is
+    # created (connect_cog): an IK-only build mustn't offer 'FK'
     if rt_constants.update_ikfk_modes(fk, ik):
         logger.debug(f'IKFK_MODES updated for build options: {rt_constants.IKFK_MODES}')
 
@@ -1764,9 +1770,9 @@ def setup_rig(fk, ik):
         rt_maya.create_group(group, parent=root_grp)
         if group == geometry_grp:
             for geo in meshes:
-                # Refuse to create duplicate sibling names: Maya would
-                # auto-rename the incoming node, and the clashing shape
-                # names ('rivetsShape') break later short-name lookups
+                # Refuse to make two siblings with one name: Maya would
+                # rename the incoming node, and the clashing shape names
+                # ('rivetsShape') break later lookups by short name
                 leaf = geo.split('|')[-1]
                 if cmds.objExists(f'{geometry_grp}|{leaf}'):
                     logger.warning(
@@ -1799,10 +1805,10 @@ def setup_rig(fk, ik):
 
 def set_root(root):
     '''
-    Set the root name for the rig. A trailing group label is stripped
-    (e.g. tail_root_grp -> tail_root). When ROOT changes between
-    builds, the previous root group is renamed to the new name so the
-    rig is not split across two hierarchies.
+    Set the root name for the rig. A trailing group label is stripped,
+    as in tail_root_grp -> tail_root. When ROOT changes between builds,
+    the earlier root group is renamed to the new name, so the rig isn't
+    split across two hierarchies.
 
     Arguments
         root (str): New root name (with or without group suffix)
@@ -1816,11 +1822,12 @@ def set_root(root):
     logger.debug(f"Set ROOT '{rt_constants.ROOT}'")
 
     if cmds.objExists(root) and root != root_grp:
-        # User passed an existing group name: rename to template name
+        # The caller passed an existing group name: rename it to the
+        # template name
         cmds.rename(root, root_grp)
     elif not cmds.objExists(root_grp):
-        # ROOT changed since the rig was built: carry the existing
-        # root group over to the new name
+        # ROOT changed since the rig was built: rename the existing root
+        # group to the new name
         prev_root_grp = find_existing_root_grp()
         if prev_root_grp and prev_root_grp != root_grp:
             logger.debug(
@@ -1833,12 +1840,12 @@ def set_root(root):
 
 def find_existing_root_grp():
     '''
-    Locate the root group of a previous build regardless of its name:
-    the parent of the structure groups (geometry/skeleton/controls),
-    which only ever live directly under the root group.
+    The root group of an earlier build, whatever its name: the parent of
+    the structure groups (geometry, skeleton, controls), which are only
+    ever directly under the root group.
 
     Return
-        str or None: Existing root group, or None if no rig is built
+        str or None: the existing root group, or None if no rig is built
     '''
     for template in (rt_constants.GEOMETRY_GRP, rt_constants.SKELETON_GRP,
                      rt_constants.CONTROL_GRP):
@@ -1854,16 +1861,16 @@ def find_existing_root_grp():
 
 def set_joints_auto():
     '''
-    Detect or rebuild the BN/FK/IK chains for every active rig part, by
+    Find or rebuild the BN, FK and IK chains of every active rig part, by
     matching scene joints against the naming template.
 
-    One scene scan serves the whole roster (_bn_start_finder), so cost
-    does not grow with the number of tails.
+    One scene scan covers every rig part (_bn_start_finder), so the cost
+    doesn't grow with the number of tails.
     '''
     logger.debug('Auto-detect joints for all RIGPARTS')
 
-    # Excluded parts are skipped: set_joints re-duplicates the FK/IK chains
-    # from BN, which would delete the joints their existing rig is built on.
+    # Excluded parts are skipped: set_joints copies the FK and IK chains
+    # from BN again, which would delete the joints their rig is built on.
     find_start = _bn_start_finder()
     for rigname in rt_cache.active_parts():
         start_jnt = find_start(rigname)
@@ -1871,15 +1878,15 @@ def set_joints_auto():
             logger.warning(f"{rigname}: No joints found, skipping")
             continue
 
-        # Set joints for this rigname (will auto-detect end)
+        # Set the joints of this rig part, finding the end from the start
         set_joints(rigname, start_jnt=start_jnt, end_jnt=None)
 
 def _bn_start_finder():
     '''
-    Build a BN start-joint lookup that shares one scene scan across parts.
+    A lookup of BN start joints that shares one scene scan across parts.
 
     Testing cmds.objExists on the expected start name would be cheaper, but
-    it cannot see a SECOND chain with the same rig part name.
+    it can't see a second chain with the same rig part name.
 
     Start joints are returned as full DAG paths, since two chains can share
     a short name. A rig part matched by more than one chain resolves to the
@@ -1913,15 +1920,15 @@ def _bn_start_finder():
 
 def bn_start_candidates():
     '''
-    Map each rig part to EVERY BN chain start joint in the scene whose name
-    resolves to exactly that rigname via the naming template, so 'tail'
-    never grabs 'BN_R_tail_00_jnt' (that belongs to 'R_tail').
+    Each rig part, with every BN chain start joint in the scene whose name
+    gives exactly that rigname through the naming template, so 'tail'
+    never takes 'BN_R_tail_00_jnt', which belongs to 'R_tail'.
 
-    Every candidate is kept, not just the first. A scene has two chains for
+    Every candidate is kept, not only the first. A scene has two chains for
     one rig part while a replacement tail is made beside the old one, and
     Setup must not mirror the wrong one.
 
-    A start joint is a BN joint whose parent is not a BN joint of the same
+    A start joint is a BN joint whose parent isn't a BN joint of the same
     rig part. The parent is read from the DAG path, which needs one scene
     listing and not a call per joint.
 
@@ -1935,7 +1942,7 @@ def bn_start_candidates():
         if rt_constants.TYPE_BN not in leaf:
             continue
         # An '_ee_' marks a chain's tip and can never be its root. One under
-        # a joint of ANOTHER rig part would pass the parent test below and
+        # a joint of another rig part would pass the parent test below and
         # be taken for a whole chain.
         if rt_maya.is_end_joint(leaf):
             continue
@@ -1954,19 +1961,19 @@ def bn_start_candidates():
 
 def duplicate_rigparts(rignames=None):
     '''
-    Rig parts that more than one joint chain in the scene answers to.
+    Rig parts that have more than one joint chain in the scene.
 
     Two chains may share a rig part name while a replacement tail is made
-    beside the old one. A build cannot work with that, since every node it
+    beside the old one. A build can't work with that, since every node it
     creates is named after the rig part. rig_tail.guard_unique_rigparts
     calls this and stops the build.
 
     Arguments
-        rignames (list): rig parts to check, or None for RIGPARTS
+        rignames (list): Rig parts to check, or None for RIGPARTS
 
     Return
         dict: {rigname: [joint DAG path, ...]} for the parts with more than
-        one chain, empty when every part resolves to one
+            one chain, empty when every part has one
     '''
     wanted = set(rignames if rignames is not None else rt_constants.RIGPARTS)
     candidates = bn_start_candidates()
@@ -1984,11 +1991,11 @@ def _prefer_under_root(candidates):
     (rig_tail.guard_unique_rigparts).
 
     Arguments
-        candidates (list): joint DAG paths
+        candidates (list): Joint DAG paths
 
     Return
-        str: the chosen path (the first candidate when none is under ROOT,
-        or when several are)
+        str: the chosen path; the first candidate when none is under ROOT,
+            or when several are
     '''
     root = unique_path(rt_constants.ROOT)
     if root:
@@ -1999,33 +2006,32 @@ def _prefer_under_root(candidates):
 
 def _find_bn_start(rigname):
     '''
-    Locate the BN start joint for a rig part, using the same detection as
-    set_joints_auto: the exact BN start-joint name first, then any BN
-    joint whose name resolves to exactly this rigname. Returns None when
-    the part has no joints.
+    The BN start joint of a rig part, found as set_joints_auto finds it:
+    the exact BN start-joint name first, then any BN joint whose name gives
+    exactly this rigname. None when the part has no joints.
 
-    Use _bn_start_finder() directly when resolving several parts in a row -
-    this wrapper cannot share its scene scan with the next call.
+    Use _bn_start_finder() directly for several parts in a row; this
+    wrapper can't share its scene scan with the next call.
     '''
     return _bn_start_finder()(rigname)
 
 def detect_joints_bn():
     '''
-    Populate rt_constants.JOINTS_BN for every RIGPART by chain detection only,
-    with no FK/IK duplication and no renaming. Used by the Setup phase
-    (rig_tail_setup.setup_tails), which re-orients the raw BN skeleton
-    before any rig components exist; the build's set_joints_auto later
-    creates the FK/IK chains from the oriented BN.
+    Fill rt_constants.JOINTS_BN for every rig part by finding the chains
+    only, with no FK or IK copies and no renaming. Tail Setup uses it
+    (rig_tail_setup.setup_tails): it re-orients the raw BN skeleton before
+    any rig components exist, and the build's set_joints_auto later makes
+    the FK and IK chains from the oriented BN.
 
     Return
-        list: rignames whose BN chain was found and stored
+        list: the rig parts whose BN chain was found and stored
     '''
     logger.debug('Detect BN joints for all RIGPARTS (Setup phase)')
     found = []
     find_start = _bn_start_finder()
-    # Detection covers the full roster so roll_chain still reaches an
-    # excluded part, but only an INCLUDED part missing its chain is worth
-    # saying out loud - an excluded one was held back on purpose.
+    # Detection covers all of RIGPARTS, so roll_chain can still use an
+    # excluded part, but only an included part missing its chain is worth
+    # a warning; an excluded one was held back on purpose.
     included = set(rt_cache.active_parts())
     for rigname in rt_constants.RIGPARTS:
         start_jnt = find_start(rigname)
@@ -2044,10 +2050,10 @@ def detect_joints_bn():
         logger.debug(f'{rigname}: {len(chain)} BN joints detected')
     return found
 
-# Lowest per-axis cosine at which a duplicated chain still counts as
-# facing the way its BN source does - about one degree. Loose enough for
-# the float noise a rebuilt OPM network leaves on a world matrix, tight
-# enough that a joint turned by hand fails.
+# Lowest per-axis cosine at which a copied chain still counts as facing
+# the way its BN source does, about one degree. Loose enough for the float
+# noise a rebuilt offsetParentMatrix network leaves on a world matrix, and
+# tight enough that a joint turned by hand fails.
 ORIENT_COS_TOLERANCE = 0.9998
 
 
@@ -2060,9 +2066,9 @@ def detect_joints_fk_ik(rigname):
     are written only by set_joints, so without this the first build of a
     session would copy both chains again.
 
-    NOT a first-child walk. create_sdk_groups puts groups between every pair
-    of FK joints, so a joint's direct children are groups. The whole subtree
-    is collected and filtered to this rig part's own joints.
+    It doesn't walk first children. create_sdk_groups puts groups between
+    every pair of FK joints, so a joint's direct children are groups. The
+    whole subtree is collected and filtered to this rig part's own joints.
 
     This doesn't check the hierarchy: a joint reparented within the subtree
     still comes back. fk_ik_match_bn checks the count, position and
@@ -2072,8 +2078,8 @@ def detect_joints_fk_ik(rigname):
     since rig_tail_matrix pairs these lists against BN one to one.
 
     Short names, matching what create_rename_joints stores. The build has
-    already refused to run if a rig part is carried by more than one chain,
-    so each name picks out exactly one node.
+    already refused to run if more than one chain has a rig part's name, so
+    each name finds exactly one node.
 
     Arguments
         rigname (str): Name of rig component
@@ -2091,7 +2097,7 @@ def detect_joints_fk_ik(rigname):
             if rt_naming.get_rigname(leaf, rt_constants.JOINT) != rigname:
                 continue
             index = rt_naming.get_index_from_name(leaf)
-            # The end joint is not part of the chain the build indexes
+            # The end joint isn't part of the chain the build indexes
             if index == 'ee' or index is None:
                 continue
             chain.append((index, leaf))
@@ -2103,30 +2109,30 @@ def detect_joints_fk_ik(rigname):
 
 def fk_ik_match_bn(rigname, tol=None):
     '''
-    Whether the cached FK and IK chains are still one-to-one with BN, sitting
-    on it and facing with it.
+    Whether the cached FK and IK chains still match BN joint for joint, in
+    the same place and facing the same way.
 
-    FK and IK are duplicated from BN and are exactly on it at rest. If they
+    FK and IK are copied from BN and are exactly on it at rest. If they
     still are, set_joints can reuse them.
 
     Orientation is tested too. A chain can be in the right place and still
     be turned, and twist and roll would then go wrong without an error.
 
     The position tolerance is rt_constants.JOINT_POS_TOLERANCE, the same one
-    rt_cache.validate_cache_joints uses, and for the same reason: the OPM
-    network perturbs world positions by float noise. Comparing the IK chain
-    this way is safe only while the solver curve rests on the joints exactly
-    (rig_tail_curve.connect_driver_to_solver_curve); a spline that settled
-    its joints off BN would report a change on every build.
+    rt_cache.validate_cache_joints uses, and for the same reason: the
+    offsetParentMatrix network moves world positions by float noise.
+    Comparing the IK chain this way is safe only while the solver curve sits
+    exactly on the joints (rig_tail_curve.connect_driver_to_solver_curve); a
+    spline that left its joints off BN would report a change on every build.
 
     Arguments
-        rigname (str): rig part to check
-        tol (float): max per-joint distance, defaults to
+        rigname (str): Rig part to check
+        tol (float): The largest distance allowed at each joint; None uses
             rt_constants.JOINT_POS_TOLERANCE
 
     Return
-        bool: True when both duplicates track BN, False when either does
-            not, or when any chain is missing
+        bool: True when both copies match BN, False when either doesn't,
+            or when any chain is missing
     '''
     if tol is None:
         tol = rt_constants.JOINT_POS_TOLERANCE
@@ -2168,8 +2174,8 @@ def _axis_agreement(m1, m2):
     '''
     Worst per-axis cos between two world matrices' local axes.
 
-    Rows are normalized because the squash network drives BN scale, and an
-    unnormalized dot would read a scaled joint as mis-oriented.
+    Rows are normalized because the squash network drives BN scale, and a
+    dot product without that would read a scaled joint as turned.
 
     Arguments
         m1 (list): 16-float world matrix
@@ -2192,25 +2198,25 @@ def _axis_agreement(m1, m2):
 
 def set_joints(rigname, start_jnt=None, end_jnt=None):
     '''
-    Detect one rig part's BN chain and duplicate the FK and IK chains
-    from it, storing all three in the joint caches.
+    Find one rig part's BN chain and copy the FK and IK chains from it,
+    storing all three in the joint caches.
 
-    The BN chain is renamed in place and FK/IK duplicated from it, so the
-    modeller's joints stay the ones the geometry is bound to. Joints are
-    expected to follow the naming template. Cached joints that still
-    exist and still validate are reused rather than rebuilt.
+    The BN chain is renamed in place and FK and IK are copied from it, so
+    the artist's joints stay the ones the geometry is bound to. Joints are
+    expected to follow the naming template. Cached joints that still exist
+    and still pass the checks are reused rather than rebuilt.
 
     Arguments
         rigname (str): Name of rig component
-        start_jnt (str): First joint in chain (auto-detected if None)
-        end_jnt (str): Last joint in chain (auto-detected if None)
+        start_jnt (str): First joint in the chain; None finds it
+        end_jnt (str): Last joint in the chain; None finds it
     '''
     joints_list = [rt_constants.JOINTS_BN, rt_constants.JOINTS_FK, rt_constants.JOINTS_IK]
     types = [rt_constants.TYPE_BN, rt_constants.TYPE_FK, rt_constants.TYPE_IK]
 
-    # A scene opened this session holds chains no cache describes. Recover
-    # them before the tests below, so the reuse decision is made against
-    # what is in the scene rather than against what this session built.
+    # A scene opened this session has chains no cache describes. Find them
+    # before the tests below, so the reuse decision is made against what is
+    # in the scene rather than against what this session built.
     detect_joints_fk_ik(rigname)
 
     # Check if cached joints are still valid
@@ -2225,13 +2231,13 @@ def set_joints(rigname, start_jnt=None, end_jnt=None):
         else:
             cache_valid = False
 
-    # Existence is not enough. After Joint Chain Builder re-spaces a chain,
-    # every cached name can still exist while FK/IK have the old count and
-    # positions. rig_tail_matrix pairs them with BN one to one.
+    # Existing isn't enough. After Joint Chain Builder re-spaces a chain,
+    # every cached name can still exist while FK and IK have the old count
+    # and positions. rig_tail_matrix pairs them with BN one to one.
     if cache_valid and not fk_ik_match_bn(rigname):
         cache_valid = False
 
-    # FORCE_REBUILD means 'assume nothing is reusable', so it bypasses the
+    # FORCE_REBUILD means 'assume nothing is reusable', so it skips the
     # chain caches as well as the teardown decision
     if rt_constants.FORCE_REBUILD:
         cache_valid = False
@@ -2261,26 +2267,26 @@ def set_joints(rigname, start_jnt=None, end_jnt=None):
         return
     logger.trace(f'Joint Chain: {joint_chain}')
 
-    # Create/rename joints - always create BN
+    # Rename the BN joints, which are always set
     rt_constants.JOINTS_BN[rigname] = create_rename_joints(rigname, joint_chain, rt_constants.TYPE_BN)
     logger.debug(f'{rigname}: Processed {rt_constants.TYPE_BN} joints: {len(rt_constants.JOINTS_BN[rigname])} joints')
-    # Create IK/FK joints here since setup runs before build
+    # Make the FK and IK joints here, since setup runs before the build
     rt_constants.JOINTS_FK[rigname] = create_rename_joints(rigname, rt_constants.JOINTS_BN[rigname], rt_constants.TYPE_FK)
     rt_constants.JOINTS_IK[rigname] = create_rename_joints(rigname, rt_constants.JOINTS_BN[rigname], rt_constants.TYPE_IK)
 
 
 def create_rename_joints(rigname, joints, typ):
     '''
-    Rename or duplicate joint chains safely.
+    Rename the BN chain, or copy an FK or IK chain from it.
 
     TYPE_BN:
-        - joints are the authoritative BN chain
-        - rename in place only
+        - joints are the BN chain itself
+        - renamed in place only
 
-    TYPE_FK / TYPE_IK:
-        - duplicate BN root once
-        - delete existing target chain
-        - rename duplicated joints
+    TYPE_FK, TYPE_IK:
+        - the existing target chain is deleted
+        - the BN root is copied once, with its whole hierarchy
+        - the copied joints are renamed
 
     Joints come in as full DAG paths (rt_joint.get_joint_chain) and go out
     as short names, which the rest of the build uses. That is safe only
@@ -2305,16 +2311,15 @@ def create_rename_joints(rigname, joints, typ):
             out.append(new_name)
         return out
 
-    # FK/IK: duplicate BN hierarchy
-    # BN root must already exist
+    # FK and IK: copy the BN hierarchy, whose root must already exist
     bn_root = joints[0]
     target_root = rt_naming.fstr(rigname, rt_constants.JOINT, typ, 0)
 
-    # Remove existing FK / IK chain cleanly
+    # Remove the existing FK or IK chain
     if cmds.objExists(target_root):
         cmds.delete(target_root)
 
-    # Duplicate entire hierarchy once
+    # Copy the whole hierarchy once
     dup_root = cmds.duplicate(bn_root, n=target_root, rc=True)[0]
     # Collect duplicated joints in DAG order
     dup_jnts = cmds.ls(dup_root, dag=True, type='joint')
@@ -2335,11 +2340,11 @@ def create_rename_joints(rigname, joints, typ):
 
 def rename(source, target):
     '''
-    Safely rename Maya object.
+    Rename a node, or log and do nothing when it doesn't exist.
 
     Arguments
-        source (str): Current object name
-        target (str): Desired object name
+        source (str): Current node name
+        target (str): New node name
     '''
     if cmds.objExists(source):
         cmds.rename(source, target)
@@ -2349,10 +2354,9 @@ def rename(source, target):
 
 def rigpart_has_joints(rigname):
     '''
-    True if the scene contains BN joints for `rigname`, by the same
-    detection set_joints_auto uses: an exact BN start joint, or any BN
-    joint whose name resolves to exactly this rigname through the naming
-    template.
+    Whether the scene has BN joints for rigname, found as set_joints_auto
+    finds them: an exact BN start joint, or any BN joint whose name gives
+    exactly this rigname through the naming template.
 
     Callers warn on a RIGPARTS entry that would have nothing to build.
 
@@ -2367,23 +2371,23 @@ def rigpart_has_joints(rigname):
 
 def rename_rigpart(old, new):
     '''
-    Rename a rig part in place: swap the rigname token `old` -> `new` in
-    every node that carries it (joints and any already-built rig nodes),
-    then update RIGPARTS and the joint caches so names stay consistent.
+    Rename a rig part in place: swap the rigname token old -> new in every
+    node that has it, joints and any rig nodes already built, then update
+    RIGPARTS and the joint caches so the names stay consistent.
 
-    The match is bounded to whole tokens, so renaming 'tail' does not
-    touch 'detail' or 'tail2'. Renames are keyed by UUID (stable across
-    renames) and rolled back if any single rename fails, so on failure the
-    scene is left unchanged. If ROOT equals the old rigname (e.g. a single
-    default tail whose root group shares the name), ROOT is updated too so
-    it keeps matching the renamed root group.
+    Only whole tokens match, so renaming 'tail' doesn't touch 'detail' or
+    'tail2'. Renames are keyed by UUID, which a rename doesn't change, and
+    all are undone if any one fails, so on failure the scene is left as it
+    was. If ROOT equals the old rigname, as for a single default tail whose
+    root group has the same name, ROOT is updated too, so it keeps matching
+    the renamed root group.
 
     Arguments
         old (str): Current rig part name
         new (str): New rig part name
 
     Return
-        (bool, str): (success, message). Nothing is changed on failure.
+        (bool, str): (success, message); nothing is changed on failure
     '''
     new = (new or '').strip()
     if not new:
@@ -2398,18 +2402,19 @@ def rename_rigpart(old, new):
     new_token = re.compile(rf'(?<![A-Za-z0-9]){re.escape(new)}(?![A-Za-z0-9])')
 
     all_nodes = cmds.ls(long=True)
-    # Refuse if the new name is already used by any node (would collide)
+    # Refuse if any node already uses the new name, which would clash
     if any(new_token.search(n.split('|')[-1]) for n in all_nodes):
         return False, f"Name '{new}' is already used in the scene."
 
     targets = [n for n in all_nodes if old_token.search(n.split('|')[-1])]
     if not targets:
-        # Nothing built for this part yet: just migrate list/cache state
+        # Nothing built for this part yet: only move the list and cache
+        # entries
         _migrate_rigpart_state(old, new, old_token)
         return True, f"Renamed '{old}' -> '{new}' (no scene nodes yet)."
 
-    # UUIDs survive renames; resolve to the current path at each step so a
-    # parent rename never invalidates a pending child.
+    # A rename doesn't change a UUID; look up the current path at each
+    # step, so renaming a parent never breaks a child still to come.
     uuids = cmds.ls(targets, uuid=True)
     done = []  # (uuid, old_short) for rollback
     try:
@@ -2459,15 +2464,16 @@ def _migrate_rigpart_state(old, new, old_token):
 
 def rename_components():
     '''
-    Migrate IK controls and attributes carrying legacy names onto the
-    current convention, so a rig built by an earlier version rebuilds.
+    Rename IK controls and attributes that have older names to the current
+    convention, so a rig built by an earlier version rebuilds.
 
-    Only nodes whose names carry a legacy marker are touched: several
+    Only nodes whose names have an older marker are touched: several
     replacements ('Handle' -> 'handle', 'Sml' -> '_sml', ...) would
-    otherwise mangle names that already follow the current convention
-    (e.g. clusterHandle, splineHandle).
+    otherwise break names that already follow the current convention,
+    such as clusterHandle and splineHandle.
 
-    Warning: Uses hardcoded name replacements, check naming convention.
+    The replacements are written into the code, so check them against the
+    naming convention when it changes.
     '''
     replace_names = {
         'srt': 'grp',
@@ -2488,8 +2494,8 @@ def rename_components():
         '__' : '_',
         'hierarchySwitch': 'switch'
         }
-    # Substrings that only appear in legacy names; nodes without one
-    # are already on the current convention and are left alone
+    # Substrings that only appear in older names; nodes without one
+    # already follow the current convention and are left alone
     legacy_markers = ('spineRig', 'splineIk', 'ikSplineCurve', 'fkSpline',
                       'spineSpline', 'floatSpline', 'cntrlBase', 'cntrlMid',
                       'rotMid', 'cntrlTop', 'hierarchySwitch')
@@ -2500,24 +2506,22 @@ def rename_components():
         node_name = node
         for old_name, new_name in replace_names.items():
             node_name = node_name.replace(old_name, new_name)
-        # Renames can invalidate names listed earlier (e.g. shapes of a
-        # renamed transform), so re-check existence
+        # Renames can change names listed earlier, such as the shapes of a
+        # renamed transform, so check that the node still exists
         if node != node_name and cmds.objExists(node):
             logger.trace(f"Rename legacy node '{node}' -> '{node_name}'")
             cmds.rename(node, node_name)
 
-    # Ask Maya for the nodes that carry a legacy marker instead of listing
-    # every node in the scene and substring-testing each one in Python.
-    # This runs on every IK build, and the old form walked the full DAG
-    # (tens of thousands of nodes in a character scene) x 11 markers, plus
-    # a typed ls per utility type, to find the handful that ever match.
+    # Ask Maya for the nodes that have an older marker, instead of listing
+    # every node in the scene and testing each one in Python. This runs on
+    # every IK build, and a character scene can have tens of thousands of
+    # nodes, of which only a few ever match.
     marker_patterns = [f'*{marker}*' for marker in legacy_markers]
 
-    # Remove old IKFK Switch attributes (change as necessary).
+    # Remove old IKFK switch attributes; add any others here.
     # One attribute-pattern ls per switch instead of an attributeQuery on
-    # every transform in the scene. The former 'IKFK Switch' entry is
-    # dropped: attribute long names cannot contain spaces, so the old
-    # per-node query could never have matched it.
+    # every transform in the scene. An attribute's long name can't contain
+    # spaces, so a name such as 'IKFK Switch' never needs listing.
     old_switches = ['hierarchySwitch']
     for old_switch in old_switches:
         carriers = cmds.ls(f'*.{old_switch}', o=True, r=True) or []
@@ -2526,7 +2530,7 @@ def rename_components():
             rt_maya.add_attribute_enum(node, rt_constants.IKFK_DIVIDER[0], rt_constants.IKFK_DIVIDER[1], rt_constants.IKFK_DIVIDER[2])
             rt_maya.add_attribute_enum(node, rt_constants.IKFK_SWITCH[0], rt_constants.IKFK_SWITCH[1], rt_constants.IKFK_SWITCH[2], rt_constants.IKFK_SWITCH[3])
 
-    # Rename legacy DAG nodes, then legacy utility nodes. Maya narrows both
+    # Rename older DAG nodes, then older utility nodes. Maya narrows both
     # sets to the names that match a marker.
     util_nodes = ['condition', 'multiplyDivide', 'plusMinusAverage',
                   'curveInfo', 'pointOnCurveInfo', 'blendTwoAttr',

@@ -23,11 +23,11 @@ HOW THE CONNECT PHASE RUNS
     connect_rig_tail does steps 1 to 5 for each rig part:
 
     1. connect_fk and connect_ik parent the joints and controls into the
-       rig and wire the mode switch.
+       rig and connect the mode switch.
     2. rig_tail_space adds the Space switch. The controls are at rest in
        their final places by now.
     3. rig_tail_matrix drives the BN joints.
-    4. rig_tail_anim builds the effects, and connect_stretch wires the
+    4. rig_tail_anim builds the effects, and connect_stretch connects the
        stretch dials.
     5. The geometry is bound to the BN joints.
     6. match_fk_to_ik_rest moves the FK joints onto the IK joints, so that
@@ -174,7 +174,7 @@ def connect_rig_tail(fk, ik):
             connect_fk(rigname, fk, ik)
         with rt_maya.timed('connect.ik'):
             connect_ik(rigname, fk, ik)
-        # Once every control stands in its final hierarchy, at rest
+        # Once every control is in its final hierarchy, at rest
         with rt_maya.timed('connect.spaces'):
             rt_space.build_spaces(rigname, fk, ik)
         with rt_maya.timed('connect.matrix'):
@@ -185,31 +185,32 @@ def connect_rig_tail(fk, ik):
         with rt_maya.timed('connect.bind'):
             rt_maya.bind_geometry(rigname)
 
-    # Consolidated warning for parts whose mesh name did not match, so the
-    # geometry that never bound is easy to spot and rename. Nothing bound
-    # at all with BIND_GEOMETRY off, so a report on which meshes missed out
-    # would be noise about a step that was never going to run.
+    # One warning for all the parts whose mesh name didn't match, so the
+    # geometry that wasn't bound can be found and renamed. With
+    # BIND_GEOMETRY off nothing is bound at all, so a report on which
+    # meshes were missed would be about a step that never runs.
     if rt_maya.bind_enabled():
         rt_maya.report_missing_geometry(parts)
 
-    # After everything is connected the IK spline has settled onto its final
-    # shape, so the IK joints now read their true rest -- match FK onto it so
-    # the two modes agree and the tail does not pop on a switch.
-    # Timed separately: it forces a full-scene dirty and evaluation, which is
-    # the one step here whose cost is set by the whole scene rather than by
-    # this rig.
+    # Once everything is connected the IK spline has its final shape, and
+    # the IK joints read their true rest. FK is matched onto it so the two
+    # modes agree and the tail doesn't jump on a switch.
+    # Timed on its own: it dirties and evaluates the whole scene, the one
+    # step here whose cost depends on the whole scene rather than on this
+    # rig.
     with rt_maya.timed('connect.match_rest'):
         match_fk_to_ik_rest(fk, ik)
 
-    # Rig joints are driven by the rig, never keyed directly: make every
-    # joint channel non-keyable (shown but not settable) so animators cannot
-    # accidentally key them. Not locked -- the OPM/constraint/SDK
-    # connections that drive the joints must stay intact.
+    # Rig joints are driven by the rig, never keyed: make every joint
+    # channel non-keyable, still shown in the channel box, so animators
+    # can't key them by accident. Not locked, because a lock would break
+    # the offsetParentMatrix, constraint and SDK connections that drive
+    # the joints.
     with rt_maya.timed('connect.joint_channels'):
         rt_maya.finalize_joint_channels(keyable=False)
 
-    # Colour the three skeletons by type (BN blue, IK orange, FK purple)
-    # so they read apart in the viewport.
+    # Color each skeleton by its type (BN_COLOR, IK_COLOR and FK_COLOR in
+    # rig_tail_constants) so they can be told apart in the viewport.
     if rt_constants.COLOR_SKELETON:
         with rt_maya.timed('connect.color'):
             rt_maya.color_skeletons()
@@ -227,28 +228,29 @@ def connect_rig_tail(fk, ik):
 
 def match_fk_to_ik_rest(fk, ik):
     '''
-    Snap each FK joint onto its IK-solved counterpart so FK and IK share one
-    rest pose and the tail does not pop when the ikfk switch moves between them.
+    Snap each FK joint onto its IK joint, so FK and IK share one rest pose
+    and the tail doesn't jump when the IKFK switch changes between them.
 
-    Runs at the END of the build, from connect_rig_tail. The IK spline only
-    settles onto its final shape once the IK system is fully connected, in
+    Runs at the end of the build, from connect_rig_tail. The IK spline
+    takes its final shape only once the IK system is fully connected, in
     particular once connect_driver_to_solver_curve's rest correction is
-    wired, so this is the first point the IK joints reliably read their true
-    rest. An earlier read, even after a forced eval, catches the raw-solver
-    pose the joints briefly sit on.
+    connected. This is the first point where the IK joints read their true
+    rest. An earlier read, even after a forced evaluation, gets the pose
+    the raw solver gives the joints for a moment.
 
     The two rests still differ slightly: a curve with CVs at the joints
-    approximates rather than interpolates them, so the IK joints settle a
+    passes near them rather than through them, so the IK joints end up a
     little off while FK sits on them exactly. That difference is what would
-    pop. This becomes a no-op only if the solver curve is built to
-    interpolate.
+    jump. This would do nothing only if the solver curve were built to pass
+    through the joints.
 
-    The FK joint sits at the bottom of the variable-FK SDK stack and the
-    controls drive the groups ABOVE it, so moving the joint shifts only the
-    rest and the controls still animate from there. Matched base to tip.
+    The FK joint sits at the bottom of the variable FK SDK stack and the
+    controls drive the groups above it, so moving the joint changes only
+    the rest, and the controls still animate from there. Matched base to
+    tip.
 
     Only runs when both systems are built; a single-mode build has no other
-    mode to pop against.
+    mode to jump to.
 
     Arguments
         fk (bool): FK was built
@@ -256,13 +258,13 @@ def match_fk_to_ik_rest(fk, ik):
     '''
     if not (fk and ik):
         return
-    # The IK system is fully wired now, so a forced evaluation settles the
-    # spline onto its final shape before we read it (unlike mid-build, where the
-    # driver->solver network was not yet complete and no eval could settle it).
+    # The IK system is fully connected now, so a forced evaluation gives
+    # the spline its final shape before it is read. Earlier in the build the
+    # driver to solver network wasn't complete, and no evaluation could.
     cmds.dgdirty(allPlugs=True)
-    # force_refresh punches through build_performance_scope's suspended
-    # viewport refresh (temporarily resumes it), so the settle still
-    # happens when the build runs inside the fast scope
+    # force_refresh resumes the viewport refresh that
+    # build_performance_scope suspends, for a moment, so the evaluation
+    # still happens when the build runs inside that scope
     rt_maya.force_refresh()
     for rigname in rt_cache.active_parts():
         fk_joints = rt_constants.JOINTS_FK.get(rigname, [])
@@ -276,11 +278,13 @@ def match_fk_to_ik_rest(fk, ik):
 
 def rootctrl_attr_specs(fk, ik, root_ctrl):
     '''
-    The root control's VISIBILITY / DISPLAY attributes, in channel-box order.
+    The root control's visibility and display attributes, in channel box
+    order.
 
-    One ordered list is used for creation, order and the values after a
-    build: geometry and controls shown, everything structural hidden, and
-    the export-geometry display override unlocked.
+    One ordered list is used for creating them, ordering them and setting
+    their values after a build: geometry and controls shown, the rig's
+    inner groups hidden, and the Export Geometry display override
+    Unlocked.
 
     'Locators' is only included when the control already has it. It comes
     from another autorigger, and this rig builds no locators group.
@@ -292,8 +296,9 @@ def rootctrl_attr_specs(fk, ik, root_ctrl):
 
     Return
         list: (ln, nn, group, value, en) per attribute, in order. group is
-        None for attributes that drive nothing; value is None for dividers
-        (locked, nothing to set); en is None for the 'Hide:Show' default.
+            None for attributes that drive nothing; value is None for
+            dividers, which are locked; en is None for the 'Hide:Show'
+            default.
     '''
     specs = [
         ('visibilityDivider', 'VISIBILITY', None, None, None),
@@ -314,8 +319,8 @@ def rootctrl_attr_specs(fk, ik, root_ctrl):
         specs.append(('locators', 'Locators', None, 0, None))
     specs += [
         # Clusters is a visibility toggle, so it belongs above the DISPLAY
-        # divider; enforce_attr_order below corrects the position on a rig
-        # where it was created out of order.
+        # divider; enforce_attr_order moves it on a rig where it was
+        # created out of order.
         ('clusters', 'Clusters', rt_naming.fstr('', rt_constants.CLUSTERS_GRP), 0, None),
         ('dispDivider', 'DISPLAY', None, None, None),
     ]
@@ -332,12 +337,14 @@ def enforce_attr_order(node, wanted):
     Make a node's dynamic attributes appear in the wanted order.
 
     Maya adds each new attribute at the end of the channel box and has no
-    reorder command. Deleting and re-adding is the only way to move one.
+    reorder command. Deleting and adding it again is the only way to move
+    one.
 
     Only acts when the order is wrong, so a rebuild keeps the values. When
-    it does act, the caller must re-add every attribute and its connections.
+    it does act, the caller must add every attribute and its connections
+    again.
 
-    The attributes already there must be an exact PREFIX of the wanted
+    The attributes already there must be the exact start of the wanted
     order. The right relative order isn't enough, because a missing
     attribute is added at the end. With only 'geo' and 'controls' there,
     'visibilityDivider' would end up below them.
@@ -347,7 +354,7 @@ def enforce_attr_order(node, wanted):
         wanted (list): attribute long names, in the wanted order
 
     Return
-        bool: True if attributes were deleted and need re-adding
+        bool: True if attributes were deleted and need adding again
     '''
     wanted_set = set(wanted)
     existing = [a for a in (cmds.listAttr(node, ud=True) or [])
@@ -373,8 +380,8 @@ def connect_root(fk, ik):
     enforce_attr_order(root_ctrl, [s[0] for s in rootctrl_attrs])
 
     for ln_attr, nn_attr, group, value, en in rootctrl_attrs:
-        # export_geo is created here but wired further down, next to the
-        # display-override handling it belongs to.
+        # export_geo is created here but connected further down, next to
+        # the display override code it belongs to.
         if ln_attr == 'export_geo':
             continue
         rt_maya.add_attribute_enum(root_ctrl, ln_attr, nn_attr, en=en,
@@ -393,14 +400,15 @@ def connect_root(fk, ik):
     if cmds.objExists(geometry_grp):
         rt_maya.add_attribute_enum(root_ctrl, ln='export_geo', nn='Export Geometry',
                            en='Unlocked:Wireframe:Locked', dv=0)
-        # Some incoming scenes (modeling/autorigger) drop the geometry group
-        # into a display layer (e.g. 'disp_geo'). That layer drives
-        # geometry.drawOverride, which both (a) forces overrideEnabled on -- so
-        # the export_geo block below gets skipped -- and (b) ANDs the layer's
-        # own visibility into the mesh, so root_ctrl.geo -> geometry.v can't
-        # actually show it. Evict the group back to the default layer so the
-        # rig owns its own visibility + display-type overrides. (We don't
-        # create this layer, so there's nothing to preserve on our side.)
+        # Some incoming scenes, from modeling or an autorigger, put the
+        # geometry group in a display layer, such as 'disp_geo'. That layer
+        # drives geometry.drawOverride, which turns overrideEnabled on, so
+        # the export_geo block below is skipped. It also combines the
+        # layer's own visibility with the mesh's, so root_ctrl.geo ->
+        # geometry.v can't show it. Move the group back to the default
+        # layer so the rig controls its own visibility and display type.
+        # Rig Tail doesn't create this layer, so nothing of the rig's is
+        # lost.
         member_layers = cmds.listConnections(
             geometry_grp, type='displayLayer', s=True, d=False) or []
         for layer in set(member_layers):
@@ -411,16 +419,16 @@ def connect_root(fk, ik):
                     f"Removed '{geometry_grp}' from display layer '{layer}' so "
                     f"the root ctrl can drive geometry visibility/display.")
                 break
-        # Display overrides are cosmetic: if overrideEnabled is still locked or
-        # driven after the eviction above (unexpected), leave the existing
-        # setup in place instead of failing the build.
+        # Display overrides only change how the geometry looks: if
+        # overrideEnabled is still locked or driven after the move above,
+        # leave the existing setup in place instead of failing the build.
         if cmds.getAttr(f'{geometry_grp}.overrideEnabled', settable=True):
             cmds.setAttr(f'{geometry_grp}.overrideEnabled', 1)
-            # Enabling the override activates whatever overrideVisibility the
-            # group came in with. Modeling/autorigger scenes sometimes leave
-            # it OFF, which then hides all geometry once we switch the
-            # override on. Force it visible (the Show/Hide toggle already
-            # lives on the separate .visibility -> geometry.v channel).
+            # Turning the override on uses whatever overrideVisibility the
+            # group came in with. Scenes from modeling or an autorigger
+            # sometimes leave it off, which hides all geometry once the
+            # override is on. Set it visible; the Show/Hide toggle is on the
+            # separate .visibility -> geometry.v channel.
             if cmds.getAttr(f'{geometry_grp}.overrideVisibility', settable=True):
                 cmds.setAttr(f'{geometry_grp}.overrideVisibility', 1)
             rt_maya.ensure_connect(f'{root_ctrl}.export_geo',
@@ -446,7 +454,7 @@ def connect_cog(fk, ik):
     if ik:
         add_attributes_ikfk_switch(cog_ctrl, fk, ik)
 
-    # Main controller dashboard: ALL TAILS values + per-tail Inherit flags
+    # Main Controller: the ALL TAILS dials and each tail's Inherit flag
     if rt_ctrlall.active():
         rt_ctrlall.add_dashboard_to_cog(cog_ctrl, fk, ik)
 
@@ -474,10 +482,10 @@ def connect_basectrl(rigname, fk, ik):
     rt_anim.add_anim_attributes_to_basectrl(rigname, basectrl)
     rt_stretch.add_jntscale_attributes_to_basectrl(rigname, basectrl)
 
-    # Route every dashboard dial through its override condition (local
-    # basectrl value vs cog ALL TAILS value). Runs here, in the setup
-    # phase, so the connect phase (stretch remaps, spline handle, FX
-    # expressions) can read the resolved plugs.
+    # Route every Main Controller dial through its override condition: the
+    # base control's own value or the cog's ALL TAILS value. Runs here, in
+    # the setup phase, so the connect phase (stretch remaps, spline handle,
+    # FX expressions) can read the resolved plugs.
     if rt_ctrlall.active():
         rt_ctrlall.build_override_conditions(rigname, fk, ik)
 
@@ -498,14 +506,14 @@ def connect_fk(rigname, fk, ik):
     cmds.parentConstraint(basectrl, fkjnt_grp, mo=1)
     connect_spline_fk(rigname)
 
-    # Wire the individual (per-joint) FK controls to the joint SDK layer.
-    # Only built when INDIV_FK is enabled; otherwise the SDK_JNT layer is
-    # left as an identity group and joints follow the variable-FK controls.
+    # Connect the individual FK controls, one per joint, to the joint SDK
+    # layer. Only built when INDIV_FK is on; otherwise the SDK_JNT layer is
+    # left as an identity group and joints follow the variable FK controls.
     if rt_constants.INDIV_FK:
-        # Where these controls stand in a mirrored frame
+        # Where these controls have a mirrored frame
         # (rt_control.mirror_control_frames), the constraint that makes them
-        # follow the chain has to keep that offset and the rotation they
-        # send on has to be negated to match. Both no-ops without one.
+        # follow the chain has to keep that offset, and their rotation has
+        # to be negated to match. Neither does anything without one.
         signs = rt_mirror.control_signs(rigname)
         for i, jnt in enumerate(rt_constants.JOINTS_FK[rigname]):
             fk_ctrl = rt_naming.fstr(rigname, rt_constants.CONTROL, rt_constants.TYPE_FK, i)
@@ -531,10 +539,10 @@ def connect_fk(rigname, fk, ik):
 
             rt_maya.ensure_connect(rotation_plug, f'{sdk_grp}.rotate')
 
-    # Twist/roll/offset for FK. Runs after the INDIV_FK block above so it
-    # reroutes that block's SDK_JNT connection rather than being
-    # overwritten by it. Reads rt_ctrlall.resolved_plug internally, so the cog's
-    # ALL values reach FK mode the same way they reach IK.
+    # Twist, roll and offset for FK. Runs after the INDIV_FK block above so
+    # it routes that block's SDK_JNT connection through its add node rather
+    # than being replaced by it. It reads rt_ctrlall.resolved_plug, so the
+    # cog's ALL TAILS dials drive FK mode the same way they drive IK.
     rt_fk.connect_twist_roll(rigname, rt_constants.JOINTS_FK[rigname])
 
     if ik:
@@ -545,10 +553,10 @@ def connect_fk(rigname, fk, ik):
         skeleton_grp = rt_naming.fstr('', rt_constants.SKELETON_GRP)
         rt_maya.parent_to(fkjnt_grp, skeleton_grp)
 
-    # Stretch builds against whichever chains are built, so an FK-only rig
-    # needs its Stretch / Squash / Preserve Volume dials on the controls
-    # the animator holds. The IKFK half of the proxy set drops out on its
-    # own when there is no switch to point at.
+    # Stretch is built for whichever chains are built, so an FK-only rig
+    # needs its Stretch, Squash and Preserve Volume dials on the controls
+    # the animator uses. The IKFK part of the proxy set is left out by
+    # itself when there is no switch to point to.
     for i in range(rt_constants.NUM_CTRL_FK):
         fk_ctrl = rt_naming.fstr(rigname, rt_constants.CONTROL, '', i+1)
         add_proxy_attributes_to_controls(rigname, fk_ctrl, rt_constants.TYPE_FK)
@@ -605,9 +613,9 @@ def connect_spline_ik(rigname):
 
     spline_grp_ik = rt_naming.fstr(rigname, rt_constants.SPLINE_GRP, rt_constants.TYPE_IK)
     driver_curve = rt_naming.fstr(rigname, rt_constants.CURVE, rt_constants.TYPE_IK)
-    # get_spline_handle returns [] when the handle is missing or orphaned
-    # (no joint list). Abort this part's IK connect with a clear message
-    # rather than crashing on a 3-way unpack of an empty list.
+    # get_spline_handle returns [] when the handle is missing or has no
+    # joint list. Stop this part's IK connect with a clear message rather
+    # than failing on a three-way unpack of an empty list.
     spline_info = rt_curve.get_spline_handle(rigname)
     if not spline_info:
         logger.warning(f'{rigname}: No valid spline handle to connect; '
@@ -633,22 +641,22 @@ def connect_spline_ik(rigname):
 
 def connect_twist_roll_ik(rigname, spline_handle):
     '''
-    Drive the spline handle's native twist/roll/offset from the basectrl
-    dials, carrying the L/R mirror sign.
+    Drive the spline handle's own twist, roll and offset from the base
+    control's dials, with the L/R mirror sign.
 
-    The FK equivalent is rig_tail_fk.connect_twist_roll, and the two MUST
-    sign the same way: the BN chain blends between the two drivers
+    The FK equivalent is rig_tail_fk.connect_twist_roll, and the two must
+    use the same signs: the BN chain blends between the two drivers
     (rig_tail_matrix), so a dial that mirrors in one mode and not the other
     would make the tail jump on an IK/FK switch.
 
-    twist and roll turn the chain about its own axis and take the ROTATION
-    sign; offset re-samples the joints ALONG the curve, which is a slide,
-    so it takes the translation sign (see rig_tail_mirror).
+    twist and roll turn the chain about its own axis and take the rotation
+    sign; offset moves the joints along the curve, which is a slide, so it
+    takes the translation sign (see rig_tail_mirror).
 
-    A sign of +1 wires the dial straight to the handle, so only a negated
-    axis pays for a node. Any negation node already on this side is removed
-    first, so flipping the behavior or the source side cannot leave a stale
-    one feeding the handle.
+    A sign of +1 connects the dial straight to the handle, so only a
+    negated axis needs a node. Any negation node already on this side is
+    removed first, so changing the behavior or the source side can't leave
+    an old one driving the handle.
 
     Arguments
         rigname (str): Name of rig component
@@ -724,14 +732,16 @@ def add_ikfk_attributes_to_basectrl(rigname, basectrl):
 
 def add_twist_attributes_to_basectrl(rigname, basectrl, fk, ik):
     '''
-    twist/roll/offset are created once and drive BOTH modes' networks:
-    the IK spline handle's native .twist/.roll/.offset (connect_spline_ik)
+    Add the twist, roll and offset dials.
+
+    Each is created once and drives the networks of both modes: the IK
+    spline handle's own .twist, .roll and .offset (connect_twist_roll_ik)
     and the FK SDK network (rig_tail_fk.connect_twist_roll). The BN chain
     follows a blendMatrix of the FK and IK drivers (rig_tail_matrix), so one
     dial works in whichever mode is active.
 
-    This list MUST stay in step with rig_tail_ctrlall.routed_attr_specs,
-    or the dashboard's ALL values cannot reach the attributes.
+    This list must stay in step with rig_tail_ctrlall.routed_attr_specs, or
+    the Main Controller's ALL TAILS dials can't drive these attributes.
     '''
     rt_maya.add_attribute_enum(basectrl, rt_constants.TWIST_DIVIDER[0], rt_constants.TWIST_DIVIDER[1], rt_constants.TWIST_DIVIDER[2])
 
@@ -741,16 +751,16 @@ def add_twist_attributes_to_basectrl(rigname, basectrl, fk, ik):
 def add_attributes_ikfk_switch(control, fk, ik):
     '''Add the switches to the cog.'''
     # The autorigger leaves its own empty switch divider on the cog
-    # (ln 'ikfkDivider', labeled TAIL IKFK); ours takes over that label,
-    # so drop the stale one rather than showing two dividers
+    # (ln 'ikfkDivider', labeled TAIL IKFK); Rig Tail's takes over that
+    # label, so delete the autorigger's rather than showing two dividers
     if cmds.attributeQuery('ikfkDivider', n=control, ex=1):
         rt_maya.remove_attribute(control, 'ikfkDivider')
 
-    # A part taken off the roster keeps its switch while its rig stands
-    # (its controls and mode network read it); with the rig gone too, the
-    # switch drives nothing. A switch another rig put on the cog (an
-    # autorigger's limb) is never Rig Tail's to remove: only one with Rig
-    # Tail's mode labels that drives nothing goes
+    # A part taken off the roster keeps its switch while its rig is in the
+    # scene, because its controls and mode network read it; with the rig
+    # gone too, the switch drives nothing. A switch another rig put on the
+    # cog, such as an autorigger's limb, is never removed: only one with
+    # Rig Tail's mode labels that drives nothing is deleted
     for rigname in rt_cache.scene_order():
         if rigname in rt_constants.RIGPARTS or rt_cache.is_built(rigname):
             continue
@@ -766,10 +776,10 @@ def add_attributes_ikfk_switch(control, fk, ik):
 
     rt_maya.add_attribute_enum(control, rt_constants.TAIL_IKFK_DIVIDER[0], rt_constants.TAIL_IKFK_DIVIDER[1], rt_constants.TAIL_IKFK_DIVIDER[2])
 
-    # Start every build in the build-derived default mode: FK when FK was
-    # built, otherwise SplineIK (see rt_constants.ikfk_default_index, applied to
-    # IKFK_SWITCH by update_ikfk_modes). Set explicitly as well as
-    # defaulted, since a rebuild reuses the existing attribute and would
+    # Start every build in the default mode for what was built: FK when FK
+    # was built, otherwise SplineIK (rt_constants.ikfk_default_index, which
+    # update_ikfk_modes applies to IKFK_SWITCH). Set as well as made the
+    # default, since a rebuild reuses the existing attribute and would
     # otherwise keep whatever mode the switch was left in.
     dv = rt_constants.IKFK_SWITCH[3]
     # The switch is created for the whole roster. An excluded part is not
@@ -785,7 +795,7 @@ def add_attributes_ikfk_switch(control, fk, ik):
 
 def add_switch_proxies_to_control(rigname, control):
     '''
-    The two proxies every control of a tail carries: whose dials are live
+    The two proxies every control of a tail has: whose dials are live
     (Inherit) and which mode it is in (IKFK Switch). Space goes below them,
     on the controls that can switch space.
 
@@ -827,8 +837,8 @@ def add_proxy_attributes_to_controls(rigname, control, typ):
                           ('preserveVolume', 'Preserve Volume')]:
             rt_maya.add_attribute_enum(control, ln=atr, nn=nice, pxy=f'{basectrl}.{atr}')
 
-    # Twist attributes exist on the basectrl whenever IK is built,
-    # independent of stretchy
+    # Twist attributes exist on the base control whenever IK is built,
+    # whether or not stretchy is on
     if typ == rt_constants.TYPE_IK:
         rt_maya.add_attribute_enum(control, rt_constants.TWIST_DIVIDER[0], rt_constants.TWIST_DIVIDER[1], rt_constants.TWIST_DIVIDER[2])
         for atr in ['twist', 'roll', 'offset']:
@@ -867,10 +877,9 @@ def constrain_spline_controls(rigname, typ=rt_constants.TYPE_IK):
         ik_controls['spline'][0], ik_controls['spline'][4],
         ik_ctrlgrps['spline'][2], mo=1)[0]
     # Average blends each target's rotation as its parent's and its own
-    # composed, so the same top orientation reached through a different
-    # parent (a space switch, a turned mid_rot) can land in the other
-    # quaternion hemisphere and swing the mid. Shortest reads the
-    # orientation alone.
+    # combined, so the same top orientation through a different parent (a
+    # space switch, a turned mid_rot) can land in the other quaternion
+    # hemisphere and swing the mid. Shortest uses the orientation alone.
     cmds.setAttr(f'{mid_constraint}.interpType', 2)
     weight_mid_to_its_place(mid_constraint, ik_controls['spline'][0],
                             ik_controls['spline'][4], ik_ctrlgrps['spline'][2])
@@ -882,7 +891,7 @@ def weight_mid_to_its_place(constraint, bot, top, mid_grp):
     Weight the spline mid control's constraint by where it actually sits
     between bot and top.
 
-    mid is placed on the middle JOINT, which is not halfway between bot and
+    mid is placed on the middle joint, which isn't halfway between bot and
     top when the bones have different lengths. With even weights mid would
     fall behind mid_rot when the stretch dial moves top away from bot.
 
@@ -911,8 +920,8 @@ def weight_mid_to_its_place(constraint, bot, top, mid_grp):
                        f'no row to place the mid control along')
         return
 
-    # Projected onto the row, so a mid control sitting off the line between
-    # them still lands on the right fraction ALONG it
+    # Projected onto the row, so a mid control off the line between them
+    # still gets the right fraction along it
     frac = sum((m[i] - b[i]) * row[i] for i in range(3)) / span
     frac = max(0.0, min(1.0, frac))
     cmds.setAttr(f'{constraint}.{aliases[0]}', 1.0 - frac)
@@ -1019,7 +1028,7 @@ def setup_switch_upvec(rigname, typ=rt_constants.TYPE_IK):
 
     # These handles are the spline solver's up reference
     # (rt_stretch.build_advanced_twist), so the tail's twist is measured from
-    # their REST orientation. maintainOffset keeps that while the control
+    # their rest orientation. maintainOffset keeps that while the control
     # itself is oriented along the chain. Without it, orienting the control
     # would twist the tail.
     for ctrl, handle in ((upvec_bsectrl, cluster_handle_bse),
@@ -1027,9 +1036,9 @@ def setup_switch_upvec(rigname, typ=rt_constants.TYPE_IK):
         if not cmds.objExists(handle):
             logger.warning(f'Upvec cluster handle not found: {handle}')
             continue
-        # A handle carrying a constraint from an earlier build would bake
-        # that pose in as the new rest. Rotation goes back to identity
-        # first; it deforms nothing, the pivot being on its single CV.
+        # A handle with a constraint from an earlier build would keep that
+        # pose as the new rest. Rotation goes back to identity first; that
+        # deforms nothing, because the pivot is on its single CV.
         for constr in cmds.listRelatives(handle, type='constraint') or []:
             cmds.delete(constr)
         for axis in 'XYZ':
