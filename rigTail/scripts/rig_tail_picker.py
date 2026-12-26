@@ -37,6 +37,10 @@ HOW THE WINDOW WORKS
     5. _run makes the call. It shows a refusal in the status line instead
        of raising it, and names the tails that were switched to Base.
 
+    _fill makes a menu for every space control of the tail. The Spaces panel
+    shows the base control's and those of the current mode's controls
+    (_show_spaces), and changes with the marks when the mode changes.
+
     Match Pose to has no function of its own in rig_tail_matchpose.
     match_pose switches to the other mode without matching, then matches
     back into the mode the tail was in.
@@ -481,7 +485,7 @@ class TailPicker(QtWidgets.QDialog):
         layout.addWidget(pose)
 
         spaces = _group_box('Spaces')
-        self.spaces_layout = QtWidgets.QFormLayout(spaces)
+        self.spaces_layout = QtWidgets.QVBoxLayout(spaces)
         self.spaces_box = spaces
         layout.addWidget(spaces)
 
@@ -566,7 +570,16 @@ class TailPicker(QtWidgets.QDialog):
             combo.addItems(rt_space.spaces(ctrl))
             combo.setToolTip(f'What {_short(ctrl)} follows')
             combo.activated.connect(lambda i, c=ctrl: self.switch_space(c, i))
-            self.spaces_layout.addRow(self._space_label(rig, ctrl), combo)
+            # A widget per row, for _show_spaces to hide. In a form layout
+            # the hidden rows would leave gaps in Qt 5
+            line = QtWidgets.QWidget()
+            row = QtWidgets.QHBoxLayout(line)
+            row.setContentsMargins(0, 0, 0, 0)
+            label = QtWidgets.QLabel(self._space_label(rig, ctrl))
+            label.setMinimumWidth(ROW_LABEL_WIDTH)
+            row.addWidget(label)
+            row.addWidget(combo, 1)
+            self.spaces_layout.addWidget(line)
             self._combos[ctrl] = combo
 
     def _rig_row_tail(self):
@@ -707,6 +720,7 @@ class TailPicker(QtWidgets.QDialog):
         if state != self._shown_mode:
             self._shown_mode = state
             self._show_mode(self.rig.mode(), [r for r in tails if r.modes])
+            self._show_spaces()
             self._show_inherit()
         for ctrl, combo in self._combos.items():
             if cmds.objExists(ctrl):
@@ -746,6 +760,16 @@ class TailPicker(QtWidgets.QDialog):
                                  f"{mode}'s pose, staying in their modes")
             else:
                 match.setToolTip(f'The picked tails are in {mode}')
+
+    def _show_spaces(self):
+        '''
+        Show the space menus of the base control, which moves the tail in
+        every mode, and of the controls the current mode poses.
+        '''
+        # An FK-only rig has no mode index, and mode_controls then lists FK
+        posed = [self.rig.basectrl] + self.rig.mode_controls(self.rig.mode() or 0)
+        for ctrl, combo in self._combos.items():
+            combo.parentWidget().setVisible(ctrl in posed)
 
     def _show_inherit(self):
         '''Mark where the shown tail's dials come from.'''

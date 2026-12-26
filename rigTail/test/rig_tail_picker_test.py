@@ -680,7 +680,39 @@ def test_spaces(force=False):
         moved = _moved(world, _world(top))
         c.check('and holds it', moved < POS_TOL, f'{moved:.2e}')
 
-        cmds.undo()
+        # Only the base control's menu and the current mode's
+        from rig_tail_qt import QtWidgets
+        panel = picker.spaces_box
+        tips = {'SplineIK': ([top], ['Spline top']),
+                'IK': ([rig.ik_ctrls[-1]], ['IK tip']),
+                'Float': ([rig.float_ctrls[-1]], ['Float tip']), 'FK': ([], [])}
+        heights = {}
+        for mode, (tip, name) in tips.items():
+            picker.switch_mode(mode, match=False)
+            shown = [ctrl for ctrl, box in picker._combos.items()
+                     if box.isVisibleTo(panel)]
+            labels = [label.text() for label in panel.findChildren(QtWidgets.QLabel)
+                      if label.isVisibleTo(panel)]
+            c.check(f'{mode} shows the base menu and its own',
+                    shown == [rig.basectrl] + tip and labels == ['Base'] + name,
+                    f'{shown}, {labels}')
+            heights[mode] = panel.sizeHint().height()
+        # One more row is one menu and one spacing, however many are hidden
+        row = combo.sizeHint().height() + picker.spaces_layout.spacing()
+        c.check('hidden menus leave no gaps',
+                all(heights[mode] - heights['FK'] == row
+                    for mode in ('SplineIK', 'IK', 'Float')), f'{heights}, row {row}')
+        rig.set_mode('IK')
+        picker.sync()
+        c.check('a mode switched outside the window changes them too',
+                picker._combos[rig.ik_ctrls[-1]].isVisibleTo(panel)
+                and not combo.isVisibleTo(panel))
+        picker.switch_mode('SplineIK', match=False)
+        c.check('a hidden menu keeps its space',
+                combo.currentText() == rt_space.current_space(top) == 'World',
+                combo.currentText())
+
+        rt_space.switch_space('Spline', top)
         picker.sync()
         c.check('the combo follows the scene',
                 combo.currentText() == rt_space.current_space(top),

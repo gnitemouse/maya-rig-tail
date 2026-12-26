@@ -316,7 +316,7 @@ animate. It also works on a referenced rig.
 | **Modes** | Switches the mode, or poses the current mode to match another. See [Modes](#modes) and [Matching a pose](#matching-a-pose) |
 | **Inherit** | Chooses where the tails' dials come from. See [Main Controller](#main-controller) |
 | **Pose** | Has **Reset**, **Mirror**, **Flip** and **Key**. See [Posing](#posing) |
-| **Spaces** | Has a menu for each control that can switch space. See [Space switching](#space-switching) |
+| **Spaces** | Has a menu for the base control, and for the tip control of the current mode. See [Space switching](#space-switching) |
 
 **All Controls**, **Base Control** and **Active Mode** keep those controls of
 every picked tail selected, also when you change the mode or pick other tails.
@@ -1072,7 +1072,7 @@ the tip of a tail in place while the body moves, or to hold a whole tail still.
 
 | Place | What to use |
 |---|---|
-| [Tail Picker](#tail-picker) | The **Spaces** panel. It has a menu for each space control of the first picked tail |
+| [Tail Picker](#tail-picker) | The **Spaces** panel. It shows the first picked tail: a menu for its base control, and one for the tip control of the current mode |
 | Channel box | **Space**, on the control, below **IKFK Switch**. This changes the space but doesn't hold the control in place |
 | Script | `rig_tail_space.switch_space()` |
 
@@ -1096,6 +1096,10 @@ animated.
 | SplineIK top control | Spline top | With IK | Spline, Base, Cog, Root, World |
 | Last control of the IK mode | IK tip | With IK | IK, Base, Cog, Root, World |
 | Last control of the Float mode | Float tip | With IK | Base, Cog, Root, World |
+
+The FK controls have no spaces of their own. In FK mode, use the base control,
+which moves the FK tail too. To leave the tip in place, change to a mode that has
+a tip control.
 
 If the IK mode has only one control, that control has no IK space and its
 default is Base. Objects from `SPACES_EXTRA` come after World in every list.
