@@ -23,6 +23,9 @@ Functions:
         visibility and switch alone, and finishes
     test_cog_leaves_foreign_attributes: a build and a removal delete the
         cog's Rig Tail attributes by name, and none that look like them
+    test_light_rebuild_same_nodes: light rebuilds leave the nodes that the
+        first build made, clear what older builds left, and keep the
+        constraints that aren't Rig Tail's
     test_build_moves_its_own: a build moves its chains and their meshes, and
         nothing else at the top level of the scene
     test_remove_part: remove named parts, with others left and as the last
@@ -40,6 +43,7 @@ Functions:
 
 import logging
 import os
+import re
 import tempfile
 
 import maya.cmds as cmds
@@ -494,6 +498,63 @@ def test_cog_leaves_foreign_attributes(force=False):
     return c.ok()
 
 
+def test_light_rebuild_same_nodes(force=False):
+    '''
+    Any number of light rebuilds ends with the nodes that the first build
+    made. The extra constraints that older builds left on the control groups
+    go, and a constraint that isn't Rig Tail's stays, on a control or beside
+    the build's own on a group.
+    '''
+    c = Checks('LIGHT REBUILDS')
+    rt_fixture.guard_unsaved(force)
+
+    def nodes():
+        # Maya numbers its conversion nodes through the whole session
+        return sorted(re.sub(r'(Conversion)\d+$', r'\1', n) for n in cmds.ls(long=True))
+
+    def differ(a, b):
+        return str(sorted(set(a) ^ set(b))[:6] or (len(a), len(b)))
+
+    with rt_fixture.isolated_constants():
+        _scene(('A_tail', 'B_tail'))
+        ctrl = rt_meta.find_rig('A_tail', '').float_ctrls[1]
+        kept = cmds.ls(ctrl, uuid=True)
+        want = nodes()
+        for _ in range(3):
+            _build()
+        c('the rebuilds were light', cmds.ls(ctrl, uuid=True) == kept)
+        c('no node more or less', nodes() == want, differ(nodes(), want))
+
+        group = 'A_tail_upvec_base_ctrl_grp'
+        targets = [cmds.ls(n)[0] for n in cmds.parentConstraint(
+            f'{group}_parentConstraint1', q=True, targetList=True)]
+        loc = cmds.spaceLocator(n='prop_loc')[0]
+        for _ in range(2):
+            for plug in [f'{group}.{a}{x}' for a in ('translate', 'rotate') for x in 'XYZ']:
+                rt_maya.break_connection(plug)
+            cmds.parentConstraint(targets, group, mo=True)
+        extra = cmds.listRelatives(group, type='parentConstraint')
+        c('extra constraints are there to clear', len(extra) == 3, str(extra))
+        # Named as Maya would name it here, but with another target
+        spare = cmds.group(em=True, n='spare')
+        mine = cmds.parentConstraint(loc, spare)[0]
+        cmds.parent(mine, group, shape=False, relative=True)
+        mine = cmds.rename(cmds.listRelatives(group, type='parentConstraint')[-1],
+                           f'{group}_parentConstraint9')
+        on_ctrl = cmds.pointConstraint(loc, 'A_tail_upvec_end_ctrl')[0]
+        _build()
+        left = cmds.listRelatives(group, type='parentConstraint')
+        c('a build clears them', len(left) == 2, str(left))
+        c('and keeps the ones that are not its own', mine in left and cmds.objExists(on_ctrl),
+          str(left))
+        cmds.delete(mine, on_ctrl, loc, spare)
+        # The build's own was numbered after the one that is gone now
+        _build()
+        c('without those, the nodes are the first ones', nodes() == want,
+          differ(nodes(), want))
+    return c.ok()
+
+
 def test_build_moves_its_own(force=False):
     '''
     A build moves the chains it builds, the meshes that are skinned to them
@@ -868,7 +929,8 @@ def run_all(force=False):
     results = {t.__name__: t(force=True) for t in (
         test_build_leaves_standing, test_build_leaves_driven_keys,
         test_build_leaves_driven_channels,
-        test_cog_leaves_foreign_attributes, test_build_moves_its_own,
+        test_cog_leaves_foreign_attributes, test_light_rebuild_same_nodes,
+        test_build_moves_its_own,
         test_remove_part,
         test_remove_rig_scope, test_no_leftovers, test_fresh_session,
         test_overlapping_names, test_rescue, test_other_rigging)}

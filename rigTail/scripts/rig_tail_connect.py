@@ -73,6 +73,11 @@ THINGS TO WATCH FOR
     enforce_attr_order deletes and adds attributes to change the order, so
     the caller has to connect them again.
 
+    A light rebuild keeps the control groups but cuts what drives them, so
+    the constraint of the last build is still under its group and does
+    nothing. Constrain such a group through _constrain_group. Calling
+    cmds.parentConstraint alone adds another constraint at every build.
+
     get_cached_controls_ik saves scene searches within one build. The cache
     is cleared at the start of each build.
 
@@ -847,6 +852,28 @@ def add_proxy_attributes_to_controls(rigname, control, typ):
 
 # CONSTRAINTS ==========================================================
 
+def _constrain_group(targets, group):
+    '''
+    parentConstraint a control group, keeping its offset, and delete the
+    constraints that earlier builds left on it. Those are known by Maya's
+    default name and by having exactly these targets. A constraint that
+    someone else put there is left alone.
+
+    Arguments
+        targets (list): The controls to follow
+        group (str): The control group
+
+    Return
+        str: the new constraint
+    '''
+    default = re.compile(re.escape(f'{rt_maya.leaf(group)}_parentConstraint') + r'\d+')
+    old = [c for c in cmds.listRelatives(group, type='parentConstraint', fullPath=True) or []
+           if default.fullmatch(rt_maya.leaf(c))
+           and set(cmds.ls(cmds.parentConstraint(c, q=1, targetList=1) or [], uuid=True))
+           == set(cmds.ls(targets, uuid=True))]
+    rt_maya.remove_nodes(old)
+    return cmds.parentConstraint(targets, group, mo=1)[0]
+
 def constrain_spline_controls(rigname, typ=rt_constants.TYPE_IK):
     '''Constrain each cluster to every mode.'''
     logger.trace(f"{rigname}: Constrain clusters to spline controls")
@@ -873,9 +900,9 @@ def constrain_spline_controls(rigname, typ=rt_constants.TYPE_IK):
         spline_constraints.append(cluster_constr)
     logger.trace(f'constraints {spline_constraints}')
 
-    mid_constraint = cmds.parentConstraint(
-        ik_controls['spline'][0], ik_controls['spline'][4],
-        ik_ctrlgrps['spline'][2], mo=1)[0]
+    mid_constraint = _constrain_group(
+        [ik_controls['spline'][0], ik_controls['spline'][4]],
+        ik_ctrlgrps['spline'][2])
     # Average blends each target's rotation as its parent's and its own
     # combined, so the same top orientation through a different parent (a
     # space switch, a turned mid_rot) can land in the other quaternion
@@ -1002,8 +1029,8 @@ def setup_switch_upvec(rigname, typ=rt_constants.TYPE_IK):
         ik_controls['float'][-1]
     ]
 
-    base_constr = cmds.parentConstraint(base_parents, upvec_bsegrp, mo=1)[0]
-    end_constr = cmds.parentConstraint(end_parents, upvec_endgrp, mo=1)[0]
+    base_constr = _constrain_group(base_parents, upvec_bsegrp)
+    end_constr = _constrain_group(end_parents, upvec_endgrp)
     upvec_SDKs = {
         base_constr: base_parents,
         end_constr: end_parents
