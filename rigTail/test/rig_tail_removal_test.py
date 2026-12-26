@@ -23,6 +23,8 @@ Functions:
         visibility and switch alone, and finishes
     test_cog_leaves_foreign_attributes: a build and a removal delete the
         cog's Rig Tail attributes by name, and none that look like them
+    test_foreign_conditions: a build deletes its own unused condition nodes
+        by name, and none that look like them
     test_light_rebuild_same_nodes: light rebuilds leave the nodes that the
         first build made, clear what older builds left, and keep the
         constraints that aren't Rig Tail's
@@ -498,6 +500,64 @@ def test_cog_leaves_foreign_attributes(force=False):
     return c.ok()
 
 
+def test_foreign_conditions(force=False):
+    '''
+    Condition nodes of other rigging, named like the Main Controller's, stay
+    connected through every build and a removal. Rig Tail's own still go when
+    nothing needs them: those of an effect that is off, of an older build, of
+    a part deleted by hand, and all of them without the Main Controller.
+    '''
+    c = Checks('FOREIGN CONDITION NODES')
+    rt_fixture.guard_unsaved(force)
+    with rt_fixture.isolated_constants():
+        _scene(('A_tail', 'B_tail', 'C_tail'))
+        # The second starts with a part's name, but is none of its dials
+        foreign = ['hand_override_condition', 'A_tail_lid_override_condition',
+                   'hand_ikfk_override_condition']
+        cmds.addAttr(COG, ln='hand_ikfk', at='enum', en='FK:IK', k=True)
+        for node in foreign:
+            cmds.createNode('condition', n=node)
+            loc = cmds.spaceLocator(n=f'{node}_reader')[0]
+            cmds.connectAttr(f'{COG}.hand_ikfk', f'{node}.firstTerm')
+            cmds.connectAttr(f'{node}.outColorR', f'{loc}.translateX')
+
+        def held(nodes=foreign):
+            return [n for n in nodes if cmds.objExists(n)
+                    and cmds.isConnected(f'{n}.outColorR', f'{n}_reader.translateX')
+                    and cmds.isConnected(f'{COG}.hand_ikfk', f'{n}.firstTerm')] == list(nodes)
+
+        def own():
+            return [n for n in cmds.ls('*_override_condition') if n not in foreign]
+
+        parts = {n[:6] for n in own()}
+        c('every part has its own', parts == {'A_tail', 'B_tail', 'C_tail'}, str(parts))
+        cmds.createNode('condition', n='B_tail_ikfk_override_condition')
+        rt_constants.EFFECTS['wave'] = False
+        _build()
+        c('an option off: the foreign ones stay', held())
+        c('its own nodes go', own() and not [n for n in own() if '_wave' in n])
+        c("and an older build's go", 'B_tail_ikfk_override_condition' not in own())
+
+        kept = 'C_tail_stretch_override_condition'
+        cmds.delete([n for n in cmds.ls('*C_tail*') if n != kept and cmds.objExists(n)])
+        if not cmds.objExists(kept):
+            cmds.createNode('condition', n=kept)
+        rt_constants.RIGPARTS = ['A_tail', 'B_tail']
+        _build()
+        c('those of a part deleted by hand go', kept not in own(), str(own()[:4]))
+        c('and the foreign ones stay', held())
+
+        rt_constants.MAIN_CONTROLLER = False
+        _build()
+        c('Main Controller off: all of its own go', not own(), str(own()[:4]))
+        c('and the foreign ones stay', held())
+        cmds.parent(cmds.spaceLocator(n='hand_ctrl')[0], COG)
+        rt_cleanup.remove_rig()
+        c('and through Remove Rig', held(('hand_override_condition',
+                                          'hand_ikfk_override_condition')))
+    return c.ok()
+
+
 def test_light_rebuild_same_nodes(force=False):
     '''
     Any number of light rebuilds ends with the nodes that the first build
@@ -929,8 +989,8 @@ def run_all(force=False):
     results = {t.__name__: t(force=True) for t in (
         test_build_leaves_standing, test_build_leaves_driven_keys,
         test_build_leaves_driven_channels,
-        test_cog_leaves_foreign_attributes, test_light_rebuild_same_nodes,
-        test_build_moves_its_own,
+        test_cog_leaves_foreign_attributes, test_foreign_conditions,
+        test_light_rebuild_same_nodes, test_build_moves_its_own,
         test_remove_part,
         test_remove_rig_scope, test_no_leftovers, test_fresh_session,
         test_overlapping_names, test_rescue, test_other_rigging)}

@@ -960,7 +960,8 @@ driver. Changing **Inherit** in the channel box doesn't copy anything.
 - The thickness dials under JNT SCALE are never shared.
 - A build and Remove Rig delete only the attributes Rig Tail makes on the cog.
   Your own stay, with their keys, even with a similar name such as `all_fingers`
-  or `hand_override`.
+  or `hand_override`. The same goes for condition nodes, such as a
+  `hand_override_condition`.
 - **Base** is refused if one of the tail's own dials is locked, or driven by
   anything but ordinary keys, because the copy would overwrite it. The message
   says which dial and what drives it. Unlock the dial or break the connection

@@ -45,8 +45,9 @@ HOW IT IS BUILT
     settings no longer need, and everything when the Main Controller is
     off. The ALL TAILS values and Inherit choices stay across rebuilds, and
     so does whatever a tail outside the build still reads. It goes by whole
-    names (all_dial_names, _flagged_parts), because other rigging can keep
-    an 'all_fingers' or a 'hand_override' on the same cog.
+    names (all_dial_names, all_condition_nodes, _flagged_parts), because
+    other rigging can keep an 'all_fingers' or a 'hand_override' on the same
+    cog, or have a 'hand_override_condition' in the scene.
 
     cog_layout gives the order of the sections, with the tails in RIGPARTS
     order. Maya can't move an attribute, so rig_tail_layout makes them
@@ -81,6 +82,8 @@ Functions:
     active: whether the Main Controller is built with these settings
     routed_attr_specs: the dials that the cog shares
     all_dial_names: every ALL TAILS name a build has put on the cog
+    all_condition_nodes: every condition node a build has made for some
+        parts
     add_dashboard_to_cog: add the ALL TAILS and INHERIT sections to the cog
     inherit_nice_name: the label of a tail's Inherit flag on the cog
     cog_layout: the cog's Rig Tail attributes, in channel-box order
@@ -185,6 +188,15 @@ def routed_attr_specs(fk, ik, effects=None):
     return specs
 
 
+def _all_dials():
+    '''
+    Every dial a build has ever routed, whichever effects are on now. The
+    last one is the mode, which builds before v1.1 routed.
+    '''
+    every = dict.fromkeys(rt_constants.EFFECTS, True)
+    return [attr for attr, _ in routed_attr_specs(True, True, every)] + ['ikfk']
+
+
 def all_dial_names():
     '''
     The ALL TAILS attributes a build has ever put on the cog, whichever
@@ -194,9 +206,23 @@ def all_dial_names():
     Return
         set: attribute long names
     '''
-    every = dict.fromkeys(rt_constants.EFFECTS, True)
-    return {all_attr(attr) for attr, _ in routed_attr_specs(True, True, every)} \
-        | {all_attr('ikfk')}
+    return {all_attr(attr) for attr in _all_dials()}
+
+
+def all_condition_nodes(parts):
+    '''
+    The condition nodes in the scene that a build has made for some parts,
+    whichever effects are on now. They are found by whole name, so that a
+    condition of other rigging is never taken for one.
+
+    Arguments
+        parts (iterable): Rig part names
+
+    Return
+        set: node names
+    '''
+    names = [condition_node(rigname, attr) for rigname in parts for attr in _all_dials()]
+    return set(cmds.ls(names, type='condition') or []) if names else set()
 
 
 # BUILD ================================================================
@@ -383,9 +409,10 @@ def retire_all_ikfk(cog_ctrl, rebuilt):
     '''
     if not cmds.objExists(cog_ctrl):
         return
-    suffix = f'_ikfk_override_{rt_constants.COND}'
-    for cond in cmds.ls(f'*{suffix}', type='condition') or []:
-        rigname = cond[:-len(suffix)]
+    for rigname in sorted(_flagged_parts(cog_ctrl)):
+        cond = condition_node(rigname, 'ikfk')
+        if not cmds.objExists(cond):
+            continue
         own = f'{cog_ctrl}.{rt_naming.fstr(rigname, rt_constants.IKFK)}'
         if not cmds.objExists(own):
             continue
@@ -445,12 +472,8 @@ def _standing_conditions(standing):
     The condition nodes the standing parts read, except the pre-v1.1 IKFK
     ones, which retire_all_ikfk replaces.
     '''
-    suffix = f'_override_{rt_constants.COND}'
-    retired = f'_ikfk{suffix}'
-    conditions = [n for n in cmds.ls(f'*{suffix}', type='condition') or []
-                  if not n.endswith(retired)]
-    owner = rt_naming.part_owner(set(rt_constants.RIGPARTS) | set(standing))
-    return {n for n in conditions if owner(n) in standing}
+    return all_condition_nodes(standing) \
+        - {condition_node(rigname, 'ikfk') for rigname in standing}
 
 
 def _flagged_parts(cog_ctrl):
@@ -525,10 +548,8 @@ def cleanup_ctrlall(fk, ik):
     # One disconnect pass and one delete for every unused condition.
     # rt_maya.remove_nodes disconnects first, like remove(), so a condition
     # that an effect expression still reads can't take it with it
-    rt_maya.remove_nodes([node for node
-                         in cmds.ls(f'*_override_{rt_constants.COND}',
-                                    type='condition') or []
-                         if node not in expected_nodes])
+    rt_maya.remove_nodes(sorted(all_condition_nodes(_flagged_parts(cog_ctrl))
+                                - expected_nodes))
 
     # The controls' Inherit attributes, before their masters on the cog, so
     # that no proxy is left pointing at a deleted master. With the Main
