@@ -48,7 +48,9 @@ WHAT ELSE IS TESTED
 
     A mode switch that can't be set refuses the match before anything
     changes (test_stuck_switch). Any other channel that can't be set is left
-    out, and the rest of the match goes on (test_driven_channels).
+    out, and the rest of the match goes on (test_driven_channels). So does
+    a tail that can't be switched to Base for its length
+    (test_stuck_length).
 
     The modes don't agree exactly at rest. test_rest_agreement checks that
     the difference stays small (REST_POS, REST_ROT).
@@ -1213,6 +1215,41 @@ def test_shared_length(seed=5):
     return _report('SHARED LENGTH', checks)
 
 
+def test_stuck_length(seed=5):
+    '''
+    A tail that needs its own FK length, with a driven key on its own
+    stretch dial: the match warns that it can't set the length, and still
+    switches the tail. The dial, its driver and Inherit stay as they were.
+    '''
+    matcher = _matcher()
+    rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
+                                    force=True)
+    left, right = rigs['L_tail'], rigs['R_tail']
+    for rig in (left, right):
+        rig.set_mode('float')
+    pose_float_stretched(left, seed, LENGTH_STRETCHES[0])
+    pose_float_stretched(right, seed + 1, 1.0)
+    own = f'{left.basectrl}.stretch'
+    _drive_key(own)
+    source = cmds.listConnections(own, s=True, d=False)
+    warnings = []
+    warning = matcher.cmds.warning
+    matcher.cmds.warning = lambda msg, *a, **k: warnings.append(msg)
+    try:
+        said = _refusal(matcher.match_and_switch, left, 'fk')
+    finally:
+        matcher.cmds.warning = warning
+    rt_fixture.evaluate()
+    return _report('STUCK LENGTH', [
+        ('no error', said is None, str(said)),
+        ('the tail switches', left.mode() == left.mode_index('fk'), ''),
+        ('a warning names the dial', own in ' '.join(warnings), str(warnings)),
+        ('the dial keeps its driver',
+         cmds.listConnections(own, s=True, d=False) == source, ''),
+        ('the tail stays on Cog', left.inherits(), ''),
+    ])
+
+
 def run_all(force=False, global_scales=(1.0, 2.0)):
     '''
     Build the fixture and run every check, at each global scale: a matcher
@@ -1252,6 +1289,7 @@ def run_all(force=False, global_scales=(1.0, 2.0)):
             results['stuck switch'] = test_stuck_switch()
             results['driven channels'] = test_driven_channels()
             results['shared length'] = test_shared_length()
+            results['stuck length'] = test_stuck_length()
             results['variable fk'] = test_variable_fk()
             results['long tail'] = test_long_tail()
     print('\n=== rig_tail_matchpose_test ===')

@@ -33,6 +33,8 @@ Functions:
     test_flip: both sides are swapped
     test_mirror_mode: the mode is copied with a whole tail
     test_inherited_dials: writing to an inherited dial switches to Base
+    test_driven: a driven channel is left alone and the rest is done
+    test_driven_dials: the same for a dial the tail inherits
     test_mirror_refused: a center tail, or both sides at once
     test_mirror_undo: one undo, and no keys left behind
     test_referenced: a pair in a referenced rig
@@ -54,6 +56,7 @@ import tempfile
 import maya.cmds as cmds
 import maya.api.OpenMaya as om
 
+import rig_tail_matchpose_test as rt_matchpose_test
 import rig_tail_meta as rt_meta
 import rig_tail_pose as rt_pose
 import rig_tail_test_fixture as rt_fixture
@@ -546,6 +549,138 @@ def test_inherited_dials(force=False):
     return c.result()
 
 
+# {what drives a rotation: how to set it up on a control}
+DRIVEN = {
+    'a connected rotate': lambda c: rt_matchpose_test._connect(c, 'rotate'),
+    'a connected rotateZ': lambda c: rt_matchpose_test._drive_connection(f'{c}.rotateZ'),
+    'a driven key': lambda c: rt_matchpose_test._drive_key(f'{c}.rotateZ'),
+    'a layer': lambda c: rt_matchpose_test._drive_layer(f'{c}.rotateZ'),
+}
+
+
+def _warned(call, *args, **kwargs):
+    '''(what a call returns, the error it raises as text, the warnings it gives).'''
+    warnings, warning = [], cmds.warning
+    cmds.warning = lambda msg, *a, **k: warnings.append(msg)
+    try:
+        return call(*args, **kwargs), None, warnings
+    except Exception as err:
+        return None, f'{type(err).__name__}: {err}', warnings
+    finally:
+        cmds.warning = warning
+
+
+def _drivers(ctrl):
+    return [cmds.listConnections(f'{ctrl}.{a}', s=True, d=False, p=True)
+            for a in ('rotate', 'rotateZ')]
+
+
+def _posed_pair(drive=None, side=1, pick=None):
+    '''A pair posed the same way every time, with one control driven.'''
+    pair = _pair(True)
+    for i, rig in enumerate(pair):
+        rig.set_mode('IK')
+        pose_tail(rig, 80 + i)
+    ctrl = pick(pair[side]) if pick else None
+    if drive:
+        drive(ctrl)
+        rt_fixture.evaluate()
+    return pair, ctrl
+
+
+def test_driven(force=False):
+    '''
+    A rotation driven by anything but keys doesn't stop reset, mirror or
+    key: it keeps its value and its driver, a warning names it, and every
+    other channel gets what it gets on a pair with nothing driven. On the
+    side a mirror reads, all of the pair is mirrored.
+    '''
+    c = _Checks('DRIVEN')
+    picks = {'an IK control': lambda r: r.ik_ctrls[2],
+             'the last IK control': lambda r: r.ik_ctrls[-1],
+             'an Indiv FK control': lambda r: r.indivfk_ctrls[3]}
+    calls = {'reset': lambda l, r: rt_pose.reset(r),
+             'mirror': lambda l, r: rt_pose.mirror(l),
+             'flip': lambda l, r: rt_pose.mirror(l, flip=True),
+             'key': lambda l, r: rt_pose.key(r)}
+    with rt_fixture.isolated_constants():
+        want = {}
+        for call, fn in calls.items():
+            (left, right), _ = _posed_pair()
+            fn(left, right)
+            want[call] = _snapshot(left.controls() + right.controls())
+        for name, drive in DRIVEN.items():
+            for at, pick in picks.items():
+                for call, fn in calls.items():
+                    label = f'{call}, {name} on {at}'
+                    (left, right), ctrl = _posed_pair(drive, 1, pick)
+                    ctrls = left.controls() + right.controls()
+                    before, drivers = _snapshot(ctrls), _drivers(ctrl)
+                    _out, err, warnings = _warned(fn, left, right)
+                    after = _snapshot(ctrls)
+                    c.check(f'{label}: no error', err is None, str(err))
+                    c.check(f'{label}: it keeps its value and driver',
+                            before[f'{ctrl}.rotateZ'] == after[f'{ctrl}.rotateZ']
+                            and _drivers(ctrl) == drivers)
+                    said = ' '.join(warnings)
+                    c.check(f'{label}: a warning names it',
+                            f'{ctrl}.rotateZ' in said, said)
+                    # The end up-vector control's group is constrained to
+                    # the last IK control, which sits under the others, so
+                    # it may be left alone too
+                    off = [p for p in _changed(want[call], after)
+                           if not p.startswith(f'{ctrl}.rotate')
+                           and p.split('.')[0] not in said]
+                    c.check(f'{label}: the rest is done', not off, str(off[:3]))
+                    alone = [r for r in ctrls if f'tell how {r} ' in said]
+                    c.check(f'{label}: and only an up-vector may be left',
+                            set(alone) <= set(left.upvec_ctrls + right.upvec_ctrls)
+                            and (not alone or at != 'an Indiv FK control'), str(alone))
+            (left, right), ctrl = _posed_pair(drive, 0, picks['an Indiv FK control'])
+            _out, err, warnings = _warned(rt_pose.mirror, left)
+            off = _changed(want['mirror'], _snapshot(left.controls() + right.controls()))
+            c.check(f'mirror from {name}: all of it', err is None and not off
+                    and not warnings, f'{err} {off[:3]} {warnings}')
+
+        (left, right), _ = _posed_pair()
+        left.set_mode('Float')
+        rt_matchpose_test._drive_key(right.mode_plug())
+        _out, err, warnings = _warned(rt_pose.mirror, left)
+        c.check('a driven mode switch is left alone', err is None
+                and right.mode() == right.mode_index('IK')
+                and right.mode_plug() in ' '.join(warnings), f'{err} {warnings}')
+    return c.result()
+
+
+def test_driven_dials(force=False):
+    '''
+    A reset of a tail on Cog: where a dial of its own is driven, the tail
+    stays on Cog with a warning, and its other channels are reset. Where
+    the ALL TAILS dial is driven, the tail isn't switched for it.
+    '''
+    c = _Checks('DRIVEN DIALS')
+    with rt_fixture.isolated_constants():
+        for where in ('its own dial', 'the ALL TAILS dial'):
+            left = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
+                                            force=True)['L_tail']
+            own, shared = f'{left.basectrl}.twist', f'{left.cog}.all_twist'
+            cmds.setAttr(shared, 30)
+            driven = own if where == 'its own dial' else shared
+            rt_matchpose_test._drive_key(driven)
+            moved = f'{left.ik_ctrls[2]}.translateY'
+            cmds.setAttr(moved, 1)
+            source = cmds.listConnections(driven, s=True, d=False)
+            _out, err, warnings = _warned(rt_pose.reset, left)
+            c.check(f'{where} driven: no error', err is None, str(err))
+            c.check(f'{where} driven: a warning names it', driven in ' '.join(warnings),
+                    str(warnings))
+            c.check(f'{where} driven: the tail stays on Cog', left.inherits())
+            c.check(f'{where} driven: and keeps its driver', cmds.getAttr(shared) == 30
+                    and cmds.listConnections(driven, s=True, d=False) == source)
+            c.check(f'{where} driven: the rest is reset', cmds.getAttr(moved) == 0)
+    return c.result()
+
+
 def _same_frames(a, b):
     return all(ma.isEquivalent(mb, POS_TOL) for ma, mb in zip(a, b))
 
@@ -712,6 +847,8 @@ def run_all(force=False):
         'flip': test_flip(True),
         'mirror mode': test_mirror_mode(True),
         'inherited dials': test_inherited_dials(True),
+        'driven': test_driven(True),
+        'driven dials': test_driven_dials(True),
         'mirror refused': test_mirror_refused(True),
         'mirror undo': test_mirror_undo(True),
         'referenced': test_referenced(True),

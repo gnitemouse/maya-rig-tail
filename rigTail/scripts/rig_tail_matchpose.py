@@ -161,6 +161,7 @@ Functions:
     match_and_switch: match one tail, and any that share its switch
     match_selected: match_and_switch for the tails of the selection
     can_match: whether a direction is supported, and whether it is exact
+    check_match: raise what a match would raise, and change nothing
     Used by rig_tail_space too:
         set_world: put a control at a world matrix through its free channels
         write_switch: write an enum switch, keyed if it is animated
@@ -305,9 +306,22 @@ def match_and_switch(rig, mode, key=None, fit_layout=False):
     return {r.rigname: (r.modes[source[r]], r.modes[target]) for r in moving}
 
 
-def _plan(rig, mode):
+def check_match(rig, mode, source=None):
+    '''
+    Raise what match_and_switch would raise, without changing anything.
+
+    Arguments
+        rig (RigPart or str): The tail, or any node of it
+        mode: Target mode, as an index, a mode name or a mode kind
+        source: The mode the tail will be in by then; None for the current
+    '''
+    _plan(rig, mode, source)
+
+
+def _plan(rig, mode, source=None):
     '''
     Check everything that can refuse a match, before anything is written.
+    source is the mode to match from, None for the current one.
 
     Return
         (str, int, dict, list): the switch, the index of the target mode,
@@ -325,7 +339,7 @@ def _plan(rig, mode):
         raise ValueError(f'{rig.rigname}: FK-only rig has no mode switch')
 
     rigs = _rigs_on_plug(rig, plug)
-    source = {r: r.mode() for r in rigs}
+    source = {r: r.mode() if source is None else r.mode_index(source) for r in rigs}
     for r in rigs:
         ok, _exact, why = can_match(r, target, source[r])
         if not ok:
@@ -333,7 +347,7 @@ def _plan(rig, mode):
                 f'{r.rigname}: {r.modes[source[r]]} -> {r.modes[target]}: {why}')
     moving = [r for r in rigs if source[r] != target]
     if moving:
-        _check_switch(plug)
+        rt_meta.check_switch(plug)
     return plug, target, source, moving
 
 
@@ -616,7 +630,7 @@ def _fit_lengths(rigs, captured, written, skipped):
         if plug is not None:
             groups.setdefault(plug, []).append(r)
     for plug, moving in groups.items():
-        driven, animated = _animated(plug)
+        driven, animated = rt_meta.animated(plug)
         if cmds.getAttr(plug, lock=True) or (driven and not animated):
             skipped.append(plug)
             continue
@@ -1767,20 +1781,6 @@ def _dependency_order(ctrls):
 
 # WRITING ==============================================================
 
-def _animated(plug):
-    '''
-    (driven, by keys on the time slider) for a channel. A driven key is
-    driven and not animated.
-    '''
-    # A connection to translate isn't listed on translateX
-    node, attr = plug.split('.', 1)
-    parent = cmds.attributeQuery(attr, n=node, listParent=True) or []
-    src = cmds.listConnections([plug] + [f'{node}.{p}' for p in parent],
-                               s=True, d=False, scn=True) or []
-    return bool(src), bool(src) and all(
-        cmds.nodeType(s).startswith('animCurveT') for s in src)
-
-
 def _set(plug, value, written, skipped, optional=False):
     '''
     Write one channel and remember its final value for _key. Locked or
@@ -1793,7 +1793,7 @@ def _set(plug, value, written, skipped, optional=False):
         if cmds.getAttr(plug, lock=True) or not cmds.getAttr(plug, keyable=True):
             status = 'locked'
         else:
-            driven, animated = _animated(plug)
+            driven, animated = rt_meta.animated(plug)
             status = 'driven' if driven and not animated else 'free'
         if _cache is not None:
             _cache['status'][plug] = status
@@ -1817,26 +1817,16 @@ def key_written(written, key):
     if key is False:
         return
     for plug, value in written.items():
-        if key or _animated(plug)[1]:
+        if key or rt_meta.animated(plug)[1]:
             node, attr = plug.split('.', 1)
             cmds.setKeyframe(node, attribute=attr, value=value)
 
 
-def _check_switch(plug):
-    '''Raise ValueError if a switch is locked or driven by anything but keys.'''
-    if cmds.getAttr(plug, lock=True):
-        raise ValueError(f'{plug} is locked; cannot switch it')
-    driven, animated = _animated(plug)
-    if driven and not animated:
-        src = cmds.listConnections(plug, s=True, d=False, scn=True)[0]
-        raise ValueError(f'{plug} is driven by {src}; cannot switch it')
-
-
 def write_switch(plug, index, key):
     '''Set a switch, with a key if key is on or the switch is animated.'''
-    _check_switch(plug)
+    rt_meta.check_switch(plug)
     cmds.setAttr(plug, index)
-    if key or (key is None and _animated(plug)[1]):
+    if key or (key is None and rt_meta.animated(plug)[1]):
         node, attr = plug.split('.', 1)
         cmds.setKeyframe(node, attribute=attr, value=index)
 

@@ -54,10 +54,19 @@ HOW MODES AND DIALS ARE READ
     control with the ALL TAILS dial that replaces it. It reads the pairs
     off the condition nodes, so it holds for any set of dials.
 
-    set_inherit(False) copies the ALL TAILS values and keys to the tail's
-    own dials and then switches the flag, so nothing moves.
+    set_inherit(False) copies the ALL TAILS values, keys and driven keys to
+    the tail's own dials and then switches the flag, so nothing moves.
     set_inherit(True) only switches the flag. A keyed, driven or locked
-    flag raises ValueError.
+    flag raises ValueError, and so does a dial of the tail's own that the
+    copy would overwrite while it is locked or driven.
+
+WHAT COUNTS AS DRIVEN
+
+    A key on the time slider can be written over. Anything else that feeds
+    a channel sets its value again later: a driven key, an animation layer,
+    a connection, an expression, a constraint. blocked_by names it, and
+    counts a connection to the whole translate or rotate too. Every module
+    that writes to controls asks it or animated first.
 
 ADDING TO IT
 
@@ -100,6 +109,9 @@ Functions:
         rig_from_node: the tail a control or joint belongs to
         RigPart: what one manifest says
         rig_scale: the scale a tail is under
+        animated: whether a channel is driven, and whether by keys
+        blocked_by: what keeps a channel from being set
+        check_switch: refuse a mode switch that can't be set
         copy_channel, clear_channel: copy a channel with its keys, or free it
 '''
 
@@ -421,10 +433,64 @@ def _source_plug(plug):
     return src[0] if src else None
 
 
-def _driven_not_keyed(plug):
-    '''Whether something other than an animCurve drives plug.'''
-    src = cmds.listConnections(plug, s=True, d=False, scn=True) or []
-    return bool(src) and not cmds.nodeType(src[0]).startswith('animCurve')
+def _drivers(plug):
+    '''The nodes that drive a channel, or the compound it is part of.'''
+    # A connection to translate isn't listed on translateX
+    node, attr = plug.split('.', 1)
+    parent = cmds.attributeQuery(attr, n=node, listParent=True) or []
+    return cmds.listConnections([plug] + [f'{node}.{p}' for p in parent],
+                                s=True, d=False, scn=True) or []
+
+
+def _on_time(node):
+    '''Whether a node is a curve of keys on the time slider.'''
+    return cmds.nodeType(node).startswith('animCurveT')
+
+
+def animated(plug):
+    '''
+    (driven, by keys on the time slider) for a channel. A driven key is
+    driven and not animated.
+    '''
+    src = _drivers(plug)
+    return bool(src), bool(src) and all(_on_time(s) for s in src)
+
+
+def blocked_by(plug):
+    '''
+    What keeps a channel from being set: 'locked', or 'driven by' and the
+    node when anything but keys drives it. None when it can be set.
+    '''
+    if cmds.getAttr(plug, lock=True):
+        return 'locked'
+    other = [s for s in _drivers(plug) if not _on_time(s)]
+    return f'driven by {other[0]}' if other else None
+
+
+def check_switch(plug):
+    '''Raise ValueError if a switch is locked or driven by anything but keys.'''
+    why = blocked_by(plug)
+    if why:
+        raise ValueError(f'{plug} is {why}; cannot switch it')
+
+
+def _same_drive(a, b):
+    '''
+    Whether one plug drives both channels, or a driven key and an exact
+    copy of it do.
+    '''
+    src = [_source_plug(a), _source_plug(b)]
+    if None in src or src[0] == src[1]:
+        return src[0] == src[1] is not None
+    curves = [s.split('.', 1)[0] for s in src]
+    if not all(cmds.nodeType(c).startswith('animCurveU') for c in curves):
+        return False
+    shape = [(_source_plug(f'{c}.input'),
+              cmds.keyframe(c, q=True, floatChange=True, valueChange=True),
+              cmds.keyTangent(c, q=True, ia=True, oa=True, iw=True, ow=True),
+              cmds.getAttr(f'{c}.preInfinity'), cmds.getAttr(f'{c}.postInfinity'))
+             for c in curves]
+    return shape[0] == shape[1]
 
 
 def clear_channel(plug):
@@ -442,8 +508,8 @@ def clear_channel(plug):
 def copy_channel(src, dst):
     '''
     Make dst hold what src holds at every frame: a copy of src's animCurve
-    when it is keyed, the same driver when something else drives it, its
-    value otherwise. Whatever drove dst before is taken off.
+    when it has keys or a driven key, the same driver when something else
+    drives it, its value otherwise. Whatever drove dst before is taken off.
     '''
     clear_channel(dst)
     driver = _source_plug(src)
@@ -456,6 +522,10 @@ def copy_channel(src, dst):
         # namespace is read-only
         name = dst.split('|')[-1].split(':')[-1].replace('.', '_')
         curve = cmds.duplicate(node, n=name)[0]
+        # The driver of a driven key, which duplicate leaves out
+        feed = _source_plug(f'{node}.input')
+        if feed:
+            cmds.connectAttr(feed, f'{curve}.input')
         cmds.connectAttr(f'{curve}.output', dst)
     else:
         cmds.connectAttr(driver, dst)
@@ -788,11 +858,17 @@ class RigPart(object):
         '''
         Switch the mode with no matching: the raw switch, as the channel box
         does it. Pose matching lives in rig_tail_matchpose.
+
+        Raises
+            ValueError: no such mode, an FK-only rig with no switch, or a
+                switch that is locked or driven by anything but keys
         '''
         plug = self.mode_plug()
         if plug is None:
             raise ValueError(f'{self.rigname}: FK-only rig has no mode switch')
-        cmds.setAttr(plug, self.mode_index(mode))
+        index = self.mode_index(mode)
+        check_switch(plug)
+        cmds.setAttr(plug, index)
 
     # Inherit --------------------------------------------------------------
 
@@ -849,7 +925,9 @@ class RigPart(object):
 
         Raises
             ValueError: no Inherit flag; the flag keyed, driven or locked;
-                or, to Base, a dial of the tail's own that cannot be written
+                or, to Base, a dial of the tail's own that is locked or
+                driven by anything but keys. A dial that already has the
+                ALL TAILS dial's driver is kept instead
         '''
         flag = self.inherit_plug()
         if flag is None:
@@ -861,12 +939,13 @@ class RigPart(object):
             raise ValueError(f'{self.rigname}: its Inherit flag is keyed, '
                              f'driven or locked; set it in the channel box')
         if not cog:
-            dials = self.inherited_dials()
-            stuck = [own for own in dials
-                     if cmds.getAttr(own, lock=True) or _driven_not_keyed(own)]
-            if stuck:
-                raise ValueError(f'{self.rigname}: cannot take over {stuck[0]}, '
-                                 f'which is locked or driven')
+            dials = {own: shared for own, shared in self.inherited_dials().items()
+                     if not _same_drive(own, shared)}
+            for own in dials:
+                why = blocked_by(own)
+                if why:
+                    raise ValueError(f'{self.rigname}: cannot take over {own}, '
+                                     f'which is {why}')
             for own, shared in dials.items():
                 copy_channel(shared, own)
         cmds.setAttr(flag, 0 if cog else 1)

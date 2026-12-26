@@ -32,6 +32,7 @@ Functions:
     test_rig_row: the Root and Cog buttons, also with one of them missing
     test_rig_row_references: each character's own root and cog
     test_modes: Match Pose to, Switch Mode to, and the marked mode
+    test_stuck: what can't be set is refused, with no undo step
     test_pose: Reset, Mirror, Flip and Key, and warnings in the status line
     test_inherit: the Inherit row
     test_spaces: the space menus
@@ -544,6 +545,60 @@ def test_modes(force=False):
     return c.result()
 
 
+def test_stuck(force=False):
+    '''
+    With a mode switch or a dial that can't be set, Match Pose to, Switch
+    Mode to and Inherit change nothing, say why in the status line and
+    leave no undo step. A tail picked with it is still matched, and one
+    undo takes that back.
+    '''
+    import rig_tail_matchpose_test as rt_matchpose_test
+    import rig_tail_pose_test as rt_pose_test
+    c = _Checks('STUCK')
+    with rt_fixture.isolated_constants():
+        for name, drive in rt_matchpose_test.STUCK.items():
+            picker, rigs = _picker(True, main_controller=True)
+            cmds.undoInfo(state=True)
+            left, right = rigs['L_tail'], rigs['R_tail']
+            for i, rig in enumerate((left, right)):
+                rig.set_mode('Float')
+                rt_pose_test.pose_tail(rig, 4 + i)
+            dial = f'{left.basectrl}.twist'
+            drive(left.mode_plug())
+            drive(dial)
+            _show(picker, left)
+            rt_fixture.evaluate()
+            ctrls = left.controls() + right.controls()
+            before = _channels(ctrls)
+            for label, click, plug in (
+                    ('Match Pose to', lambda: picker.match_pose('IK'), left.mode_plug()),
+                    ('Switch Mode to', lambda: picker.switch_mode('IK', match=False),
+                     left.mode_plug()),
+                    ('Switch Mode to, matched',
+                     lambda: picker.switch_mode('IK', match=True), left.mode_plug()),
+                    ('Inherit Base', lambda: picker.set_inherit(False), dial)):
+                step = cmds.undoInfo(q=True, undoName=True)
+                click()
+                c.check(f'{label}, {name}: no undo step',
+                        cmds.undoInfo(q=True, undoName=True) == step,
+                        cmds.undoInfo(q=True, undoName=True))
+                c.check(f'{label}, {name}: the status says why',
+                        plug in picker.status.text(), picker.status.text())
+                c.check(f'{label}, {name}: nothing changes', left.inherits()
+                        and left.mode() == left.mode_index('Float')
+                        and _channels(ctrls) == before)
+            _show(picker, left, right)
+            picker.match_pose('IK')
+            c.check(f'Match Pose to, {name}: the other picked tail is matched',
+                    _channels(right.controls()) != before[len(left.controls()):]
+                    and _channels(left.controls()) == before[:len(left.controls())])
+            cmds.undo()
+            c.check(f'Match Pose to, {name}: one undo takes it back',
+                    _channels(ctrls) == before)
+            picker.close()
+    return c.result()
+
+
 def test_pose(force=False):
     '''Reset, Mirror, Flip and Key: on the selected controls, else the tails.'''
     import rig_tail_pose_test as rt_pose_test
@@ -814,6 +869,7 @@ def run_all(force=False):
         'rig row': test_rig_row(True),
         'rig row references': test_rig_row_references(True),
         'modes': test_modes(True),
+        'stuck': test_stuck(True),
         'pose': test_pose(True),
         'inherit': test_inherit(True),
         'spaces': test_spaces(True),

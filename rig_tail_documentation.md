@@ -940,13 +940,18 @@ several tails together.
 | Base | The dials on its own base control |
 
 The Picker's **Base** button copies the ALL TAILS values and keys to the tail
-first, so the tail doesn't move. Changing **Inherit** in the channel box doesn't
-copy them.
+first, so the tail doesn't move. If a driven key, a connection, an expression or
+an animation layer drives an ALL TAILS dial, the tail's own dial follows the same
+driver. Changing **Inherit** in the channel box doesn't copy anything.
 
 **Limits**
 
 - The mode is never shared. Each tail has its own switch.
 - The thickness dials under JNT SCALE are never shared.
+- **Base** is refused if one of the tail's own dials is locked, or driven by
+  anything but ordinary keys, because the copy would overwrite it. The message
+  says which dial and what drives it. Unlock the dial or break the connection
+  first.
 
 **Settings**
 
@@ -1056,6 +1061,7 @@ animated.
 | `match_and_switch(rig, mode, key=None, fit_layout=False)` | Matches one tail and switches it. `rig` is any node of the tail, or a `RigPart`. Raises `ValueError`, and changes nothing, if the switch is locked or driven by anything but ordinary keys |
 | `match_selected(mode, key=None, fit_layout=False)` | Does the same for every tail with a selected node. If one of them can't be matched, none is switched |
 | `can_match(rig, mode, source=None)` | Returns whether a match is possible, whether it is exact, and the reason if not |
+| `check_match(rig, mode, source=None)` | Raises the error that `match_and_switch` would raise, and changes nothing |
 
 - `mode` is a mode's name or index.
 - `key=None` keys what is already animated, `True` keys every channel the match
@@ -1201,8 +1207,12 @@ their controls is selected, they act on the whole picked tails.
 - Key leaves out the dials a tail takes from the cog. Key those on the cog.
 - With the Parallel [mirror behavior](#mirror-behavior), a mirrored dial doesn't
   give a mirrored result.
-- A channel that is locked or driven by something else is left alone, with a
-  warning.
+- A channel that is locked, or driven by anything but ordinary keys, such as a
+  driven key or an animation layer, is left alone, with a warning. The other
+  channels are still changed.
+- If the rotation of an IK control is connected or locked, Mirror and Flip may
+  not be able to mirror the end up-vector control, which follows it. They leave
+  its position and rotation alone, with a warning.
 
 **Functions** (`rig_tail_pose`)
 
@@ -1642,7 +1652,10 @@ such as `GRP`, `CTRL` and `JNT`.
 | `find_rig(rigname, namespace=None)` | Returns one tail by name. Raises an error if two namespaces have it |
 | `rig_from_node(node)` | Returns the tail that a control or joint belongs to |
 | `rig_scale(rig)` | Returns the scale the rig is under |
-| `copy_channel(src, dst)`, `clear_channel(plug)` | Copy a channel with its keys, or free it |
+| `animated(plug)` | Returns whether a channel is driven, and whether by keys on the time slider |
+| `blocked_by(plug)` | Returns what keeps a channel from being set, or None. Check it before writing to a control |
+| `check_switch(plug)` | Raises `ValueError` if a mode switch is locked or driven by anything but ordinary keys. `set_mode` calls it |
+| `copy_channel(src, dst)`, `clear_channel(plug)` | Copy a channel with its keys or driven key, or free it |
 | `write_manifest(rigname, fk, ik)`, `remove_manifest(rigname)`, `rename_manifest(old, new)`, `manifest_name(rigname)` | Used by the build to keep the manifest up to date |
 
 A `RigPart` gives you:

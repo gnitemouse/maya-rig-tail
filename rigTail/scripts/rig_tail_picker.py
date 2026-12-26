@@ -43,7 +43,8 @@ HOW THE WINDOW WORKS
 
     Match Pose to has no function of its own in rig_tail_matchpose.
     match_pose switches to the other mode without matching, then matches
-    back into the mode the tail was in.
+    back into the mode the tail was in. It checks every tail before that,
+    because a refusal after the switch would leave an undo step.
 
     All Controls, Base Control and Active Mode stay on until something else
     is selected. The window remembers what it selected (_toggle_sel) and
@@ -968,21 +969,40 @@ class TailPicker(QtWidgets.QDialog):
         holding that pose. Only controls that the two modes share are
         written on mode's side: the up-vectors within the IK modes, and
         the up-vector base and the stretch dial into FK.
+
+        A tail that can't be matched is left out with a warning, before the
+        undo step begins.
         '''
         tails = self._picked(f'Match Pose to {mode}')
+        ready, refused = [], False
+        for rig in tails:
+            check = self._can_match_from(rig, mode) if rig.modes else None
+            if check is None:
+                continue
+            current = rig.modes[rig.mode()]
+            ok, _exact, why = check
+            if ok:
+                try:
+                    rt_matchpose.check_match(rig, current, source=mode)
+                except (ValueError, NotImplementedError) as exc:
+                    ok, why = False, exc
+            if ok:
+                ready.append((rig, current))
+            else:
+                refused = True
+                self._report(f'{rig.rigname}: cannot match {current} to '
+                             f'{mode}: {why}', warn=True)
+        if ready:
+            self._match_tails(ready, mode)
+        elif tails and not refused:
+            self._report(f'Match Pose to {mode}: nothing to match')
+
+    def _match_tails(self, ready, mode):
+        '''Match each (tail, its current mode) to mode's pose, as one undo step.'''
         done, handled = [], set()
         with rt_matchpose.undo_chunk('rigTail picker match pose'), self._busy():
-            for rig in tails:
-                if not rig.modes or rig.rigname in handled:
-                    continue
-                check = self._can_match_from(rig, mode)
-                if check is None:
-                    continue
-                current = rig.modes[rig.mode()]
-                ok, _exact, why = check
-                if not ok:
-                    self._report(f'{rig.rigname}: cannot match {current} to '
-                                 f'{mode}: {why}', warn=True)
+            for rig, current in ready:
+                if rig.rigname in handled:
                     continue
                 self._working(f'Matching {rig.rigname} {current} to {mode}...')
                 out = self._run(f'{rig.rigname}: {current} matched to {mode}',
@@ -995,8 +1015,6 @@ class TailPicker(QtWidgets.QDialog):
         self.sync()
         if done:
             self._report(f"Matched to {mode}: {', '.join(done)}")
-        elif tails and not handled:
-            self._report(f'Match Pose to {mode}: nothing to match')
 
     @staticmethod
     def _match_from(rig, mode):

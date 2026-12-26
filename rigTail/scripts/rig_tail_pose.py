@@ -48,7 +48,8 @@ HOW THE CHANNELS ARE CHOSEN
     _channels returns every keyable channel of a control except visibility
     and proxies. A proxy shows a dial of the cog or the base control, and
     writing to it would change that dial. Locked channels, and channels
-    driven by anything but keys, are left alone and named in a warning.
+    driven by anything but keys, are left alone and named in a warning
+    (rt_meta.blocked_by).
 
     Tails on Inherit: Cog all use the ALL TAILS dials. A write to one tail
     must not change the others:
@@ -56,8 +57,10 @@ HOW THE CHANNELS ARE CHOSEN
         reset, mirror   _free_dials switches a tail to Base first if the
                         write would change a dial it inherits. The ALL TAILS
                         values are copied to its own dials, so nothing else
-                        moves. A tail whose flag is keyed or locked keeps
-                        its dials, with a warning.
+                        moves. A tail that set_inherit refuses to switch
+                        keeps its dials, with a warning. So does a dial
+                        that is driven on the cog, since the copy would be
+                        driven too.
         mirror          reads an inheriting tail's dials from ALL TAILS.
         key             leaves inherited dials out. They are the cog's.
 
@@ -67,7 +70,8 @@ HOW A MIRROR WORKS
        none and are skipped with a warning.
     2. _measure_signs puts both tails at rest and compares the axes of each
        pair of controls through the cog's YZ plane. Then it puts every
-       channel back. Auto Key is off for this.
+       channel back. Auto Key is off for this. A rotation that can't be
+       set is taken out of the result instead (_rest_matrix).
     3. The values are written to the partner with those signs. If s is the
        sign of an axis and det is the product of the three signs:
 
@@ -96,7 +100,9 @@ THINGS TO WATCH FOR
     rig.
 
     Measure the signs at rest. A posed parent turns the frames of its
-    children.
+    children. _rest_matrix only sees DAG parents: a control whose group is
+    constrained to a control with a connected rotation can't be measured.
+    Its translate and rotate are left alone, with a warning.
 
     Dials are copied as they are because the build gives them their sign,
     under the behaviors 'mirror' and 'symmetric'. Under 'parallel' the same
@@ -263,7 +269,7 @@ def reset(target=None, mode=None, key=None):
     written, skipped = {}, []
     with _undo_chunk('rigTail reset'):
         plan = {plug: _default(plug) for ctrl in ctrls for plug in _channels(ctrl)}
-        _free_dials(plan)
+        _free_dials(plan, skipped)
         for plug, value in plan.items():
             _set(plug, value, written, skipped)
         _key(written, key)
@@ -335,9 +341,16 @@ def mirror(target=None, mode=None, flip=False, key=None):
         plan = {}
         for src, dst in moves:
             s = signs[(src, dst)] if (src, dst) in signs else signs[(dst, src)]
-            det = s[0] * s[1] * s[2]
+            if s is None:
+                cmds.warning(f'rigTail mirror: cannot tell how {dst} mirrors '
+                             f'{src} while a control it follows has a driven '
+                             f'or locked rotation; left its translate and '
+                             f'rotate alone')
+            det = s[0] * s[1] * s[2] if s else 0
             channels = set(_channels(dst))
             for attr, value in values[src].items():
+                if s is None and attr in TRANSLATE + ROTATE:
+                    continue
                 if attr in TRANSLATE:
                     value *= s[TRANSLATE.index(attr)]
                 elif attr in ROTATE:
@@ -345,7 +358,7 @@ def mirror(target=None, mode=None, flip=False, key=None):
                 plug = f'{dst}.{attr}'
                 if plug in channels:
                     plan[plug] = value
-        _free_dials(plan)
+        _free_dials(plan, skipped)
         for plug, value in plan.items():
             _set(plug, value, written, skipped)
         for rig, partner in switched:
@@ -404,21 +417,28 @@ def _measure_signs(pairs, tails):
     {(control, partner): (sx, sy, sz)}: how each local axis of the partner
     lies against the control's reflected through the cog's YZ plane, at
     rest. Both tails of every pair are put at rest to measure, then every
-    channel is put back as it was.
+    channel is put back as it was. None for a pair that can't be measured,
+    because a control it follows can't be put at rest.
 
     Raises
-        ValueError: an axis that is not its partner's reflection, either
-            way round, or a pair in different rotate orders
+        ValueError: with every control at rest, an axis that is not its
+            partner's reflection, either way round; or a pair in different
+            rotate orders
     '''
     rigs = []
     for rig, partner in tails:
         rigs.extend(r for r in (rig, partner) if r not in rigs)
-    held = {}
+    held, stuck = {}, set()
     for rig in rigs:
         for ctrl in rig.controls():
             for plug in _channels(ctrl):
-                if _writable(plug):
+                # Also true of a driven key and a layer: they let go of the
+                # channel until they are evaluated again
+                if cmds.getAttr(plug, settable=True):
                     held[plug] = cmds.getAttr(plug)
+            if any(f'{ctrl}.{a}' not in held and abs(cmds.getAttr(f'{ctrl}.{a}')) > 1e-9
+                   for a in ROTATE):
+                stuck.add(cmds.ls(ctrl, long=True)[0])
     try:
         for plug in held:
             _setattr(plug, _default(plug))
@@ -428,19 +448,22 @@ def _measure_signs(pairs, tails):
                 raise ValueError(f'rigTail mirror: {src} and {dst} rotate in '
                                  f'different orders')
             space = _mirror_space(rt_meta.rig_from_node(src))
-            a = _axes(src, space)
-            b = _axes(dst, space)
+            a = _axes(src, space, stuck)
+            b = _axes(dst, space, stuck)
             s = []
             for k in range(3):
                 # The reflection through YZ negates every x component
                 reflected = om.MVector(-a[k].x, a[k].y, a[k].z)
                 cos = b[k] * reflected
                 if abs(abs(cos) - 1.0) > MIRROR_TOLERANCE:
+                    if stuck:
+                        s = None
+                        break
                     raise ValueError(
                         f'rigTail mirror: {dst} is not a mirror image of '
                         f'{src} (axis {"XYZ"[k]} lies at cos {cos:.3f})')
                 s.append(1.0 if cos > 0 else -1.0)
-            signs[(src, dst)] = tuple(s)
+            signs[(src, dst)] = s
     finally:
         for plug, value in held.items():
             _setattr(plug, value)
@@ -457,9 +480,26 @@ def _mirror_space(rig):
     return tm.asMatrix()
 
 
-def _axes(node, space):
-    '''A node's three local axes in space, as unit vectors.'''
-    m = om.MMatrix(cmds.getAttr(f'{node}.worldMatrix[0]')) * space.inverse()
+def _rest_matrix(node, stuck):
+    '''
+    A node's world matrix with the controls in stuck (long names) at rest,
+    itself or those above it.
+    '''
+    path = cmds.ls(node, long=True)[0]
+    if not any(path == c or path.startswith(c + '|') for c in stuck):
+        return om.MMatrix(cmds.getAttr(f'{node}.worldMatrix[0]'))
+    m = om.MMatrix()
+    while path:
+        if path not in stuck:
+            m *= om.MMatrix(cmds.getAttr(f'{path}.matrix'))
+        m *= om.MMatrix(cmds.getAttr(f'{path}.offsetParentMatrix'))
+        path = path.rpartition('|')[0]
+    return m
+
+
+def _axes(node, space, stuck):
+    '''A node's three local axes in space at rest, as unit vectors.'''
+    m = _rest_matrix(node, stuck) * space.inverse()
     return [om.MVector(m.getElement(r, 0), m.getElement(r, 1),
                        m.getElement(r, 2)).normal() for r in range(3)]
 
@@ -505,12 +545,12 @@ def key(target=None, mode=None):
         for plug in channels:
             if plug in unread:
                 continue
-            if _writable(plug):
-                node, attr = plug.split('.', 1)
-                cmds.setKeyframe(node, attribute=attr)
-                plugs.append(plug)
-            else:
+            if rt_meta.blocked_by(plug):
                 skipped.append(plug)
+                continue
+            node, attr = plug.split('.', 1)
+            cmds.setKeyframe(node, attribute=attr)
+            plugs.append(plug)
     _warn_skipped(skipped)
     return plugs
 
@@ -546,12 +586,13 @@ def _read_inherited(values):
         values[ctrl][attr] = cmds.getAttr(shared)
 
 
-def _free_dials(plan):
+def _free_dials(plan, skipped):
     '''
     Ready a {plug: value} write for the tails that inherit some of its
     dials. Each tail whose inherited dials it would change is switched to
     Base. The inherited dials left are taken out of plan: they already show
-    their value, or their tail could not be switched.
+    their value, their tail could not be switched, or anything but keys
+    drives them on the cog, which goes to skipped.
 
     Return
         list: the RigParts switched to Base
@@ -559,7 +600,13 @@ def _free_dials(plan):
     dials = _inheriting(plan)
     changing = []
     for own, (rig, shared) in dials.items():
-        if rig not in changing and abs(cmds.getAttr(shared) - plan[own]) > 1e-9:
+        if abs(cmds.getAttr(shared) - plan[own]) <= 1e-9:
+            continue
+        driven, by_keys = rt_meta.animated(shared)
+        if driven and not by_keys:
+            skipped.append(shared)
+            del plan[own]
+        elif rig not in changing:
             changing.append(rig)
     freed = []
     for rig in changing:
@@ -570,7 +617,7 @@ def _free_dials(plan):
             cmds.warning(f'rigTail pose: {exc}')
     for own, (rig, _shared) in dials.items():
         if rig not in freed:
-            del plan[own]
+            plan.pop(own, None)
     if freed:
         om.MGlobal.displayInfo(
             f"rigTail pose: {', '.join(r.rigname for r in freed)} now use "
@@ -601,19 +648,6 @@ def _is_proxy(plug):
         return False
 
 
-def _animated(plug):
-    '''(driven, by an animCurve) for a plug's incoming connection.'''
-    src = cmds.listConnections(plug, s=True, d=False, scn=True) or []
-    return bool(src), bool(src) and cmds.nodeType(src[0]).startswith('animCurve')
-
-
-def _writable(plug):
-    if cmds.getAttr(plug, lock=True):
-        return False
-    driven, animated = _animated(plug)
-    return animated or not driven
-
-
 def _setattr(plug, value):
     if abs(cmds.getAttr(plug) - value) >= 1e-12:
         cmds.setAttr(plug, value)
@@ -621,7 +655,7 @@ def _setattr(plug, value):
 
 def _set(plug, value, written, skipped):
     '''Write one channel, or report it when it is locked or driven.'''
-    if not _writable(plug):
+    if rt_meta.blocked_by(plug):
         skipped.append(plug)
         return
     _setattr(plug, value)
@@ -633,7 +667,7 @@ def _key(written, key):
     if key is False:
         return
     for plug, value in written.items():
-        if key or _animated(plug)[1]:
+        if key or rt_meta.animated(plug)[1]:
             node, attr = plug.split('.', 1)
             cmds.setKeyframe(node, attribute=attr, value=value)
 

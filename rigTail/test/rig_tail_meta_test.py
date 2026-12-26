@@ -21,6 +21,10 @@ Functions:
     test_rebuild_refresh: the manifest after a rebuild
     test_remove_rig: Remove Rig deletes the manifest
     test_dashboard_routing: each tail's own switch, and its Inherit flag
+    test_stuck_switch: a mode switch that can't be set is refused
+    test_stuck_dials: so is Base, when a dial of the tail's own can't be set
+    test_driven_dials: on Base a tail keeps following what drives ALL TAILS
+    test_driven_dials_referenced: the same for a referenced rig
     test_referenced_namespaces: two references of one rig
     test_reference_isolation: every node of a reference is in its namespace
     test_shared_node_migration: a rebuild replaces an older rig's shared nodes
@@ -37,6 +41,7 @@ import tempfile
 import maya.cmds as cmds
 
 import rig_tail_constants as rt_constants
+import rig_tail_matchpose_test as rt_matchpose_test
 import rig_tail_meta as rt_meta
 import rig_tail_test_fixture as rt_fixture
 
@@ -226,6 +231,201 @@ def rig_mode_after(rig):
     '''A tail's mode, once the scene has evaluated.'''
     rt_fixture.evaluate()
     return rig.mode()
+
+
+def _drive_two(plug):
+    '''Two driven keys on one channel, which Maya adds up in a blendWeighted.'''
+    rt_matchpose_test._drive_key(plug)
+    loc = rt_matchpose_test._locator()
+    for driver in (0, 1):
+        cmds.setDrivenKeyframe(plug, cd=f'{loc}.drv', dv=driver, v=3 * driver)
+
+
+def _drive_angle(plug):
+    '''A driven key read off a rotation, which goes through a unitConversion.'''
+    loc = rt_matchpose_test._locator()
+    for driver in (0, 1):
+        cmds.setDrivenKeyframe(plug, cd=f'{loc}.rotateX', dv=driver, v=5 * driver)
+    cmds.connectAttr(f'{loc}.drv', f'{loc}.rotateX')
+
+
+# {what drives an ALL TAILS dial: how to set it up}
+DRIVEN = {
+    'a driven key': rt_matchpose_test._drive_key,
+    'two driven keys': _drive_two,
+    'a driven key off an angle': _drive_angle,
+    'a connection': rt_matchpose_test._drive_connection,
+    'an expression': lambda p: cmds.expression(s=f'{p} = frame;'),
+    'a layer': rt_matchpose_test._drive_layer,
+}
+
+
+def _drive_all(value):
+    '''Move every driver.'''
+    for loc in cmds.ls('locator*', type='transform'):
+        cmds.setAttr(f'{loc}.drv', value)
+    rt_fixture.evaluate()
+
+
+def _source(plug):
+    return cmds.listConnections(plug, s=True, d=False, p=True)
+
+
+def test_stuck_switch(force=False):
+    '''
+    set_mode on a switch that is locked, or driven by anything but keys,
+    raises ValueError naming it. The mode, its driver and the undo queue
+    stay as they were. A keyed switch still switches.
+    '''
+    c = _Checks('STUCK SWITCH')
+    with rt_fixture.isolated_constants():
+        for name, drive in rt_matchpose_test.STUCK.items():
+            rig = rt_fixture.build_fixture(('C_tail',), force=True)['C_tail']
+            cmds.undoInfo(state=True)
+            rig.set_mode('Float')
+            plug = rig.mode_plug()
+            drive(plug)
+            rt_fixture.evaluate()
+            source, step = _source(plug), cmds.undoInfo(q=True, undoName=True)
+            said = rt_matchpose_test._refusal(rig.set_mode, 'IK')
+            c.check(f'{name}: refused, naming the switch', plug in str(said), str(said))
+            c.check(f'{name}: no undo step', cmds.undoInfo(q=True, undoName=True) == step)
+            c.check(f'{name}: the mode and its driver stay',
+                    rig.mode() == rig.mode_index('Float') and _source(plug) == source)
+        rig = rt_fixture.build_fixture(('C_tail',), force=True)['C_tail']
+        cmds.setKeyframe(rig.mode_plug())
+        rig.set_mode('IK')
+        c.check('a keyed switch still switches', rig.mode() == rig.mode_index('IK'))
+    return c.result()
+
+
+def test_stuck_dials(force=False):
+    '''
+    To Base, a dial of the tail's own that is locked, or driven by anything
+    but keys, is refused by name before any dial or the flag changes. Keys
+    on it are replaced.
+    '''
+    c = _Checks('STUCK DIALS')
+    with rt_fixture.isolated_constants():
+        for name, drive in rt_matchpose_test.STUCK.items():
+            left = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
+                                            force=True)['L_tail']
+            cmds.undoInfo(state=True)
+            dials = left.inherited_dials()
+            for shared in dials.values():
+                value = cmds.getAttr(shared)
+                cmds.setAttr(shared, value + (0.25 if value < 1 else -0.25))
+            own = list(dials)[-1]
+            drive(own)
+            rt_fixture.evaluate()
+            values = [cmds.getAttr(p) for p in dials]
+            source, step = _source(own), cmds.undoInfo(q=True, undoName=True)
+            driver = cmds.listConnections(own, s=True, d=False, scn=True)
+            said = rt_matchpose_test._refusal(left.set_inherit, False)
+            c.check(f'{name}: refused, naming the dial', own in str(said), str(said))
+            if driver:
+                c.check(f'{name}: and what drives it', driver[0] in str(said), str(said))
+            c.check(f'{name}: no undo step', cmds.undoInfo(q=True, undoName=True) == step)
+            c.check(f'{name}: still on Cog, every dial as it was', left.inherits()
+                    and values == [cmds.getAttr(p) for p in dials]
+                    and _source(own) == source)
+        left = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
+                                        force=True)['L_tail']
+        own = f'{left.basectrl}.twist'
+        cmds.setKeyframe(own, v=5)
+        cmds.setAttr(left.inherited_dials()[own], 9)
+        c.check('a keyed dial is taken over',
+                left.set_inherit(False) and cmds.getAttr(own) == 9)
+    return c.result()
+
+
+def _follows(c, name, left, own, shared):
+    '''Check that own matches shared wherever the drivers and the time are.'''
+    pairs = []
+    for value in (0, 0.5, 1):
+        _drive_all(value)
+        pairs.append((cmds.getAttr(shared), cmds.getAttr(own)))
+    pairs += [(cmds.getAttr(shared, time=t), cmds.getAttr(own, time=t)) for t in (1, 5, 10)]
+    c.check(f'{name}: the ALL TAILS dial moves', len({s for s, _ in pairs}) > 1, str(pairs))
+    c.check(f'{name}: and the tail follows', all(abs(s - o) < 1e-6 for s, o in pairs),
+            str(pairs))
+
+
+def test_driven_dials(force=False):
+    '''
+    An ALL TAILS dial driven by something other than keys: a tail switched
+    to Base keeps following the same driver and doesn't move, and can go to
+    Cog and back. The copy of a driven key can be edited on its own, and is
+    then refused instead of overwritten.
+    '''
+    c = _Checks('DRIVEN DIALS')
+    with rt_fixture.isolated_constants():
+        for name, drive in DRIVEN.items():
+            left = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
+                                            force=True)['L_tail']
+            own = f'{left.basectrl}.twist'
+            shared = left.inherited_dials()[own]
+            drive(shared)
+            if name == 'a layer':
+                cmds.setKeyframe(shared, t=10, v=7, animLayer='driven_layer')
+            _drive_all(1)
+            before = rt_fixture.bn_matrices(left)
+            c.check(f'{name}: to Base', left.set_inherit(False) is True)
+            rt_fixture.evaluate()
+            err = rt_fixture.compare_matrices(before, rt_fixture.bn_matrices(left))
+            c.check(f'{name}: nothing moves', err['pos'] < 1e-4, str(err))
+            _follows(c, name, left, own, shared)
+            left.set_inherit(True)
+            said = rt_matchpose_test._refusal(left.set_inherit, False)
+            c.check(f'{name}: to Cog and to Base again', said is None, str(said))
+            if name == 'a driven key':
+                curve = _source(own)[0].split('.')[0]
+                cmds.keyframe(curve, e=True, index=(1, 1), valueChange=40)
+                rt_fixture.evaluate()
+                c.check('editing the copy leaves the original',
+                        abs(cmds.getAttr(shared) - 1) < 1e-6, str(cmds.getAttr(shared)))
+                left.set_inherit(True)
+                said = rt_matchpose_test._refusal(left.set_inherit, False)
+                c.check('an edited copy is not overwritten', own in str(said), str(said))
+    return c.result()
+
+
+def test_driven_dials_referenced(force=False):
+    '''
+    The same for a referenced rig, with the driven key inside the
+    reference, and with it added in the animator's scene.
+    '''
+    c = _Checks('DRIVEN DIALS REFERENCED')
+    path = os.path.join(tempfile.gettempdir(), 'rig_tail_driven_fixture.ma')
+    for where in ('in the rig file', 'in the scene'):
+        with rt_fixture.isolated_constants():
+            rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
+                                            force=True)
+            if where == 'in the rig file':
+                rt_matchpose_test._drive_key(f"{rigs['L_tail'].cog}.all_twist")
+            cmds.file(rename=path)
+            cmds.file(save=True, type='mayaAscii', force=True)
+            cmds.file(new=True, force=True)
+            cmds.file(path, reference=True, namespace='hero')
+            left = rt_meta.find_rig('L_tail', 'hero')
+            own = f'{left.basectrl}.twist'
+            shared = left.inherited_dials()[own]
+            if where == 'in the scene':
+                rt_matchpose_test._drive_key(shared)
+            c.check(f'{where}: to Base', left.set_inherit(False) is True)
+            values = []
+            for loc in cmds.ls('locator*', 'hero:locator*', type='transform'):
+                for value in (0, 1):
+                    cmds.setAttr(f'{loc}.drv', value)
+                    rt_fixture.evaluate()
+                    values.append((cmds.getAttr(shared), cmds.getAttr(own)))
+            c.check(f'{where}: the tail follows', values == [(0, 0), (1, 1)], str(values))
+            cmds.file(new=True, force=True)
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    return c.result()
 
 
 def test_referenced_namespaces(force=False):
@@ -432,6 +632,10 @@ def run_all(force=False):
         'rebuild': test_rebuild_refresh(True),
         'remove': test_remove_rig(True),
         'dashboard': test_dashboard_routing(True),
+        'stuck switch': test_stuck_switch(True),
+        'stuck dials': test_stuck_dials(True),
+        'driven dials': test_driven_dials(True),
+        'driven dials referenced': test_driven_dials_referenced(True),
         'references': test_referenced_namespaces(True),
         'isolation': test_reference_isolation(True),
         'migration': test_shared_node_migration(True),
