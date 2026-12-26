@@ -44,7 +44,9 @@ HOW IT IS BUILT
     cleanup_ctrlall runs at the start of every build. It removes what the
     settings no longer need, and everything when the Main Controller is
     off. The ALL TAILS values and Inherit choices stay across rebuilds, and
-    so does whatever a tail outside the build still reads.
+    so does whatever a tail outside the build still reads. It goes by whole
+    names (all_dial_names, _flagged_parts), because other rigging can keep
+    an 'all_fingers' or a 'hand_override' on the same cog.
 
     cog_layout gives the order of the sections, with the tails in RIGPARTS
     order. Maya can't move an attribute, so rig_tail_layout makes them
@@ -78,6 +80,7 @@ THINGS TO WATCH FOR
 Functions:
     active: whether the Main Controller is built with these settings
     routed_attr_specs: the dials that the cog shares
+    all_dial_names: every ALL TAILS name a build has put on the cog
     add_dashboard_to_cog: add the ALL TAILS and INHERIT sections to the cog
     inherit_nice_name: the label of a tail's Inherit flag on the cog
     cog_layout: the cog's Rig Tail attributes, in channel-box order
@@ -122,7 +125,7 @@ def condition_node(rigname, attr):
 
 # ATTRIBUTE SPECS ======================================================
 
-def routed_attr_specs(fk, ik):
+def routed_attr_specs(fk, ik, effects=None):
     '''
     Specs of the attributes routed through the dashboard, honoring the
     same gates that create them on the basectrl. Each entry is
@@ -136,12 +139,14 @@ def routed_attr_specs(fk, ik):
     Arguments
         fk (bool): FK is being built
         ik (bool): IK is being built
+        effects (dict): The effects that are on; None for the settings
 
     Return
         list: [(attr, kwargs), ...] for the active build options
     '''
+    effects = rt_constants.EFFECTS if effects is None else effects
     specs = list()
-    if rt_constants.EFFECTS['stretchy']:
+    if effects['stretchy']:
         specs += [
             ('stretch', dict(at='float', dv=0, min=-10, max=10)),
             ('squash', dict(at='float', dv=0, min=-10, max=10)),
@@ -153,7 +158,7 @@ def routed_attr_specs(fk, ik):
     if fk or ik:
         specs += [(atr, dict(at='float', dv=0))
                   for atr in ('twist', 'roll', 'offset')]
-    if rt_constants.EFFECTS['wave']:
+    if effects['wave']:
         specs += [(f'wave{axis}', dict(at='float', dv=0, min=-10, max=10))
                   for axis in 'XYZ']
         specs += [
@@ -161,17 +166,17 @@ def routed_attr_specs(fk, ik):
             ('wave_speed', dict(at='float', dv=3, min=0, max=10)),
             ('wave_falloff', dict(at='float', dv=1, min=0.1, max=10)),
         ]
-    if rt_constants.EFFECTS['curl']:
+    if effects['curl']:
         specs += [(f'curl{axis}', dict(at='float', dv=0, min=-10, max=10))
                   for axis in 'XYZ']
         specs += [('curl_falloff', dict(at='float', dv=3.0, min=0.1, max=10))]
-    if rt_constants.EFFECTS['noise']:
+    if effects['noise']:
         specs += [
             ('noise', dict(at='float', dv=0, min=-10, max=10)),
             ('noise_frequency', dict(at='float', dv=1, min=0.1, max=5)),
             ('noise_speed', dict(at='float', dv=3, min=0, max=10)),
         ]
-    if rt_constants.EFFECTS['loop']:
+    if effects['loop']:
         # Deferred import: rig_tail_anim imports this module at its top
         import rig_tail_anim as rt_anim
         specs += [
@@ -179,6 +184,20 @@ def routed_attr_specs(fk, ik):
             ('loop_frame', dict(at='long', dv=rt_anim.LOOP_FRAME_DEFAULT, min=1)),
         ]
     return specs
+
+
+def all_dial_names():
+    '''
+    The ALL TAILS attributes a build has ever put on the cog, whichever
+    effects are on now: the shared dials, and the ALL IKFK switch that
+    builds before v1.1 made.
+
+    Return
+        set: attribute long names
+    '''
+    every = dict.fromkeys(rt_constants.EFFECTS, True)
+    return {all_attr(attr) for attr, _ in routed_attr_specs(True, True, every)} \
+        | {all_attr('ikfk')}
 
 
 # BUILD ================================================================
@@ -435,6 +454,34 @@ def _standing_conditions(standing):
     return {n for n in conditions if owner(n) in standing}
 
 
+def _flagged_parts(cog_ctrl):
+    '''
+    The rig parts whose Inherit flag or pre-v1.1 resolved driver may be on
+    the cog: the listed ones, the built ones, and any whose flag is still
+    there after its rig was deleted by hand. That flag is known by its
+    labels. The oldest builds labelled it Off and On, as anyone might, so
+    one of those is left alone.
+
+    Arguments
+        cog_ctrl (str): Cog control
+
+    Return
+        set: rig part names
+    '''
+    import rig_tail_cache as rt_cache
+
+    parts = set(rt_constants.RIGPARTS) | set(rt_cache.built_parts())
+    if not cmds.objExists(cog_ctrl):
+        return parts
+    for attr in cmds.listAttr(cog_ctrl, ud=1) or []:
+        rigname = rt_naming.get_rigname(attr, rt_constants.OVERRIDE)
+        if rigname and cmds.attributeQuery(attr, n=cog_ctrl, enum=1) \
+                and cmds.attributeQuery(attr, n=cog_ctrl, listEnum=1)[0] \
+                in (rt_constants.OVERRIDE_ENUM, 'Cog:Basectrl'):
+            parts.add(rigname)
+    return parts
+
+
 def cleanup_ctrlall(fk, ik):
     '''
     Remove dashboard leftovers before a rebuild; called from
@@ -515,8 +562,8 @@ def cleanup_ctrlall(fk, ik):
         return
 
     # Cog attributes: ALL TAILS values, dividers, Inherit flags, the old
-    # resolved drivers. Sweep everything dashboard-shaped that the current
-    # build does not expect.
+    # resolved drivers. Sweep every one the current build does not expect,
+    # and nothing that only looks like one.
     expected_attrs = set()
     if act:
         expected_attrs = {all_attr(attr)
@@ -537,12 +584,12 @@ def cleanup_ctrlall(fk, ik):
     # (retire_all_ikfk), with or without the dashboard
     for rigname in standing:
         expected_attrs.add(rt_naming.fstr(rigname, rt_constants.IKFK_RESOLVED))
+    made = all_dial_names() | {rt_constants.ALL_DIVIDER[0],
+                               rt_constants.OVERRIDE_DIVIDER[0],
+                               rt_constants.OVERRIDE_ALL_DIVIDER[0]}
+    for rigname in _flagged_parts(cog_ctrl):
+        made |= {rt_naming.fstr(rigname, rt_constants.OVERRIDE),
+                 rt_naming.fstr(rigname, rt_constants.IKFK_RESOLVED)}
     for attr in cmds.listAttr(cog_ctrl, ud=1) or []:
-        dashboard = (attr.startswith(rt_constants.ALL_PREFIX)
-                     or attr.endswith('_override')
-                     or attr.endswith('_ikfk_resolved')
-                     or attr in (rt_constants.ALL_DIVIDER[0],
-                                 rt_constants.OVERRIDE_DIVIDER[0],
-                                 rt_constants.OVERRIDE_ALL_DIVIDER[0]))
-        if dashboard and attr not in expected_attrs:
+        if attr in made and attr not in expected_attrs:
             rt_maya.remove_attribute(cog_ctrl, attr)

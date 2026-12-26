@@ -593,11 +593,11 @@ def _strip_shared(parts):
     _remove_cog_attributes(parts)
     cog_ctrl = rt_naming.fstr('', rt_constants.COG_CTRL)
     if cmds.objExists(cog_ctrl):
-        dividers = (rt_constants.TAIL_IKFK_DIVIDER[0],
-                    rt_constants.ALL_DIVIDER[0],
-                    rt_constants.OVERRIDE_DIVIDER[0])
+        made = rt_ctrlall.all_dial_names() | {
+            rt_constants.TAIL_IKFK_DIVIDER[0], rt_constants.ALL_DIVIDER[0],
+            rt_constants.OVERRIDE_DIVIDER[0]}
         for attr in cmds.listAttr(cog_ctrl, ud=True) or []:
-            if attr in dividers or attr.startswith(rt_constants.ALL_PREFIX):
+            if attr in made:
                 _drop_attribute(cog_ctrl, attr)
 
     root_ctrl = rt_naming.fstr('', rt_constants.ROOT_CTRL)

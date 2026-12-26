@@ -21,6 +21,8 @@ Functions:
         make, and leaves none of its own behind
     test_build_leaves_driven_channels: a build leaves a locked or driven
         visibility and switch alone, and finishes
+    test_cog_leaves_foreign_attributes: a build and a removal delete the
+        cog's Rig Tail attributes by name, and none that look like them
     test_remove_part: remove named parts, with others left and as the last
     test_remove_rig_scope: Remove Rig takes parts that aren't in RIGPARTS,
         leaves excluded ones, and doesn't count parts that were never built
@@ -418,6 +420,76 @@ def test_build_leaves_driven_channels(force=False):
     return c.ok()
 
 
+def test_cog_leaves_foreign_attributes(force=False):
+    '''
+    Attributes of other rigging on the cog, named like Rig Tail's, stay with
+    their keys and connections through every build and a removal. Rig Tail's
+    own still go when nothing needs them: dials whose effect is off, those
+    of older builds, and those of a part deleted by hand.
+    '''
+    c = Checks("THE COG'S FOREIGN ATTRIBUTES")
+    rt_fixture.guard_unsaved(force)
+    foreign = ('all_fingers', 'hand_override', 'hand_ikfk_resolved', 'all_waves')
+
+    def held():
+        return {a: (cmds.getAttr(f'{COG}.{a}', time=1), cmds.getAttr(f'{COG}.{a}', time=10),
+                    cmds.listConnections(f'{COG}.{a}', s=False, d=True, p=True))
+                if cmds.attributeQuery(a, n=COG, ex=True) else None for a in foreign}
+
+    def has(attr):
+        return cmds.attributeQuery(attr, n=COG, ex=True)
+
+    with rt_fixture.isolated_constants():
+        _scene(('A_tail', 'B_tail', 'C_tail'), main_controller=True, effects=ALL_EFFECTS)
+        for attr in foreign:
+            if attr == 'hand_override':
+                # What an autorigger's own switch would look like
+                cmds.addAttr(COG, ln=attr, at='enum', en='Off:On', k=True)
+            else:
+                cmds.addAttr(COG, ln=attr, at='double', k=True)
+            cmds.setKeyframe(COG, attribute=attr, t=1, v=0)
+            cmds.setKeyframe(COG, attribute=attr, t=10, v=1)
+            loc = cmds.spaceLocator(n=f'{attr}_reader')[0]
+            cmds.connectAttr(f'{COG}.{attr}', f'{loc}.translateX')
+        want = held()
+        cmds.addAttr(COG, ln='all_ikfk', at='long', k=True)
+        cmds.addAttr(COG, ln='B_tail_ikfk_resolved', at='long')
+
+        rt_constants.EFFECTS['wave'] = False
+        _build()
+        c('an option off: the foreign ones are untouched', held() == want, str(held()))
+        c('its dials go', not has('all_waveX') and not has('all_wave_speed'))
+        c('the other dials stay', has('all_noise') and has('all_twist'))
+        c("and an older build's go", not has('all_ikfk') and not has('B_tail_ikfk_resolved'))
+
+        cmds.delete(cmds.ls('*C_tail*'))
+        rt_constants.RIGPARTS = ['A_tail', 'B_tail']
+        c('a part deleted by hand leaves its flag', has('C_tail_override')
+          and 'C_tail' not in rt_cache.built_parts())
+        _build()
+        c('the next build takes it', not has('C_tail_override'))
+        c('and leaves the foreign ones', held() == want, str(held()))
+
+        rt_constants.MAIN_CONTROLLER = False
+        _build()
+        left = [a for a in cmds.listAttr(COG, ud=True) if a not in foreign
+                and (a.startswith('all_') or a.endswith('_override'))]
+        c('Main Controller off: every dial and flag goes', not left, str(left))
+        c('and the foreign ones stay', held() == want, str(held()))
+
+        rt_constants.MAIN_CONTROLLER = True
+        _build()
+        c('back on: the foreign ones stay', held() == want, str(held()))
+        # Something else under the cog, so that a removal keeps the cog
+        cmds.parent(cmds.spaceLocator(n='hand_ctrl')[0], COG)
+        rt_cleanup.remove_rig()
+        c('Remove Rig keeps a cog that other rigging uses', cmds.objExists(COG))
+        left = [a for a in cmds.listAttr(COG, ud=True) or [] if a not in foreign]
+        c("and takes all of Rig Tail's off it", not left, str(left))
+        c('and leaves the foreign ones', held() == want, str(held()))
+    return c.ok()
+
+
 def test_remove_part(force=False):
     '''Remove named parts, with others left and as the last.'''
     c = Checks('REMOVE NAMED PARTS')
@@ -704,7 +776,8 @@ def run_all(force=False):
     rt_fixture.guard_unsaved(force)
     results = {t.__name__: t(force=True) for t in (
         test_build_leaves_standing, test_build_leaves_driven_keys,
-        test_build_leaves_driven_channels, test_remove_part,
+        test_build_leaves_driven_channels,
+        test_cog_leaves_foreign_attributes, test_remove_part,
         test_remove_rig_scope, test_no_leftovers, test_fresh_session,
         test_overlapping_names, test_rescue, test_other_rigging)}
     print('\n=== REMOVAL TEST SUMMARY ===')
