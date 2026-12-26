@@ -10,7 +10,7 @@ USING IT
         import rig_tail_layout_test as t
         t.run_all()
 
-    Every test opens a NEW SCENE and builds its own rig. A rebuild that
+    Every test opens a new scene and builds its own rig. A rebuild that
     changes options, adds a tail or moves one has to end with the attributes
     in the order that a new rig would have, with their values, keys and
     connections.
@@ -83,7 +83,7 @@ def order_diff(want, got):
 
 
 class RelayLog:
-    """Record what each rig_tail_layout.relay call laid down."""
+    """Record what each rig_tail_layout.relay call made again."""
     def __enter__(self):
         import rig_tail_layout as rt_layout
         self.module, self.calls = rt_layout, []
@@ -132,8 +132,8 @@ def test_option_toggles(force=False):
         fresh_plain = orders()
         base = rigs['L_tail'].basectrl
 
-        # Keys the re-lay has to carry: a dial on a base control, and a
-        # tail's mode switch on the cog
+        # Keys that making the attributes again has to keep: a dial on a
+        # base control, and a tail's mode switch on the cog
         for t, v in ((1, 0.0), (10, 40.0)):
             cmds.setKeyframe(base, attribute='twist', t=t, v=v)
         for t, v in ((1, 3), (10, 1)):
@@ -269,7 +269,7 @@ def test_space_place(force=False):
 # ROSTER ORDER =========================================================
 
 def _switches():
-    '''The tails the cog lists, leaving out the stand-in for another rig's switch.'''
+    '''The tails the cog lists, without the switch added for another rig.'''
     return [p for p in rt_cache.scene_order() if p != 'L_limb']
 
 

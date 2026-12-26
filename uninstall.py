@@ -14,6 +14,9 @@ USING IT
     from, is left for you to delete.
 
     Requires Maya 2024 to 2027.
+
+Functions:
+    onMayaDroppedPythonFile: uninstall, when Maya runs the dropped file
 '''
 
 import json

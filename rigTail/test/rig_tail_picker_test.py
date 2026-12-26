@@ -13,13 +13,14 @@ USING IT
         rt_picker_test.run_all()
         rt_picker_test.snapshot('C:/temp/picker.png')   # a picture of it
 
-    Without the Maya window, call main and don't start maya.standalone
-    first. main makes a Qt application that can hold windows, then starts
-    Maya:
+    Without the Maya window, run them with the suite script, from the repo
+    folder. It calls main, which makes a Qt application that can hold
+    windows and then starts Maya, so a script of your own calls main too
+    and doesn't start maya.standalone first:
 
-        mayapy -c "import rig_tail_picker_test as t; t.main()"
+        rigTail/test/run_suite.ps1 -Version 2024 -Tests picker -Out <folder>
 
-    Every test opens a NEW SCENE and builds its own rig. What the functions
+    Every test opens a new scene and builds its own rig. What the functions
     behind the buttons do is tested in their own test modules.
 
 Functions:
@@ -92,7 +93,7 @@ def _app():
 
 
 def _maya_look(app):
-    '''Fusion in Maya's dark greys, so a headless snapshot looks like Maya.'''
+    '''Fusion in Maya's dark grays, so a headless snapshot looks like Maya.'''
     from rig_tail_qt import QtGui
     app.setStyle('Fusion')
     palette = QtGui.QPalette()
@@ -312,7 +313,7 @@ def test_rig_row(force=False):
     '''
     Root and Cog select like the other buttons, with and without a tail
     picked, and stay out of the toggles and the Pose buttons. A missing one
-    is greyed out, and one deleted since the last check gives a message.
+    is grayed out, and one deleted since the last check gives a message.
     '''
     c = _Checks('RIG ROW')
     with rt_fixture.isolated_constants():
@@ -333,7 +334,7 @@ def test_rig_row(force=False):
         picker.rig_label.click()
         c.check('the name of the row picks both', _same(cmds.ls(sl=True), [root, cog]))
 
-        # _clicked reads the keyboard, so answer for it
+        # _clicked reads the keyboard, so give it the modifier keys
         import rig_tail_picker as rt_picker
         from rig_tail_qt import QtCore
         held = rt_picker.QtWidgets.QApplication.keyboardModifiers

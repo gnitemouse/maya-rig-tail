@@ -12,10 +12,12 @@ USING IT
         import rig_tail_ui_sync_test as t
         t.run_all()
 
-    Without the Maya window, call main and don't start maya.standalone
-    first:
+    Without the Maya window, run them with the suite script, from the repo
+    folder. It calls main, which makes a Qt application and then starts
+    Maya, so a script of your own calls main too and doesn't start
+    maya.standalone first:
 
-        mayapy -c "import rig_tail_ui_sync_test as t; t.main()"
+        rigTail/test/run_suite.ps1 -Version 2024 -Tests ui_sync -Out <folder>
 
     Every test puts the settings back and closes its windows.
 
@@ -68,7 +70,7 @@ FIELDS = ('ROOT', 'BUILD_FK', 'BUILD_IK', 'INDIV_FK', 'BIND_GEOMETRY',
 
 class _Session(object):
     '''
-    Context for one test: silences the message boxes, answers the save
+    Context for one test: silences the message boxes, fills in the save
     dialog with a temp file, and on exit closes every window and restores
     the settings and patched functions.
     '''
@@ -146,7 +148,7 @@ def _windows():
 
 
 def test_load_reaches_other(verbose=True):
-    '''A config loaded in one window reaches the other window's fields.'''
+    '''A config loaded in one window shows in the other window's fields.'''
     t = _Checks('LOAD REACHES THE OTHER WINDOW')
     with _Session() as s:
         builder, setup = _windows()
@@ -240,7 +242,7 @@ def test_rigparts_refresh(verbose=True):
 
     def editor(parts):
         class Editor(object):
-            '''Stands in for the modal editor: OK with these parts.'''
+            '''Takes the place of the modal editor: OK with these parts.'''
             def __init__(self, *a, **k):
                 pass
 
@@ -274,7 +276,7 @@ def test_rigparts_refresh(verbose=True):
 def test_rigparts_editor(verbose=True):
     '''
     The Rig Parts editor: one list in roster order, unticked parts excluded
-    in place, Add beside its neighbours, Remove of a built part asks.
+    in place, Add beside its neighbors, Remove of a built part asks.
     '''
     t = _Checks('RIG PARTS EDITOR')
     import maya.cmds as cmds
@@ -337,7 +339,7 @@ def test_rigparts_editor(verbose=True):
             for part in ('A_t', 'X_t', 'B_t'):
                 cmds.addAttr(cog, ln=f'{part}_ikfk', at='enum', en='a:b', k=True)
             add(ed, 'X_t')
-            # Right after A_t, its neighbour above on the cog
+            # Right after A_t, its neighbor above on the cog
             t.check("Add puts a part back in its slot on the cog",
                     names(ed) == ['A_t', 'X_t', 'N_t', 'B_t'], str(names(ed)))
 

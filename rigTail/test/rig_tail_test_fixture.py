@@ -11,7 +11,7 @@ USING IT
             rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'))
             rig = rigs['L_tail']            # a rig_tail_meta.RigPart
 
-    build_fixture OPENS A NEW SCENE. If the open scene in Maya has unsaved
+    build_fixture opens a new scene. If the open scene in Maya has unsaved
     changes, it stops, unless you pass force=True.
 
     A build writes to rig_tail_constants. isolated_constants puts the
@@ -44,8 +44,8 @@ import rig_tail_meta as rt_meta
 
 FIXTURE_ROOT = 'fixture'
 
-# Settings the fixture overrides. Saved and restored by value; the dicts and
-# lists among them are deep-copied so an in-place edit cannot leak through.
+# Settings the fixture sets. Saved and put back by value; the dicts and
+# lists among them are deep-copied, so an edit in place can't get through.
 SAVED_CONSTANTS = (
     'RIGPARTS', 'RIGPARTS_EXCLUDE', 'ROOT', 'BUILD_FK', 'BUILD_IK',
     'INDIV_FK', 'MAIN_CONTROLLER', 'SPACES_EXTRA', 'BIND_GEOMETRY', 'KEEP_WEIGHTS',
@@ -84,9 +84,9 @@ def guard_unsaved(force=False):
 def _chain_points(n, side, length=20.0):
     '''
     Joint positions for one tail: a curve rising then dipping in YZ, with
-    an X offset per side so an L/R pair stands apart as mirror images.
-    Bones shorten toward the tip, as most tails do, so uniform-length bugs
-    have something to show up against.
+    an X offset per side, so an L/R pair sits apart as mirror images.
+    Bones shorten toward the tip, as most tails do, so a bug that assumes
+    bones of one length has something to show up against.
     '''
     weights = [1.0 - 0.5 * i / max(n - 2, 1) for i in range(n - 1)]
     total = sum(weights)
@@ -124,7 +124,8 @@ def build_fixture(parts=('C_tail',), joints=12, indiv_fk=True,
     the build writes the values it is given into rig_tail_constants.
 
     Arguments
-        parts (tuple): Rig part names to build, e.g. ('L_tail', 'R_tail')
+        parts (tuple): Rig part names to build, for example
+            ('L_tail', 'R_tail')
         joints (int): Joints per chain, the _ee_ end joint included
         indiv_fk (bool): Build the per-joint FK controls
         num_ctrl_ik (int): NUM_CTRL_IK
@@ -170,9 +171,9 @@ def build_fixture(parts=('C_tail',), joints=12, indiv_fk=True,
 
 def evaluate():
     '''
-    Make the scene evaluate. Queries pull values on their own, but a time
-    change is what every other rig tail test uses, and it is the one that
-    also settles expressions and the IK solver.
+    Make the scene evaluate. Queries pull values by themselves, but a time
+    change is what every other Rig Tail test uses, and it is the one that
+    also evaluates expressions and the IK solver.
     '''
     t = cmds.currentTime(q=True)
     cmds.currentTime(t + 1, e=True)

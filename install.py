@@ -23,6 +23,9 @@ WHAT IT DOES
     The tests in rigTail/test are never copied. They can be used only with
     Current (this folder).
 
+Functions:
+    onMayaDroppedPythonFile: install, when Maya runs the dropped file
+
 ADDING TO IT
 
     A new module is copied with every install. If only one button needs it,
@@ -105,7 +108,7 @@ OVERLAY_TEXT_COLOR = (1.0, 1.0, 1.0)
 # Scripts that only some buttons need. A script that isn't in this table is
 # always installed.
 #
-# rig_tail_setup.py is under BOTH Setup and Chain, since Chain's orient
+# rig_tail_setup.py is under both Setup and Chain, since Chain's orient
 # option calls it (rig_tail_chain_build._orient_chain).
 #
 # The Picker has only its window here. The modules behind it (meta,
@@ -227,11 +230,11 @@ import rig_tail_picker as rt_picker
 rt_picker.show_ui()
 '''
 
-# Reload: loads/reloads the modules and runs commands rather than opening
-# a UI. It force-reimports every module for a clean slate and keeps
-# handles bound for interactive use in the Script Editor. Commented lines
-# lay out the full workflow -- setup, build and test -- so the user can
-# uncomment the call they want.
+# Reload: loads or reloads the modules and runs commands rather than
+# opening a window. It imports every module again from disk, and binds
+# their aliases for use in the Script Editor. Commented lines list the
+# whole workflow, setup, build and test, so the user can uncomment the
+# call they want.
 #
 # Assembled per install by _reload_command(), because a selective install
 # can leave the Chain or Setup modules off disk: importing them
@@ -403,7 +406,7 @@ def _install_filter(selection):
     '''Return a predicate deciding which module files to install.
 
     It takes a path relative to the module folder ('scripts/rig_tail.py',
-    'icons/octopus_white.png') and answers whether this selection wants it.
+    'icons/octopus_white.png') and returns whether this selection wants it.
 
     '''
     scripts = set()
@@ -497,11 +500,11 @@ def _copy_tree(src, dst, keep):
 
 
 def _prune_stale(src, dst, keep):
-    '''Remove destination files this install no longer covers.
+    '''Remove destination files this install doesn't cover.
 
-    That means files dropped from the source AND files belonging to a shelf
-    button left unticked this time, so re-installing with fewer buttons
-    clears what they owned instead of orphaning it.
+    That means files that aren't in the source, and files of a shelf button
+    left unticked this time, so installing again with fewer buttons removes
+    their files instead of leaving them behind.
     '''
     for dirpath, dirnames, filenames in os.walk(dst):
         if os.path.basename(dirpath) == '__pycache__':
@@ -524,7 +527,7 @@ def _choose_destination(src_dir, modules_dir):
     '''Ask where to install and which shelf buttons to add.
 
     Returns (folder to hold rigTail/, selection), where selection maps each
-    component to a bool. Returns (None, None) if the user cancelled.
+    component to a bool. Returns (None, None) if the user canceled.
 
     '''
     default_label = 'Default (maya/modules)'
@@ -636,10 +639,10 @@ def _install_module(src_dir, dest_parent, selection):
             'in.'.format(MODULE_NAME, src_dir))
 
     dst_module = os.path.join(dest_parent, MODULE_NAME)
-    # Running in place: the source folder IS the install, so return before
+    # Running in place: the source folder is the install, so return before
     # any copy or prune. This is what keeps a git checkout intact when the
-    # user installs fewer buttons than the repo holds -- selection then
-    # only decides which shelf buttons get made, never which files survive.
+    # user installs fewer buttons than the repo has. The selection then
+    # only decides which shelf buttons get made, never which files stay.
     # Do not move filtering above this check.
     if _same_path(src_module, dst_module):
         return src_module, False
@@ -691,9 +694,9 @@ def _write_manifest(modules_dir, module_dir, tool_dir, copied, selection,
                     test_dir=None):
     '''Write the install record used by uninstall.py.
 
-    'buttons' records what was ticked. The uninstaller does not need it --
-    it sweeps every Rig Tail label off the shelves by name -- but it makes
-    one install diffable against the next.
+    'buttons' records what was ticked. The uninstaller doesn't need it,
+    since it removes every Rig Tail button from the shelves by its label,
+    but it lets one install be compared with the next.
 
     '''
     manifest_path = os.path.join(modules_dir, MANIFEST_FILE)

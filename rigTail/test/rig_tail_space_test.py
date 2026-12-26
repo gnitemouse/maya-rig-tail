@@ -10,13 +10,23 @@ USING IT
         import rig_tail_space_test as rt_space_test
         rt_space_test.run_all()
 
-    Every test opens a NEW SCENE and builds its own rig. Without the Maya
-    window:
+    Every test but test_reader_containment opens a new scene and builds
+    its own rig. Without the Maya window, run the space tests with the
+    suite script, from the repo folder:
 
-        mayapy -c "import rig_tail_space_test as t; t.run_all()"
+        rigTail/test/run_suite.ps1 -Version 2024 -Tests space -Out <folder>
 
-    The tests hold positions to POS_TOL and orientations to ROT_TOL. A Float
-    control can't turn, so only its position is checked.
+    Each test_* function runs alone too, and returns True when every check
+    passed. The tests hold positions to POS_TOL and orientations to
+    ROT_TOL. A Float control's rotation is locked, so only its position is
+    checked.
+
+ADDING TO IT
+
+    A new space control needs its spaces in a list at the top, and an
+    entry in _ctrls and _mode_for. A new space needs a FOLLOWS entry. If
+    it follows a node that _movers doesn't have, add the node there, and
+    to ROW_MOVERS if only one space control follows it.
 
 Functions:
     run_all: every test, with a summary
@@ -90,7 +100,7 @@ class _Checks(object):
 
 
 def _space():
-    '''The module under test, or None while it does not exist.'''
+    '''The module under test, or None if it doesn't import.'''
     try:
         import rig_tail_space
         return rig_tail_space
@@ -113,6 +123,9 @@ def _mode_for(name):
 
 
 def _movers(rig):
+    '''
+    {name: node} for what a space can follow. The root is the cog's parent.
+    '''
     return {'root': cmds.ls(rig.cog, long=True)[0].split('|')[-2],
             'cog': rig.cog, 'base': rig.basectrl,
             'mid_rot': rig.spline_ctrls[5], 'ik_before': rig.ik_ctrls[-2]}
@@ -151,7 +164,7 @@ def _joints_err(rig, before):
 
 
 def _move_movers(rig, seed):
-    '''Root, cog and base each moved and turned, at random.'''
+    '''Move and turn the root, cog and base by random amounts.'''
     rng = random.Random(seed)
     for name, node in _movers(rig).items():
         if name in ROW_MOVERS:
@@ -161,7 +174,7 @@ def _move_movers(rig, seed):
 
 
 def _jitter(rig, seed):
-    '''Every IK-family control moved a little, so nothing sits at rest.'''
+    '''Nudge every free channel of the IK-family controls, so none rests.'''
     rng = random.Random(seed)
     for ctrl in rig.spline_ctrls + rig.ik_ctrls + rig.float_ctrls:
         for attr in ('translateX', 'translateY', 'translateZ'):
@@ -217,7 +230,7 @@ def test_spaces_built(force=False):
 
 
 def _no_space_attr_reads_empty(rig):
-    '''A manifest without the spaceCtrls attribute answers [].'''
+    '''True if a manifest without the spaceCtrls attribute lists nothing.'''
     cmds.deleteAttr(f'{rig.node}.spaceCtrls')
     try:
         return rig.space_ctrls == []
@@ -611,9 +624,10 @@ def test_driven(force=False):
 
 def test_targets(force=False):
     '''
-    switch_space acts on the space controls a target names: a selected
-    space control, every space control of a tail named whole, and nothing
-    for a control without a switch. A space a control lacks is refused.
+    switch_space acts on the space controls in a target: a selected space
+    control, every space control of a tail given whole, and nothing for a
+    control without a switch. A space a control lacks raises ValueError.
+    A space given by index works too.
     '''
     c = _Checks('TARGETS')
     rt_space = _space()
@@ -646,9 +660,9 @@ def test_targets(force=False):
 
 def test_extra_space(force=False):
     '''
-    A node named in SPACES_EXTRA becomes a space of every space control
-    on the next build, a light rebuild included, and the control follows
-    it there.
+    A node in SPACES_EXTRA becomes a space at the next build, a light
+    rebuild included, and a node that isn't in the scene is left out. A
+    control in that space follows the node and ignores the cog.
     '''
     c = _Checks('EXTRA SPACE')
     rt_space = _space()
@@ -691,8 +705,9 @@ def test_rebuild_keeps(force=False):
         rig = _single(force)
         base = rig.basectrl
 
-        # The multMatrix nodes hold the offsets; the choice is remade with
-        # the group, whose offsetParentMatrix every build resets
+        # Compare the multMatrix nodes, which hold the offsets. A light
+        # rebuild deletes the choice node with the other utility nodes and
+        # makes it again, so its node changes
         def switch_nodes():
             return sorted(cmds.ls(cmds.ls(f'{base}_space_*_multMatrix'), uuid=True))
 
@@ -798,8 +813,8 @@ def test_referenced(force=False):
 def test_reader_containment():
     '''
     The runtime half runs in an animator's session: at module level and in
-    every function but the build half's, rig_tail_space imports Maya, the
-    standard library, rig_tail_meta and rig_tail_matchpose only.
+    every function not listed in BUILD_FUNCTIONS, rig_tail_space imports
+    only Maya, the standard library, rig_tail_meta and rig_tail_matchpose.
     '''
     c = _Checks('READER CONTAINMENT')
     rt_space = _space()
@@ -830,12 +845,13 @@ def test_reader_containment():
 
 def run_all(force=False):
     '''
-    Run every test. Each opens a new scene.
+    Run every test and print a summary. Every test but
+    test_reader_containment opens a new scene.
 
     Arguments
         force (bool): Discard unsaved changes in the open scene. Off, a
-            GUI session with unsaved changes is refused before anything
-            runs; a headless mayapy session always proceeds.
+            GUI session with unsaved changes raises RuntimeError before
+            anything runs. A headless mayapy session always goes on.
 
     Return
         bool: True when every test passed

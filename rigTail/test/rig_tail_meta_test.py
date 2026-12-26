@@ -10,10 +10,11 @@ USING IT
         import rig_tail_meta_test as rt_meta_test
         rt_meta_test.run_all()
 
-    Every test opens a NEW SCENE and builds its own rig. The settings are
-    put back afterwards. Without the Maya window:
+    Every test opens a new scene and builds its own rig. The settings are
+    put back afterwards. Without the Maya window, run them with the suite
+    script, from the repo folder:
 
-        mayapy -c "import rig_tail_meta_test as t; t.run_all()"
+        rigTail/test/run_suite.ps1 -Version 2024 -Tests meta -Out <folder>
 
 Functions:
     run_all: every test, with a summary
@@ -126,7 +127,7 @@ def test_manifest_contents(force=False):
 def test_rebuild_refresh(force=False):
     '''
     A rebuild over an unchanged rig keeps the manifest node (and whatever
-    another tool hung on it), while a control count change lists exactly
+    another tool connected to it), while a control count change lists exactly
     the new controls, with none of the old count's left over.
     '''
     import rig_tail as rt
@@ -559,7 +560,7 @@ def test_reference_isolation(force=False):
     two characters referencing the same rig file get two working rigs.
 
     A node created with cmds.createNode(shared=True) is written to the file
-    as shared, and Maya loads shared nodes into the ROOT namespace whatever
+    as shared, and Maya loads shared nodes into the root namespace whatever
     namespace the reference was given. The first reference then owns them
     and the second wires its joints into the first one's network.
     '''
@@ -580,8 +581,8 @@ def test_reference_isolation(force=False):
                 f'{len(leaked)} leaked, e.g. {leaked[:3]}')
         before = set(cmds.ls())
         cmds.file(path, reference=True, namespace='crowd')
-        # Driven is not enough: with shared nodes the second character's
-        # joints ARE driven - by the first character's network, so its tail
+        # Driven isn't enough: with shared nodes the second character's
+        # joints are driven, by the first character's network, so its tail
         # copies the other one's pose
         crowd = rt_meta.find_rig('C_tail', 'crowd')
         foreign = []
@@ -605,9 +606,9 @@ def test_reference_isolation(force=False):
 def test_shared_node_migration(force=False):
     '''
     A rig built while the build still made shared nodes loses them on its
-    next rebuild. The flag cannot be cleared, and a light rebuild reuses
-    nodes by name, so without the cleanup's check an old rig would carry
-    them through every rebuild and stay unreferenceable twice.
+    next rebuild. The flag can't be cleared, and a light rebuild uses the
+    nodes by name, so without the cleanup's check an old rig would keep
+    them through every rebuild and could never be referenced twice.
 
     The old build is reproduced by putting the shared flag back into
     rt_maya.create_node for the first build only.

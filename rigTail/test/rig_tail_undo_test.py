@@ -11,7 +11,7 @@ USING IT
         rt_undo_test.run_all()     # in Maya
         rt_undo_test.main()        # with mayapy, without the Maya window
 
-    Every test opens a NEW SCENE, presses the window's own button, undoes
+    Every test opens a new scene, presses the window's own button, undoes
     once, and compares the scene with an export from before the click.
     Counting undo steps isn't enough. A build can be one step and its undo
     can still stop partway.
@@ -132,7 +132,7 @@ def _scene(s, parts=PARTS, skinned=False):
 
 
 def _session():
-    '''A window session whose question boxes answer Yes.'''
+    '''A window session whose question boxes click Yes.'''
     s = rt_ui_sync_test._Session()
 
     class Session(object):

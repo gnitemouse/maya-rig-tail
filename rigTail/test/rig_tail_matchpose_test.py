@@ -11,9 +11,10 @@ USING IT
         rt_matchpose_test.run_all()              # builds its own rigs
         rt_matchpose_test.test_undo(rig)         # one test, on a RigPart
 
-    run_all opens a NEW SCENE. Without the Maya window:
+    run_all opens a new scene. Without the Maya window, run the tests with
+    the suite script, from the repo folder:
 
-        mayapy -c "import rig_tail_matchpose_test as t; t.run_all()"
+        rigTail/test/run_suite.ps1 -Version 2024 -Tests matchpose -Out <folder>
 
 WHAT IS EXACT
 
@@ -93,8 +94,8 @@ ROT_TOL = 0.01
 SCALE_TOL = 1e-4
 CTRL_TOL = 1e-4
 
-# Raw-switch disagreement at rest that still reads as no pop: a tenth of a
-# millimetre and half a degree, in a centimetre scene
+# How far the modes may disagree at rest on a raw switch and still show no
+# pop: a tenth of a millimeter and half a degree, in a centimeter scene
 REST_POS = 1e-2
 REST_ROT = 0.5
 
@@ -136,8 +137,8 @@ VAR_FK_LENGTH = 1e-3
 LENGTH_STRETCHES = (1.08, 0.94)
 
 # test_long_tail: a tail as long as the squid's, the variable FK poses it
-# must find again (each control's rotation; the running sums reach 360
-# degrees) and the Float arcs it must hold the shape of, in half turns.
+# must find again (each control's rotation; the running sums add up to
+# 360 degrees) and the Float arcs it must hold the shape of, in half turns.
 # Budgets as above; the large poses are found exactly. A stretched arc
 # keeps its bend (0.01 degrees) but not all its twist (7 to 17 degrees):
 # the spline twists a curled tail in a way three falloffs cannot share
@@ -340,8 +341,8 @@ def _pose(rig, src, dst, seed):
 
 def test_pose_sensitivity(rig, seeds=SEEDS):
     '''
-    Every pose the exact suite uses moves the joints well past tolerance
-    when switched WITHOUT matching. Without this a missing matcher could
+    Every pose the exact tests use moves the joints well past tolerance
+    when switched without matching. Without this a missing matcher could
     pass on poses too small to show a pop.
     '''
     print(f'\n=== POSE SENSITIVITY: {rig.rigname} ===')
@@ -430,9 +431,10 @@ def test_exact_directions(rig, seeds=SEEDS):
 
 
 # FITTED DIRECTIONS ====================================================
-# FK into the IK family. Ten freely bent joints cannot all lie on a curve
-# shaped by five points, so these are held to a budget (FIT_BUDGET), not
-# to tolerance, and must always land closer than a raw switch. Rotation is
+# FK into the IK family. Ten freely bent joints can't all lie on a curve
+# shaped by the fixture's five IK controls, so these are held to a budget
+# (FIT_BUDGET), not to tolerance, and must always land closer than a raw
+# switch. Rotation is
 # split into bend and twist: the curve's tangent bounds the one, and the
 # two up-vectors, which twist the spline linearly, bound the other.
 
@@ -473,7 +475,7 @@ def pose_fk(rig, seed, smooth=True):
     A random FK pose. Smooth: the base control and the variable FK
     controls, whose falloff bends the tail as a curve, the way a tail is
     posed. Noisy: every Indiv FK joint turned on its own as well, a kink
-    per joint that no five-point curve can follow.
+    per joint that no curve through the IK controls can follow.
     '''
     rng = random.Random(seed)
     seg = _segment(rig)
@@ -566,7 +568,7 @@ def test_variable_fk(seeds=FIT_SEEDS):
                     starting layout other than the animator's.
 
     Each is run with the layout kept (rotation only, the default) and
-    with fit_layout, which may slide the controls and widen their reach.
+    with fit_layout, which may slide the controls and change their falloff.
     Every case must also leave the FK chain the length of the pose, and fit
     on the Python model of the chain rather than falling back to the rig.
     '''
@@ -677,15 +679,15 @@ def test_long_tail(joints=LONG_TAIL_JOINTS):
     tip furthest and a fit scored on joint positions alone settles on a
     wrong branch: controls at hundreds of degrees and the tip flipped.
 
-        large      FK poses whose running sums reach 360 degrees, which
+        large      FK poses whose running sums add up to 360 degrees, which
                    variable FK can hold, so the fit must find them again.
                    No other mode reproduces an FK pose exactly, so the
                    captured pose is handed to the fit itself.
         stretched  a Float pose curled into an arc, its bones stretched
                    and squashed. The matcher gives FK the arc's length,
-                   but FK stretches every bone alike, so no FK pose
-                   reaches the joints exactly: the position budget is
-                   looser than the shape's.
+                   but FK stretches every bone alike, so no FK pose puts
+                   the joints exactly there: the position budget is looser
+                   than the shape's.
     '''
     matcher = _matcher()
     print(f'\n=== LONG TAIL ({joints} joints) ===')

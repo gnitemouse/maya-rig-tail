@@ -10,10 +10,11 @@ USING IT
         import rig_tail_pose_test as rt_pose_test
         rt_pose_test.run_all()
 
-    Every test opens a NEW SCENE and builds its own rig. The settings are
-    put back afterwards. Without the Maya window:
+    Every test opens a new scene and builds its own rig. The settings are
+    put back afterwards. Without the Maya window, run them with the suite
+    script, from the repo folder:
 
-        mayapy -c "import rig_tail_pose_test as t; t.run_all()"
+        rigTail/test/run_suite.ps1 -Version 2024 -Tests pose -Out <folder>
 
     A mirrored pose is checked on the joints, not on the control values. The
     target's BN joints have to be the mirror image of the source's, in every
@@ -146,7 +147,7 @@ def frames(rig):
 
 def mirror_error(src, dst, space=None):
     '''
-    How far a tail's BN joints stand from another's reflected through the
+    How far a tail's BN joints are from another's, reflected through the
     cog's YZ plane: worst position distance, and worst angle between a
     joint axis and its partner's reflected axis, either way round.
 
@@ -196,8 +197,8 @@ def _pair(force, **kwargs):
 
 def test_controls(force=False):
     '''
-    What a target names: a control itself, a tail (or a joint of one) every
-    control, a mode the controls of that mode, and the cog nothing.
+    What a target refers to: a control itself, a tail (or a joint of one)
+    every control, a mode the controls of that mode, and the cog nothing.
     '''
     c = _Checks('CONTROLS')
     with rt_fixture.isolated_constants():
@@ -258,9 +259,9 @@ def test_select(force=False):
 
 def test_reset(force=False):
     '''
-    Reset puts every control and dial at its default, so the joints stand
-    at rest again, and leaves the mode switch and the cog alone. A control
-    named alone is the only one reset. One undo brings the pose back.
+    Reset puts every control and dial at its default, so the joints are at
+    rest again, and leaves the mode switch and the cog alone. A control
+    given alone is the only one reset. One undo brings the pose back.
     '''
     c = _Checks('RESET')
     with rt_fixture.isolated_constants():
@@ -354,7 +355,7 @@ def test_reset_keys(force=False):
 # KEY ==================================================================
 
 def test_key(force=False):
-    '''key keys every channel of the controls named, and only those.'''
+    '''key keys every channel of the controls given, and only those.'''
     c = _Checks('KEY')
     with rt_fixture.isolated_constants():
         rig = rt_fixture.build_fixture(('C_tail',), force=force)['C_tail']
@@ -386,8 +387,8 @@ def test_key(force=False):
 def test_mirror(force=False):
     '''
     In every mode, with the cog moved and turned: mirroring the L tail
-    stands the R tail's joints as the L tail's mirror image, and leaves
-    the L tail as it was.
+    puts the R tail's joints in the L tail's mirror image, and leaves the
+    L tail as it was.
     '''
     c = _Checks('MIRROR')
     with rt_fixture.isolated_constants():
@@ -757,7 +758,7 @@ def _same_frames(a, b):
 
 def test_mirror_refused(force=False):
     '''
-    A center tail has no partner: nothing is written. Naming both sides
+    A center tail has no partner: nothing is written. Giving both sides
     without flip leaves no side to copy from: refused, nothing written.
     '''
     c = _Checks('MIRROR REFUSED')

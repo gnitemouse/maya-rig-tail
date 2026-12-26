@@ -10,7 +10,7 @@ USING IT
         import rig_tail_removal_test as t
         t.run_all()
 
-    Every test opens a NEW SCENE and builds its own rig, with the chains
+    Every test opens a new scene and builds its own rig, with the chains
     under a skeleton group as Tail Setup leaves them.
 
 Functions:
@@ -163,7 +163,7 @@ def _new_nodes(before):
 
 def _state(part):
     '''
-    Every node carrying a part's name by UUID, with the plugs driving it:
+    Every node with a part's name, by UUID, with the plugs driving it:
     what a build that leaves the part alone must not change.
     '''
     state = {}
@@ -176,7 +176,7 @@ def _state(part):
 
 
 def _lost(before, after):
-    '''Nodes gone and inputs changed between two _state answers.'''
+    '''Nodes gone and inputs changed between two _state results.'''
     gone = [node for uid, (node, _) in before.items() if uid not in after]
     cut = [(node, set(conns) - set(after[uid][1]))
            for uid, (node, conns) in before.items()

@@ -16,7 +16,7 @@ USING IT
     imports Joint Chain Builder.
 
     The scene tests build and re-space real chains in the way the window
-    does. RELOAD THE SCENE afterwards. They use DEFAULT_CHAIN, a chain of
+    does. Open the scene again afterwards. They use DEFAULT_CHAIN, a chain of
     the sample squid scene. Pass a rig part, or any joint of a chain, to use
     another one.
 
@@ -114,9 +114,9 @@ def _chain_length(positions):
 def _smooth_chain(n, bunch=2.0):
     """A tail-like chain: a smooth curve, unevenly spaced along itself.
 
-    Random noise turns ~90-180 degrees between segments, which no real
-    skeleton does. Shape-stability claims are about a chain like this:
-    curved, with a path well-defined enough to survive resampling.
+    Random noise turns about 90 to 180 degrees between segments, which no
+    real skeleton does. The claims about keeping the shape are about a chain
+    like this: curved, with a path clear enough to keep through a resample.
     """
     pts = []
     for i in range(n):
@@ -220,9 +220,9 @@ def test_invert_symmetry():
 def test_taper_direction():
     """Power and Ratio both taper base -> tip; Invert reverses every mode.
 
-    The UI promises this in words, and it is one sign flip from being
-    silently wrong: t**k tapers the opposite way to t**(1/k), and both
-    look plausible in a screenshot.
+    The window says this in words, and one sign flip would make it wrong
+    without a warning: t**k tapers the opposite way to t**(1/k), and both
+    look right in a screenshot.
     """
     ok = True
     for n in (5, 9, 20):
@@ -340,17 +340,19 @@ def test_keep_preserves_distribution():
 def test_resample_noop():
     """Re-spacing at unchanged count does not drift.
 
-    The exactness claim the anti-drift argument rests on - and NOT 'n == N
-    returns the input': Uniform on a non-uniform chain must genuinely
-    redistribute it. Three promises:
+    The exact result that the rest of the drift argument depends on. It
+    isn't 'n == N returns the input': Uniform on an uneven chain must
+    really respace it. Three claims:
 
-      Keep at n == N is EXACT at any count, since PCHIP and Catmull-Rom
-        both interpolate at their knots. It is also the default mode, so
-        the first click on a freshly selected chain never touches it.
-      The analytic modes are idempotent to within a hair of the chain
-        length once the count samples the shape. At tiny counts the
-        reconstruction itself is the loss, and that error falls with count.
-      Everything contracts (below), so repeated clicks settle.
+      Keep at n == N is exact at any count, since PCHIP and Catmull-Rom
+        both pass through their knots. It is also the default mode, so the
+        first click on a chain that was just selected never moves it.
+      The formula modes give the same result again, to within a hair of
+        the chain length, once the count samples the shape. At very low
+        counts rebuilding the curve is itself the loss, and that error
+        falls as the count rises.
+      Every mode moves the joints less on each pass (below), so repeated
+        clicks settle.
     """
     ok = True
     for n in (3, 5, 10, 21):
@@ -367,10 +369,10 @@ def test_resample_noop():
                 ok &= _verdict(f"n={n} keep exact at unchanged count",
                                d < POS_TOL, f"max err={d}")
             else:
-                # Bounds the shape-reconstruction error, not floating
-                # point: N samples reconstruct a curve to O(1/N^2), so the
-                # limit tightens with count rather than being one flat
-                # number that suits neither n=3 nor n=21.
+                # Limits the error of rebuilding the shape, not floating
+                # point: N samples rebuild a curve to O(1/N^2), so the limit
+                # gets tighter with the count rather than being one number
+                # that suits neither n=3 nor n=21.
                 limit = length * 0.5 / n ** 2
                 ok &= _verdict(f"n={n} {mode} idempotent to {limit:.4f}",
                                d < limit, f"max err={d}")
@@ -382,11 +384,11 @@ def test_resample_noop():
             for i in range(10))
     ok &= _verdict("straight uniform no-op", d < LEN_TOL, f"max err={d}")
 
-    # A chaotic zigzag is NOT a one-step fixed point: redistributing its
-    # points defines a visibly different curve, so the next pass lands
-    # somewhere new. What must hold even there is contraction (successive
-    # passes move less, never more), so a stuck artist clicking Build
-    # repeatedly settles instead of wandering off.
+    # A random zigzag doesn't stay put after one pass: respacing its points
+    # makes a visibly different curve, so the next pass lands somewhere
+    # new. What must hold even there is that each pass moves the joints
+    # less than the one before, never more, so an artist who clicks Build
+    # again and again sees the chain settle instead of wander.
     pts = _random_chain(10, seed=210)
     steps = [pts]
     for _ in range(4):
@@ -402,11 +404,11 @@ def test_resample_noop():
 
 
 def test_respace_same_count():
-    """Same-count re-spacing actually moves joints (no n == N short-circuit).
+    """Respacing at the same count moves the joints (no n == N shortcut).
 
     A bunched chain asked for Uniform at its own count must come out evenly
-    spaced. Returning the input unchanged here would leave three of the four
-    modes doing nothing at the count the UI defaults to.
+    spaced. Returning the input unchanged here would leave every mode but
+    Keep doing nothing at the count the window starts with.
     """
     # 9 joints crowded into the first fifth of a straight 8-unit span.
     pts = [[float(i) * 0.2, 0.0, 0.0] for i in range(8)] + [[8.0, 0.0, 0.0]]
@@ -419,8 +421,8 @@ def test_respace_same_count():
 
     positions, _ = rt_chain_spacing.resample(pts, n, "uniform")
     before, after = _spread(pts), _spread(positions)
-    # Bounded by the arclength table's inversion error, O(1/ARC_SAMPLES^2)
-    # ~= 0.4% of the chain, not by floating point: the table samples in
+    # Limited by the error of inverting the arclength table,
+    # O(1/ARC_SAMPLES^2), not by floating point: the table samples in
     # parameter and interpolates linearly between samples.
     total = 8.0
     ok = _verdict("uniform at n == N evens the spacing",
@@ -462,7 +464,7 @@ def test_param_defaults():
 
 def test_roundtrip_drift():
     """20->30->20 max deviation is bounded (not compounding)."""
-    # Straight line: the drift comes solely from the down-res pass.
+    # Straight line: the drift comes only from the pass to fewer joints.
     pts = [[float(i) * 0.5, 0.0, 0.0] for i in range(20)]
     mid, _ = rt_chain_spacing.resample(pts, 30, "uniform")
     back, _ = rt_chain_spacing.resample(mid, 20, "keep")
@@ -471,7 +473,8 @@ def test_roundtrip_drift():
     ok = _verdict("roundtrip 20->30->20 straight chain",
                   d < POS_TOL, f"max deviation={d}")
 
-    # Random chain: drift should still be bounded by one down-res pass.
+    # Random chain: the drift should still be no more than one pass to
+    # fewer joints gives.
     pts = _random_chain(20, seed=42)
     mid, _ = rt_chain_spacing.resample(pts, 30, "uniform")
     back, _ = rt_chain_spacing.resample(mid, 20, "keep")
@@ -527,7 +530,7 @@ def _resolve_root(name):
     """
     The chain root for a rig part name, or for the name of any joint in it.
 
-    The same lookups the UI's Joint Chain(s) box does: the naming template
+    The same lookups the window's Joint Chain(s) box does: the naming template
     turns a rig part into its root joint's name, otherwise the name is
     taken literally as a joint and walked up.
     """
@@ -588,8 +591,9 @@ def _name_diff(want, got):
     """
     How two name lists differ, in one line.
 
-    A tail is 30-odd joints, and printing both lists on every verdict
-    buries the run. The first difference is what tells you what happened.
+    A tail can have many joints, and printing both lists on every verdict
+    hides the rest of the run. The first difference tells you what
+    happened.
     """
     if want == got:
         return f'{len(got)} name(s) unchanged'
@@ -610,9 +614,10 @@ def _broken_parent(chain):
     """
     The first joint whose parent is not its predecessor, or None.
 
-    A rebuild can return a plausible-looking list while leaving a joint
-    parented to a node no longer above it, since a shrink re-parents
-    before deleting and a grow parents each new joint onto the previous.
+    A rebuild can return a list that looks right while leaving a joint
+    parented to a node that isn't above it any more, since a shrink
+    reparents before deleting and a grow parents each new joint under the
+    one before.
     """
     for i in range(1, len(chain)):
         parent = _parent_joint(chain[i])
@@ -643,9 +648,9 @@ def _restore(state, root=None):
     Put the chain back to its snapshot count and positions and forget the
     session original cache.
 
-    Best effort, NOT a substitute for reloading the scene: deleted joints
-    come back as fresh nodes and orientations are not restored. It exists
-    so one failing test does not leave the next measuring a wrong chain.
+    It doesn't replace opening the scene again: deleted joints come back as
+    new nodes and orientations aren't put back. It is there so one failing
+    test doesn't leave the next one measuring a wrong chain.
     """
     root = root or _resolve_root(state['names'][0]) or state['root']
     try:
@@ -681,7 +686,7 @@ def _scene_chain(test, rigname, minimum=4):
     """
     (root, BN joints) for a scene test, or None with a printed skip.
 
-    Scene tests need a chain long enough to grow AND shrink and still be a
+    Scene tests need a chain long enough to grow and shrink and still be a
     chain, so the count is checked once here instead of in each of them.
     """
     root = _resolve_root(rigname)
@@ -698,11 +703,11 @@ def _scene_chain(test, rigname, minimum=4):
 
 def _make_scratch_chain(junk, n=6, length=10.0):
     """
-    Build a throwaway straight chain, returning (root, joints).
+    Build a straight chain to delete afterwards, returning (root, joints).
 
-    test_guards arms its hazards - a skinCluster, a driver connection, a
-    branch child - on a chain the test owns, since doing that to real
-    joints would leave debris the moment something raised.
+    test_guards sets up what the guards refuse (a skinCluster, a driver
+    connection, a branch child) on a chain the test owns, since doing that
+    to real joints would leave nodes behind as soon as something raised.
 
     Every node joins the caller's junk list as it is made, so a raise
     halfway through still leaves something to delete.
@@ -729,27 +734,27 @@ def _delete_junk(nodes):
             print(f'  could not delete {node}: {exc}')
 
 
-# SCENE TESTS (MUTATING) ===============================================
+# SCENE TESTS (they change the scene) ===================================
 
 def test_rebuild_count(rigname=DEFAULT_CHAIN):
     """
     rebuild at a new count: how many joints, in what order, parented to
     what, and where the _ee_ ends up.
 
-    Grow, shrink and same-count in one pass, all resampled from the same
-    cached original. What has to hold for every one:
+    Grow, shrink and the same count in one pass, all resampled from the
+    same stored original. What has to hold for every one:
 
-      The chain IN THE SCENE - walked down from the root, not read off the
-        returned list - is exactly n joints in one parent-to-child line.
-        Checking only the return value would miss an orphaned joint.
-      Both ends of the TAIL sit where they always did: the root joint, and
-        the _ee_ when there is one, otherwise the last BN joint.
+      The chain in the scene, walked down from the root and not read from
+        the returned list, is exactly n joints in one parent-to-child line.
+        Checking only the return value would miss a joint left unparented.
+      Both ends of the tail are where they always were: the root joint,
+        and the _ee_ when there is one, otherwise the last BN joint.
       No two joints land on top of each other.
-      The _ee_ hangs off the NEW tip. Left at the old one it would hand
-        Setup a bogus final aim direction.
-      The last BN joint stops ONE SEGMENT short of the _ee_, and that gap
-        narrows as the count rises - the _ee_ is the end of the tail's
-        length, not a fixed-length stub behind the last joint.
+      The _ee_ sits under the new tip. Left at the old one it would give
+        Setup a wrong last aim direction.
+      The last BN joint stops one segment short of the _ee_, and that gap
+        narrows as the count rises: the _ee_ is the end of the tail's
+        length, not a stub of fixed length behind the last joint.
     """
     if not _require_maya('test_rebuild_count'):
         return None
@@ -794,8 +799,8 @@ def test_rebuild_count(rigname=DEFAULT_CHAIN):
                            f'shortest segment={min(segments):.6f}')
 
             if not has_ee:
-                # No _ee_: the last BN joint IS the end of the tail, so it is
-                # the thing that may not move.
+                # No _ee_: the last BN joint is the end of the tail, so it is
+                # the one that may not move.
                 moved = math.dist(positions[-1], tail_end)
                 ok &= _verdict(f'{label} tip pinned', moved < POS_TOL_SCENE,
                                f'tip moved {moved:.5f}')
@@ -813,9 +818,9 @@ def test_rebuild_count(rigname=DEFAULT_CHAIN):
                            f'_ee_ moved {moved:.5f}')
             gap = math.dist(ee_pos, positions[-1])
             gaps[n] = gap
-            # Uniform spacing runs base to _ee_, so the last gap is just
-            # another segment. The margin is for chord vs arclength on a
-            # curved tail, not for a gap of the wrong order.
+            # Uniform spacing runs from the base to the _ee_, so the last
+            # gap is one more segment. The margin is for chord vs arclength
+            # on a curved tail, not for a gap of the wrong order.
             mean = _mean_segment(positions + [ee_pos])
             ok &= _verdict(f'{label} last joint one segment short of the _ee_',
                            abs(gap - mean) < 0.25 * mean,
@@ -837,11 +842,11 @@ def test_names_preserved(rigname=DEFAULT_CHAIN):
     """
     A same-count rebuild leaves every name untouched.
 
-    n == N is what the UI opens on, so this is the common case: the joints
-    move and nothing else changes - no renumbering, no new nodes, no
+    n == N is what the window opens on, so this is the common case: the
+    joints move and nothing else changes. No renumbering, no new nodes, no
     renamed _ee_.
 
-    Power at k=3 rather than Uniform, deliberately. Uniform would move
+    Power at k=3 rather than Uniform, on purpose. Uniform would move
     nothing on an already-even chain, and 'the names survived' would then
     be true of doing nothing at all.
     """
@@ -867,7 +872,7 @@ def test_names_preserved(rigname=DEFAULT_CHAIN):
                        _leaves(chain) == state['names'],
                        _name_diff(state['names'], _leaves(chain)))
 
-        # Vacuous unless the rebuild actually did something.
+        # Proves nothing unless the rebuild moved something.
         moved = _max_move(state['positions'], _positions(chain))
         ok &= _verdict(f'{rigname} joints actually moved',
                        moved > POS_TOL_SCENE, f'max move={moved:.5f}')
@@ -884,16 +889,16 @@ def test_names_preserved(rigname=DEFAULT_CHAIN):
 
 def test_partial_rebuild(rigname=DEFAULT_CHAIN):
     """
-    'Build from selected joint' re-spaces the span and NOTHING above it.
+    'Build from selected joint' respaces the span and nothing above it.
 
-    The value of the option is what it leaves alone, so that is what is
-    measured: the run above the picked joint keeps its names, positions
-    and numbering, and the picked joint itself does not move - being an
-    endpoint of the resample, it lets the joint above go on aiming at it.
+    What the option leaves alone is what it is for, so that is what is
+    measured: the joints above the picked joint keep their names, positions
+    and numbering, and the picked joint itself doesn't move. As an end of
+    the resample, it lets the joint above go on aiming at it.
 
-    Grows the span rather than matching its count, so the renumbering path
-    runs: it has to continue the numbers above it, not restart at 0 and
-    collide with the root.
+    Grows the span rather than matching its count, so the renumbering runs:
+    it has to continue the numbers above it, not start again at 0 and clash
+    with the root.
     """
     if not _require_maya('test_partial_rebuild'):
         return None
@@ -942,7 +947,7 @@ def test_partial_rebuild(rigname=DEFAULT_CHAIN):
         ok &= _verdict(f'{rigname} parenting intact', broken is None,
                        f'{broken} is not parented to its predecessor')
 
-        # Vacuous unless the span was actually redistributed.
+        # Proves nothing unless the span was respaced.
         tail_moved = _max_move(state['positions'][mid:],
                                _positions(chain[mid:mid + (n - mid)]))
         ok &= _verdict(f'{rigname} the span actually moved',
@@ -955,18 +960,19 @@ def test_partial_rebuild(rigname=DEFAULT_CHAIN):
 
 def test_radius_consistent(rigname=DEFAULT_CHAIN):
     """
-    Every joint in a rebuilt chain draws at ONE radius, sized to the spacing.
+    Every joint in a rebuilt chain draws at one radius, sized to the
+    spacing.
 
     A grown chain must not mix the artist's radius with Maya's default 1.0
     on the joints it just created, which on a tail is the difference
-    between a chain and a string of beads. The second claim is the one that
-    stops a dense chain reading as a single blob: the radius is capped at
-    half the new mean segment, so joints that end up closer together get
-    smaller with the spacing rather than swallowing it.
+    between a chain and a string of beads. The second claim keeps a dense
+    chain from looking like one blob: the radius is capped at half the new
+    mean segment, so joints that end up closer together get smaller with
+    the spacing rather than covering it.
 
     The lower count is rebuilt afterwards on purpose: the cap comes from
-    the session original cache, so it has to lift again when the joints
-    spread back out rather than ratcheting the chain permanently small.
+    the stored original, so it has to rise again when the joints spread
+    back out, rather than leaving the chain small for good.
     """
     if not _require_maya('test_radius_consistent'):
         return None
@@ -1006,19 +1012,19 @@ def test_radius_consistent(rigname=DEFAULT_CHAIN):
 
 def test_guards():
     """
-    A chain that is skinned, rig-driven, locked or branching is REFUSED,
-    and refused without moving anything.
+    A chain that is skinned, driven by a rig, locked or branching is
+    refused, and refused without moving anything.
 
-    Runs on a scratch chain the test builds and deletes, so nothing here
-    touches the loaded skeleton. Every hazard is armed and then disarmed
-    with a clean rebuild either side: a refusal only means something if
-    the same chain rebuilds once the hazard is gone.
+    Runs on a chain the test builds and deletes, so nothing here touches
+    the loaded skeleton. Each case is set up and then taken away, with a
+    rebuild that works on either side: a refusal only means something if
+    the same chain rebuilds once the case is gone.
 
-    Two details do the real work. The guard must raise RigTailBuildError
-    SPECIFICALLY - 'it raised something' would pass a tool whose skin
-    lookup itself throws a TypeError on every chain, guarded or not, which
-    is the bug this test exists for. And the chain must be untouched
-    afterwards: the guards run before the write, so a refusal is a no-op.
+    Two details matter most. The guard must raise RigTailBuildError and
+    nothing else: 'it raised something' would pass a tool whose skin lookup
+    itself raises a TypeError on every chain, guarded or not, which is the
+    bug this test is for. And the chain must be unchanged afterwards: the
+    guards run before the write, so a refusal changes nothing.
     """
     if not _require_maya('test_guards'):
         return None
@@ -1032,7 +1038,7 @@ def test_guards():
         tip = joints[-1]
 
         def rebuilds(label):
-            """The control: the scratch chain rebuilds cleanly."""
+            """The control case: the test chain rebuilds without an error."""
             nonlocal root
             try:
                 result = rt_chain_build.rebuild(root, n, mode='uniform',
@@ -1064,7 +1070,7 @@ def test_guards():
 
         def influence_skin(joint):
             """
-            _find_influence_skin, reporting a raise instead of propagating.
+            _find_influence_skin, reporting a raise instead of passing it on.
 
             A lookup that raises counts as a failed check, so that the other
             hazards are still tested.
@@ -1076,10 +1082,10 @@ def test_guards():
 
         ok &= rebuilds('clean scratch chain rebuilds')
 
-        # 1. skinCluster influence. The regression: a skinCluster sits
-        # DOWNSTREAM of its influences (joint.worldMatrix feeds
-        # skinCluster.matrix), so the lookup has to follow the joint's
-        # future, and is checked directly here as well as through rebuild.
+        # 1. skinCluster influence. A skinCluster sits downstream of its
+        # influences (joint.worldMatrix feeds skinCluster.matrix), so the
+        # lookup has to follow the joint's outputs, and is checked directly
+        # here as well as through rebuild.
         geo = cmds.polyCube(name=f'{SCRATCH}_geo')[0]
         junk.append(geo)
         skin = cmds.skinCluster(joints, geo, toSelectedBones=True)[0]
@@ -1111,8 +1117,8 @@ def test_guards():
         cmds.setAttr(f'{mid}.translateX', lock=False)
         ok &= rebuilds('unlocked chain rebuilds again')
 
-        # 4. A branch child would be orphaned by a shrink - and the branch
-        # can be anywhere, not just at the tip.
+        # 4. A shrink would leave a branch child without its parent, and
+        # the branch can be anywhere, not only at the tip.
         branch = cmds.createNode('joint', name=f'{SCRATCH}_branch')
         cmds.parent(branch, mid)
         ok &= refuses('branch child')
@@ -1120,14 +1126,14 @@ def test_guards():
         ok &= rebuilds('unbranched chain rebuilds again')
 
         # 5. The exemption: an _ee_ is the one child that is not a branch.
-        # Setup needs it and the rebuild re-places it, so the guard has to
+        # Setup needs it and the rebuild moves it, so the guard has to
         # let it through instead of refusing every finished chain.
         ee = cmds.createNode('joint', name=f'{SCRATCH}_ee_jnt')
         cmds.parent(ee, tip)
         # Out past the tip, where a real _ee_ lives. Left at the origin it
-        # would sit on the base and hand the resample a chain that doubles
-        # back on itself, since the _ee_ is now the end of the length being
-        # re-spaced rather than a stub dragged behind the tip.
+        # would sit on the base and give the resample a chain that doubles
+        # back on itself, since the _ee_ is the end of the length being
+        # respaced, not a stub dragged behind the tip.
         tip_pos = cmds.xform(tip, q=True, ws=True, t=True)
         cmds.xform(ee, ws=True, t=[tip_pos[0] + 2.0, tip_pos[1], tip_pos[2]])
         ok &= rebuilds('_ee_ child is not treated as a branch')
@@ -1210,19 +1216,20 @@ def test_guards():
 def test_cache_no_compounding(rigname=DEFAULT_CHAIN):
     """
     Ten count changes and back to N land exactly where one N->n->N pass
-    does. The empirical proof of the session original cache.
+    does. This shows that the stored original works.
 
-    Every rebuild resamples the chain's FIRST-SEEN shape, not what the last
-    rebuild left behind, so distortion cannot accumulate however many times
-    the count spinner is dragged. The claim is not the weak 'less than ten
-    times the drift' - the two paths agree to within float noise, being the
-    same single resampling of the same source.
+    Every rebuild resamples the chain's shape as it was first found, not
+    what the last rebuild left, so the error can't add up however many
+    times the count field is dragged. The claim isn't the weak 'less than
+    ten times the drift': the two paths agree to within float noise, since
+    they are the same single resample of the same source.
 
-    Power at k=3, not Uniform, so the redistribution is substantial on any
-    chain; two paths that both moved nothing would prove nothing.
+    Power at k=3, not Uniform, so the joints move a lot on any chain; two
+    paths that both moved nothing would prove nothing.
 
-    Also checks the escape hatch: a chain edited by hand past
-    JOINT_POS_TOLERANCE re-baselines, so the cache is not a cage.
+    Also checks the way out: a chain edited by hand by more than
+    JOINT_POS_TOLERANCE becomes the new original, so the stored one doesn't
+    hold the chain where it was.
     """
     if not _require_maya('test_cache_no_compounding'):
         return None
@@ -1248,7 +1255,7 @@ def test_cache_no_compounding(rigname=DEFAULT_CHAIN):
         # Back to the start, cache and all, then ten passes out and back.
         for joint, pos in zip(_chain_bn(root), original):
             cmds.xform(joint, ws=True, t=pos)
-        # The _ee_ hangs off the tip, so the loop above drags it. It is the
+        # The _ee_ sits under the tip, so the loop above drags it. It is the
         # baseline's final point: left where it lands, the ten passes
         # resample a longer tail than the one pass did.
         ee_start = rt_chain_build._end_joint(_chain_bn(root)[-1])
@@ -1276,11 +1283,11 @@ def test_cache_no_compounding(rigname=DEFAULT_CHAIN):
                        f'one pass={drift_once:.5f}, '
                        f'{len(counts)} passes={drift_many:.5f}')
 
-        # White box: the cached original is still the chain as it was
+        # From the inside: the stored original is still the chain as it was
         # found. Every one of those rebuilds read it and none rewrote it.
         entry = rt_chain_build._ORIGINALS.get(_long(root), {})
         cached = entry.get('positions') or []
-        # The baseline runs the tail's full length, so it carries one more
+        # The original runs the tail's full length, so it has one more
         # point than the chain has BN joints whenever there is an _ee_.
         want = n + (1 if state['ee_pos'] else 0)
         ok &= _verdict('cached original is the chain as it was found',
@@ -1289,7 +1296,8 @@ def test_cache_no_compounding(rigname=DEFAULT_CHAIN):
                        f'{len(cached)} cached position(s), wanted {want}, '
                        f'max difference={_max_move(cached, original):.6f}')
 
-        # Hand-edited chains re-baseline instead of snapping back.
+        # A chain edited by hand becomes the new original instead of
+        # snapping back.
         chain = _chain_bn(root)
         before_edit = _positions(chain)
         step = max(10.0 * rt_constants.JOINT_POS_TOLERANCE,
@@ -1298,7 +1306,7 @@ def test_cache_no_compounding(rigname=DEFAULT_CHAIN):
         target[1] += step
         cmds.xform(chain[1], ws=True, t=target)
         # Dragging one joint drags everything under it, so the hand-edited
-        # shape is the chain as it now stands - not one moved point.
+        # shape is the whole chain as it is now, not one moved point.
         edited = _positions(chain)
         ok &= _verdict('the hand edit is past JOINT_POS_TOLERANCE',
                        _max_move(before_edit, edited) >
@@ -1317,16 +1325,17 @@ def test_cache_no_compounding(rigname=DEFAULT_CHAIN):
 
 def test_undo(rigname=DEFAULT_CHAIN):
     """
-    One undo restores the pre-click state, for a grow and for a shrink.
+    One undo puts back the scene from before the click, for a grow and for
+    a shrink.
 
-    The rebuild runs in a single undo chunk, so everything one click does -
-    new nodes, deleted nodes, renumbering, the _ee_ re-parented and
-    re-placed - has to come back in ONE step. The shrink is the harder
-    half: undoing it must bring deleted joints back, named and placed as
-    they were.
+    The rebuild runs in a single undo chunk, so everything one click does
+    (new nodes, deleted nodes, renumbering, the _ee_ reparented and moved)
+    has to come back in one step. The shrink is the harder half: undoing it
+    must bring deleted joints back, named and placed as they were.
 
-    The session original cache is a module global and is NOT undone, so the
-    next rebuild re-baselines. That is intended, and checked elsewhere.
+    The stored original is a module global and undo doesn't change it, so
+    the next rebuild takes the chain as its new original. That is on
+    purpose, and checked elsewhere.
     """
     if not _require_maya('test_undo'):
         return None
@@ -1382,7 +1391,7 @@ def test_undo(rigname=DEFAULT_CHAIN):
 # RUNNERS ===============================================================
 
 def run_math():
-    """Run every safe math test and print a summary."""
+    """Run every math test, which changes nothing, and print a summary."""
     tests = [
         test_containment,
         test_distribution_endpoints,
@@ -1414,12 +1423,13 @@ def run_math():
 
 def run_scene(chain=DEFAULT_CHAIN):
     """
-    Run every MUTATING scene test on the loaded skeleton and print a
-    summary. RELOAD THE SCENE afterwards.
+    Run every scene test on the loaded skeleton and print a summary. The
+    tests change the scene, so open it again afterwards.
 
     Each test puts the chain's count, names and positions back before the
-    next one runs, but joints a shrink deleted return as new nodes and
-    orientations are not restored - reload before building for real.
+    next one runs, but joints a shrink deleted come back as new nodes and
+    orientations aren't put back, so open the scene again before building
+    for real.
 
     Arguments
         chain (str): rig part name, or the name of any joint in the chain.
@@ -1447,7 +1457,7 @@ def run_scene(chain=DEFAULT_CHAIN):
 
 
 def run_all():
-    """Run the safe math tests and point to the mutating scene tests."""
+    """Run the math tests, and say how to run the scene tests."""
     ok = run_math()
     print("Scene tests are MUTATING and not run by run_all().\n"
           "On the sample scene call:\n"
