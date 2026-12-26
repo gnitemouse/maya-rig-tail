@@ -387,11 +387,12 @@ OVERRIDE_ALL_DIVIDER = ('override_all_divider', '----------', 'ALL TAILS')
 OVERRIDE = '{rigname}_override'
 OVERRIDE_ENUM = 'Cog:Base'
 INHERIT_NICE = 'Inherit'
-# Hidden IKFK driver that older rigs have on the cog (ALL IKFK or the
-# tail's own switch, picked by its flag). The build doesn't make it: a
-# rebuild removes it (rig_tail_ctrlall.retire_all_ikfk), except on an
-# excluded part, whose mode network the build leaves alone and still
-# reads it, and where it is driven by the tail's own switch instead
+# Hidden IKFK driver that rigs built before v1.1 have on the cog (ALL
+# IKFK or the tail's own switch, picked by its flag). The build doesn't
+# make it: a rebuild removes it (rig_tail_ctrlall.retire_all_ikfk),
+# except on an excluded part, whose mode network the build leaves alone
+# and still reads it, and where it is driven by the tail's own switch
+# instead
 IKFK_RESOLVED = '{rigname}_ikfk_resolved'
 # Prefix of the ALL attributes on the cog ('all_ikfk', 'all_stretch', ...)
 ALL_PREFIX = 'all_'
