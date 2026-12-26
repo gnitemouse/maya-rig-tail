@@ -73,11 +73,13 @@ HOW A SWITCH RUNS
        the controls at the ends of the tail. If only its translate is
        locked or driven, it gets its rotation back. The warning names one
        that isn't back in place.
-    6. It sets keys, following the key argument.
+    6. It sets keys, following the key argument, and holds the old motion
+       with a key on the frame before.
 
-    rig_tail_matchpose does the writing and the keying. A Float control's
-    rotation is locked. It keeps its position but turns with its new space,
-    which doesn't change the curve.
+    rig_tail_matchpose does the writing and the keying, and its header says
+    what is keyed (WHAT IS KEYED). A Float control's rotation is locked. It
+    keeps its position but turns with its new space, which doesn't change
+    the curve.
 
 ADDING TO IT
 
@@ -450,7 +452,8 @@ def switch_space(space, target=None, key=None):
                 held.append(upvec)
 
     written, skipped, left = {}, [], []
-    with rt_matchpose.undo_chunk('rigTail space switch'), rt_matchpose.cached():
+    with rt_matchpose.undo_chunk('rigTail space switch'), \
+            rt_matchpose.auto_key_off(), rt_matchpose.cached():
         worlds = {c: _world(c) for c in moving + held}
         for ctrl in moving:
             rt_matchpose.write_switch(f'{ctrl}.{SPACE_ATTR}', wanted[ctrl], key)

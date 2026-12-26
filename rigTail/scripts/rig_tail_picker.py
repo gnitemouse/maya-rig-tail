@@ -1001,7 +1001,9 @@ class TailPicker(QtWidgets.QDialog):
     def _match_tails(self, ready, mode):
         '''Match each (tail, its current mode) to mode's pose, as one undo step.'''
         done, handled = [], set()
-        with rt_matchpose.undo_chunk('rigTail picker match pose'), self._busy():
+        # Auto Key would key the switch on the way through mode
+        with rt_matchpose.undo_chunk('rigTail picker match pose'), \
+                rt_matchpose.auto_key_off(), self._busy():
             for rig, current in ready:
                 if rig in handled:
                     continue

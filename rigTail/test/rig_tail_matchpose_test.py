@@ -53,6 +53,10 @@ WHAT ELSE IS TESTED
     a tail that can't be switched to Base for its length
     (test_stuck_length).
 
+    A match that sets keys leaves every frame before it as it was
+    (test_motion_before), and so does one on a referenced rig
+    (test_motion_before_reference).
+
     The modes don't agree exactly at rest. test_rest_agreement checks that
     the difference stays small (REST_POS, REST_ROT).
 
@@ -844,6 +848,116 @@ def test_keys(rig, seed=2):
     ])
 
 
+def _before_match(rig, mode, now, key=None):
+    '''
+    Match at a frame and measure the frames before it.
+
+    Return
+        dict: 'before', the drift up to the frame before, 'between', how much
+            further the joints are off halfway to the match than they moved
+            in that frame, and 'at', the drift on the frame itself
+    '''
+    matcher = _matcher()
+    earlier = [f for f in (-8, 1, 2.5, 5, 8.25) if f < now - 1]
+    earlier += [now - 2, now - 1.5, now - 1.1, now - 1]
+    was = rt_fixture.motion(rig, earlier + [now - 0.5, now])
+    matcher.match_and_switch(rig, mode, key)
+    at = rt_fixture.compare_matrices(was[now], rt_fixture.bn_matrices(rig))['pos']
+    step = rt_fixture.compare_matrices(was[now - 1], was[now])['pos']
+    half = rt_fixture.motion_drift(was, rt_fixture.motion(rig, [now - 0.5]))[0]
+    return {'before': rt_fixture.motion_drift(was, rt_fixture.motion(rig, earlier)),
+            'between': half - step, 'at': at}
+
+
+def test_motion_before(seed=4):
+    '''
+    A match with keys changes no frame before it, part-frames included:
+    between two keys, on the next frame again, on the first key, before it and
+    past the last one, with Auto Key on, and with key=True on a tail without
+    keys. One undo puts every key back.
+    '''
+    rig = rt_fixture.build_fixture(('C_tail',), force=True)['C_tail']
+    nodes = rig.controls() + [rig.mode_plug().split('.')[0]]
+    checks = []
+
+    def check(label, got):
+        checks.append((f'{label}: the frames before', got['before'][0] <= POS_TOL,
+                       'off {:.4f} at frame {}'.format(*got['before'])))
+        checks.append((f'{label}: halfway to the match', got['between'] <= POS_TOL,
+                       f"{got['between']:.4f} further than the tail moves"))
+
+    def fresh(mode):
+        cmds.autoKeyframe(state=False)
+        cmds.cutKey(nodes, clear=True)
+        cmds.currentTime(1)
+        rt_fixture.reset_pose(rig)
+        if mode:
+            rt_fixture.animate(rig, mode, seed)
+
+    for source, mode in (('float', 'ik'), ('ik', 'spline'), ('ik', 'fk'), ('fk', 'float')):
+        fresh(source)
+        check(f'{source} to {mode} between keys', _before_match(rig, mode, 10))
+        if source != 'fk':
+            check('and back a frame later', _before_match(rig, source, 11))
+    for where, now in (('on the first key', 1), ('before it', -4), ('a frame after the '
+                       'last key', 21), ('on the last key', 20), ('past the last key', 30)):
+        fresh('float')
+        got = _before_match(rig, 'ik', now)
+        check(where, got)
+        checks.append((f'{where}: the match holds', got['at'] <= POS_TOL, f"{got['at']:.4f}"))
+    for tangent in ('spline', 'linear'):
+        fresh('float')
+        cmds.keyTangent(rig.controls(), itt=tangent, ott=tangent)
+        cmds.setKeyframe(rig.controls(), time=(9,), insert=True)
+        check(f'a {tangent} key on the frame before', _before_match(rig, 'ik', 10))
+
+    fresh('float')
+    cmds.autoKeyframe(state=True)
+    check('with Auto Key on', _before_match(rig, 'ik', 10))
+    checks.append(('Auto Key is still on', cmds.autoKeyframe(q=True, state=True), ''))
+
+    fresh(None)
+    rig.set_mode('float')
+    pose_ik_family(rig, 'float', seed)
+    check('key=True without keys', _before_match(rig, 'ik', 10, True))
+
+    # With Auto Key on, since turning it off and on is recorded for undo too
+    fresh('float')
+    cmds.autoKeyframe(state=True)
+    cmds.currentTime(10)
+    keys = rt_fixture.key_state(nodes)
+    _matcher().match_and_switch(rig, 'ik')
+    changed = rt_fixture.key_state(nodes) != keys
+    cmds.undo()
+    checks.append(('one undo puts every key back',
+                   changed and rt_fixture.key_state(nodes) == keys
+                   and cmds.autoKeyframe(q=True, state=True), ''))
+    _matcher().match_and_switch(rig, 'ik', False)
+    checks.append(('key=False sets no key', rt_fixture.key_state(nodes) == keys, ''))
+    fresh(None)
+    return _report('MOTION BEFORE', checks)
+
+
+def test_motion_before_reference(seed=5):
+    '''The same on a referenced rig, animated in the scene that uses it.'''
+    folder = tempfile.mkdtemp()
+    path = os.path.join(folder, 'rig_tail_motion_fixture.ma').replace('\\', '/')
+    rt_fixture.build_fixture(('C_tail',), force=True)
+    cmds.file(rename=path)
+    cmds.file(save=True, type='mayaAscii', force=True)
+    cmds.file(new=True, force=True)
+    cmds.file(path, reference=True, namespace='hero')
+    rig = rt_meta.find_rig('C_tail', 'hero')
+    rt_fixture.animate(rig, 'float', seed)
+    got = _before_match(rig, 'ik', 10)
+    cmds.file(new=True, force=True)
+    os.remove(path)
+    os.rmdir(folder)
+    return _report('MOTION BEFORE, REFERENCED', [
+        ('the frames before', got['before'][0] <= POS_TOL, str(got)),
+        ('the match holds', got['at'] <= POS_TOL, str(got))])
+
+
 def test_refused(rig):
     '''
     A direction the matcher cannot solve raises and changes nothing: FK
@@ -1327,6 +1441,8 @@ def run_all(force=False, global_scales=(1.0, 2.0)):
             results['keys'] = test_keys(rig)
             results['refused'] = test_refused(rig)
             results['fk length'] = test_fk_length(rig)
+            results['motion before'] = test_motion_before()
+            results['motion before, referenced'] = test_motion_before_reference()
             results['shared switch'] = test_shared_switch()
             results['repeated names'] = test_repeated_names()
             results['stuck switch'] = test_stuck_switch()

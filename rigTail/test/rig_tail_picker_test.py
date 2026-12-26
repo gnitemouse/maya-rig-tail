@@ -33,6 +33,7 @@ Functions:
     test_rig_row_references: each character's own root and cog
     test_modes: Match Pose to, Switch Mode to, and the marked mode
     test_modes_references: two characters with a tail of the same name
+    test_modes_animated: Match Pose to and Switch Mode to on a tail with keys
     test_stuck: what can't be set is refused, with no undo step
     test_pose: Reset, Mirror, Flip and Key, and warnings in the status line
     test_inherit: the Inherit row
@@ -594,6 +595,57 @@ def test_modes_references(force=False):
     return c.result()
 
 
+def test_modes_animated(force=False):
+    '''
+    On a tail with keys, Match Pose to and Switch Mode to leave the frames
+    before alone, also with Auto Key on. Match Pose to leaves the mode as it
+    was at every frame.
+    '''
+    c = _Checks('MODES, ANIMATED')
+    with rt_fixture.isolated_constants():
+        picker, rigs = _picker(force)
+        rig = rigs['C_tail']
+        _show(picker, rig)
+        picker.chk_match.setChecked(True)
+        frames = [-3, 1, 4.5, 8, 8.5, 8.9, 9]
+        for auto in (False, True):
+            how = f'Auto Key {"on" if auto else "off"}'
+            for label, button, mode in (
+                    ('Match Pose to', picker._match_modes['IK'], 'Float'),
+                    ('Switch Mode to', picker._modes['IK'], 'IK')):
+                cmds.autoKeyframe(state=False)
+                cmds.cutKey(rig.controls() + [rig.cog], clear=True)
+                rt_fixture.animate(rig, 'Float', 7)
+                # So that the pose to take over is another one than Float's
+                for ctrl in rig.ik_ctrls[1:]:
+                    for frame, value in ((1, 0.8), (20, -0.6)):
+                        cmds.setKeyframe(ctrl, at='translateY', t=frame, v=value)
+                cmds.autoKeyframe(state=auto)
+                was = rt_fixture.motion(rig, frames)
+                cmds.currentTime(10)
+                rt_fixture.evaluate()
+                pose = rt_fixture.bn_matrices(rig)
+                # No script job runs in mayapy, and the button of the mode the
+                # window shows is off
+                picker.sync()
+                button.click()
+                c.check(f'{label}, {how}: the mode', rig.mode() == rig.mode_index(mode))
+                moved = _joints_moved(rig, pose)
+                c.check(f'{label}, {how}: the pose', (moved < POS_TOL) == (mode == 'IK'),
+                        f'{moved:.2e}')
+                off, frame = rt_fixture.motion_drift(was, rt_fixture.motion(rig, frames))
+                c.check(f'{label}, {how}: the frames before', off <= POS_TOL,
+                        f'off {off:.4f} at frame {frame}')
+                if mode == 'Float':
+                    node, attr = rig.mode_plug().split('.')
+                    values = set(cmds.keyframe(node, at=attr, q=True, vc=True))
+                    c.check(f'{label}, {how}: the switch keeps its values',
+                            values == {rig.mode_index('Float')}, str(values))
+        cmds.autoKeyframe(state=False)
+        picker.close()
+    return c.result()
+
+
 def test_stuck(force=False):
     '''
     With a mode switch or a dial that can't be set, Match Pose to, Switch
@@ -919,6 +971,7 @@ def run_all(force=False):
         'rig row references': test_rig_row_references(True),
         'modes': test_modes(True),
         'modes, references': test_modes_references(True),
+        'modes, animated': test_modes_animated(True),
         'stuck': test_stuck(True),
         'pose': test_pose(True),
         'inherit': test_inherit(True),

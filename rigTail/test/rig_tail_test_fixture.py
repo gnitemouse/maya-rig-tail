@@ -24,6 +24,10 @@ Functions:
     evaluate: make Maya evaluate the scene
     bn_matrices: the world matrices of a tail's BN joints
     bn_matrices_at: the same at one frame
+    animate: key a tail in one mode, moving over a range of frames
+    motion: a tail's BN joints at several frames
+    motion_drift: how far two motions differ, and where
+    key_state: every key of some nodes, with its tangents
     compare_matrices: how far two sets of matrices differ
     reset_pose: set every control to its defaults
 '''
@@ -31,6 +35,7 @@ Functions:
 import contextlib
 import copy
 import math
+import random
 
 import maya.cmds as cmds
 
@@ -182,6 +187,47 @@ def bn_matrices_at(rig, frame):
     '''bn_matrices at a frame, the current time moved there.'''
     cmds.currentTime(frame, e=True)
     return bn_matrices(rig)
+
+
+def animate(rig, mode, seed=1, frames=(1, 20)):
+    '''
+    Key every control of a tail and its switch, in one mode, at two frames
+    with a different pose at each, so that every frame between them differs.
+    '''
+    rng = random.Random(seed)
+    rig.set_mode(mode)
+    for frame in frames:
+        for ctrl in rig.mode_controls(mode):
+            for attr, reach in [(f't{a}', 0.6) for a in 'xyz'] + [(f'r{a}', 12) for a in 'xyz']:
+                if cmds.getAttr(f'{ctrl}.{attr}', settable=True):
+                    cmds.setAttr(f'{ctrl}.{attr}', rng.uniform(-reach, reach))
+        cmds.setKeyframe(rig.controls(), time=(frame,))
+        cmds.setKeyframe(rig.mode_plug(), time=(frame,))
+
+
+def motion(rig, frames):
+    '''{frame: bn_matrices} for each frame.'''
+    return {f: bn_matrices_at(rig, f) for f in frames}
+
+
+def motion_drift(a, b):
+    '''(the most a joint moved between two motions, the frame) over b's frames.'''
+    return max((compare_matrices(a[f], b[f])['pos'], f) for f in b)
+
+
+def key_state(nodes):
+    '''{plug: (times, values, tangent types and angles)} for the keyed channels.'''
+    out = {}
+    for node in nodes:
+        for attr in cmds.listAttr(node, k=True) or []:
+            on = {'attribute': attr, 'q': True}
+            times = cmds.keyframe(node, timeChange=True, **on)
+            if times:
+                out[f'{node}.{attr}'] = (
+                    times, cmds.keyframe(node, valueChange=True, **on),
+                    cmds.keyTangent(node, itt=True, ott=True, **on),
+                    [round(a, 6) for a in cmds.keyTangent(node, ia=True, oa=True, **on)])
+    return out
 
 
 def _rows(m):

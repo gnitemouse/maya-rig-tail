@@ -25,7 +25,8 @@ USING IT
     A mode is given by name, kind ('spline', 'ik', 'float', 'fk') or index.
     The key argument decides what is keyed: None keys only the channels
     that already have animation, True keys every channel written, and False
-    keys nothing.
+    keys nothing. A channel that gets a key is also held on the frame before
+    (see WHAT IS KEYED).
 
 HOW A MATCH RUNS
 
@@ -44,7 +45,27 @@ HOW A MATCH RUNS
        mode. Directions that are fitted run after the switch, so that each
        trial moves the BN joints.
     5. key_written sets the keys once, after every channel has its final
-       value. The trial values of a fit never get into a curve.
+       value. Auto Key is off until then, so the trial values of a fit never
+       get into a curve.
+
+WHAT IS KEYED
+
+    A key on the current frame alone would also bend the curve before it,
+    back to the key before. _key therefore writes two keys for a channel:
+
+    1. On the frame before, a key that is inserted into the old curve, so
+       that everything up to it keeps its shape. A key that is already
+       there keeps its value, and _freeze fixes the slope into it, which
+       Maya would otherwise work out again from the new key. A channel
+       without keys gets its old value there.
+    2. On the current frame, the new value.
+
+    The first key's out tangent is stepped. Between the two frames, which
+    motion blur samples, the old mode or space is still on, and the new
+    values belong to the new one.
+
+    A channel that ends up at the value it had only gets keys inserted, and
+    its curve doesn't change at all.
 
 HOW EACH DIRECTION IS SOLVED
 
@@ -150,6 +171,10 @@ THINGS TO WATCH FOR
     alone and named in a warning. A driven key counts as driven, because
     its driver sets the value again later.
 
+    A curve that repeats outside its keys (Cycle, Cycle with Offset or
+    Oscillate) repeats the new keys too, so a switch does change its earlier
+    frames.
+
     A rig built before v1.1 under the Main Controller, and not rebuilt
     since, switches its tails with ALL IKFK on the cog. Every tail that
     inherits it is matched together. A manifest from before restFit can't
@@ -166,7 +191,9 @@ Functions:
     Used by rig_tail_space too:
         set_world: put a control at a world matrix through its free channels
         write_switch: write an enum switch, keyed if it is animated
-        key_written: key the channels that a match wrote
+        key_written: key the channels that a match wrote, and hold them on
+            the frame before
+        auto_key_off: turn Auto Key off while it is open
         undo_chunk: make everything inside it one undo step
         cached: look up plugs once while it is open
 '''
@@ -211,6 +238,13 @@ FIT_LAYOUT_STARTS = 2
 # A stretch dial shared by several tails (the Main Controller's ALL TAILS) is set
 # only when it gives every one of them its length within this fraction
 FIT_LENGTH_AGREE = 2e-3
+
+# Keying (see _key): how far a value may be from the curve and still count as
+# the same, and how close in frames two times are one key
+KEY_SAME = 1e-6
+KEY_NEAR = 1e-3
+# Tangent types whose slope a new key doesn't change
+KEPT_TANGENTS = ('fixed', 'linear', 'flat', 'step', 'stepnext')
 
 
 # ENTRY POINTS =========================================================
@@ -276,8 +310,9 @@ def match_and_switch(rig, mode, key=None, fit_layout=False):
     if not moving:
         return {}
 
+    # {plug: (its value before the match, its value now)}
     written, skipped = {}, []
-    with undo_chunk('rigTail match and switch'), cached():
+    with undo_chunk('rigTail match and switch'), auto_key_off(), cached():
         captured = {r: _capture(r, source[r]) for r in moving}
         _fit_lengths([r for r in moving if r.mode_kinds[target] == 'fk'],
                      captured, written, skipped)
@@ -1742,7 +1777,7 @@ def set_world(ctrl, world, written, skipped):
     t = tm.translation(om.MSpace.kTransform)
     plugs = [f'{ctrl}.{a}' for a in ROTATE]
     if all(p in written for p in plugs):
-        current = [written[p] for p in plugs]
+        current = [written[p][1] for p in plugs]
     else:
         current = cmds.getAttr(f'{ctrl}.rotate')[0]
     rot = _local_euler(ctrl, world, current)
@@ -1792,7 +1827,7 @@ def _dependency_order(ctrls):
 
 def _set(plug, value, written, skipped, optional=False):
     '''
-    Write one channel and remember its final value for _key. Locked or
+    Write one channel and remember its old and new value for _key. Locked or
     non-keyable channels are skipped quietly when optional (a Float
     control's locked rotation); a channel driven by anything but keys is
     reported instead of overwritten.
@@ -1815,29 +1850,119 @@ def _set(plug, value, written, skipped, optional=False):
         return
     # The last value written stands for the channel's: nothing else sets it
     # while a match runs
-    current = written[plug] if plug in written else cmds.getAttr(plug)
+    if plug in written:
+        was, current = written[plug]
+    else:
+        was = current = cmds.getAttr(plug)
     if abs(current - value) >= 1e-12:
         cmds.setAttr(plug, value)
-    written[plug] = value
+    written[plug] = (was, value)
 
 
 def key_written(written, key):
-    '''Key the final values: all of them, or those already animated.'''
+    '''
+    Key the final values: all of them, or those already animated. Each one is
+    held on the frame before (_key).
+
+    Arguments
+        written (dict): {plug: (value before, value now)}, as set_world fills it
+        key (bool or None): as in match_and_switch
+    '''
     if key is False:
         return
-    for plug, value in written.items():
+    for plug, (was, value) in written.items():
         if key or rt_meta.animated(plug)[1]:
-            node, attr = plug.split('.', 1)
-            cmds.setKeyframe(node, attribute=attr, value=value)
+            _key(plug, was, value)
 
 
 def write_switch(plug, index, key):
-    '''Set a switch, with a key if key is on or the switch is animated.'''
+    '''
+    Set a switch, with a key if key is on or the switch is animated. The key
+    holds the old setting on the frame before (_key).
+    '''
     rt_meta.check_switch(plug)
+    was = cmds.getAttr(plug)
     cmds.setAttr(plug, index)
     if key or (key is None and rt_meta.animated(plug)[1]):
-        node, attr = plug.split('.', 1)
-        cmds.setKeyframe(node, attribute=attr, value=index)
+        _key(plug, was, index)
+
+
+def _key(plug, was, value):
+    '''
+    Key a channel at value on the current frame, and keep every frame before
+    it as it was. The header says how (WHAT IS KEYED).
+
+    Arguments
+        plug (str): The channel
+        was (float): Its value before the switch, for a channel without keys
+        value (float): Its value now
+    '''
+    node, attr = plug.split('.', 1)
+    now = cmds.currentTime(q=True)
+    before = now - 1
+    if rt_meta.animated(plug)[1]:
+        # The curve's own value: the channel may hold a value that isn't keyed
+        on_curve = cmds.keyframe(node, attribute=attr, q=True, eval=True, time=(now,))[0]
+        changed = abs(on_curve - value) > KEY_SAME
+        times = cmds.keyframe(node, attribute=attr, q=True, timeChange=True)
+        held = any(abs(t - before) < KEY_NEAR for t in times)
+        if not held:
+            _insert(node, attr, before)
+        elif changed:
+            _freeze(node, attr, before, 'in')
+    else:
+        changed = True
+        cmds.setKeyframe(node, attribute=attr, time=before, value=was)
+    if changed:
+        cmds.setKeyframe(node, attribute=attr, value=value)
+        cmds.keyTangent(node, attribute=attr, time=(before,), outTangentType='step')
+    else:
+        _insert(node, attr, now)
+    # Inserting a key puts the channel back on its curve, and what follows the
+    # channel can miss the new key until the time changes
+    cmds.setAttr(plug, value)
+
+
+def _insert(node, attr, time):
+    '''
+    Insert a key that leaves the shape of the curve alone. Maya does that
+    between two keys. Outside them, the key at that end would get a new
+    slope, so it is fixed first: on its inner side as it is, and on its
+    outer side to run on the way the curve does past its end. The new key
+    then takes over that slope.
+    '''
+    on_new = {'attribute': attr, 'time': (time,)}
+    kept = None
+    times = cmds.keyframe(node, attribute=attr, q=True, timeChange=True)
+    for end, outside, inner, outer, infinity in (
+            (times[0], time < times[0], 'out', 'in', 'preInfinite'),
+            (times[-1], time > times[-1], 'in', 'out', 'postInfinite')):
+        if outside:
+            past = cmds.setInfinity(node, attribute=attr, q=True, **{infinity: True})[0]
+            _freeze(node, attr, end, inner)
+            _freeze(node, attr, end, outer, 'flat' if past == 'constant' else 'fixed')
+            on_end = {'attribute': attr, 'time': (end,)}
+            flag = f'{inner}TangentType'
+            kept = flag, cmds.keyTangent(node, q=True, **{flag: True}, **on_end)[0]
+            slope = cmds.keyTangent(node, q=True, **{f'{outer}Angle': True}, **on_end)[0]
+    cmds.setKeyframe(node, attribute=attr, time=time, insert=True)
+    if kept:
+        cmds.keyTangent(node, inTangentType='fixed', outTangentType='fixed', **on_new)
+        cmds.keyTangent(node, inAngle=slope, outAngle=slope, **on_new)
+        # Inserting turns a stepped end key into a smooth one
+        flag, kind = kept
+        cmds.keyTangent(node, **{flag: kind}, **on_end)
+
+
+def _freeze(node, attr, time, side, to='fixed'):
+    '''
+    Fix the slope on one side of a key ('in' or 'out'), so that a new key
+    beside it can't change it.
+    '''
+    kind = {'attribute': attr, 'time': (time,)}
+    flag = f'{side}TangentType'
+    if cmds.keyTangent(node, q=True, **{flag: True}, **kind)[0] not in KEPT_TANGENTS:
+        cmds.keyTangent(node, **{flag: to}, **kind)
 
 
 def rigs_on_switch(rig):
@@ -1862,3 +1987,19 @@ def undo_chunk(name):
         yield
     finally:
         cmds.undoInfo(closeChunk=True)
+
+
+@contextmanager
+def auto_key_off():
+    '''
+    Turn Auto Key off inside the block. It would key each value as it is
+    written, before the old curve is held on the frame before.
+    '''
+    was = cmds.autoKeyframe(q=True, state=True)
+    if was:
+        cmds.autoKeyframe(state=False)
+    try:
+        yield
+    finally:
+        if was:
+            cmds.autoKeyframe(state=True)

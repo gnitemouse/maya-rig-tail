@@ -25,6 +25,7 @@ Functions:
     test_follow: a control follows its space and nothing else
     test_switch_holds: switch_space keeps the control and the joints
     test_undo_and_keys: one undo step, and the keys it sets
+    test_motion_before: a switch with keys leaves the frames before it alone
     test_driven: controls that are locked or driven by something but keys
     test_targets: the controls that switch_space acts on
     test_extra_space: a node in SPACES_EXTRA, added by a rebuild
@@ -355,6 +356,70 @@ def test_undo_and_keys(force=False, seed=2):
     return c.result()
 
 
+def test_motion_before(force=False, seed=6):
+    '''
+    A switch with keys changes no frame before it, part-frames included, with
+    the cog moving under the tail: between two keys, on the next frame, on the
+    first key and before it, and with key=True on controls without keys. One
+    undo puts every key back.
+    '''
+    c = _Checks('MOTION BEFORE')
+    rt_space = _space()
+    if not _missing(c):
+        return c.result()
+    with rt_fixture.isolated_constants():
+        rig = _single(force)
+        nodes = rig.controls() + [rig.mode_plug().split('.')[0]]
+
+        def fresh(mode='Float'):
+            cmds.cutKey(nodes, clear=True)
+            cmds.currentTime(1)
+            rt_fixture.reset_pose(rig)
+            if mode:
+                rt_fixture.animate(rig, mode, seed)
+            for frame, spot in ((-10, (0, 0, 0)), (30, (6, 3, -4))):
+                for attr, value in zip(('tx', 'ty', 'tz'), spot):
+                    cmds.setKeyframe(rig.cog, at=attr, t=frame, v=value)
+
+        def check(label, space, target, now, key=None):
+            earlier = [f for f in (-8, 1, 2.5, 5) if f < now - 1]
+            earlier += [now - 2, now - 1.5, now - 1.1, now - 1]
+            was = rt_fixture.motion(rig, earlier + [now - 0.5, now])
+            rt_space.switch_space(space, target, key)
+            err = _joints_err(rig, was[now])
+            c.check(f'{label}: the switch holds', _held(err), _fmt(err))
+            off, frame = rt_fixture.motion_drift(was, rt_fixture.motion(rig, earlier))
+            c.check(f'{label}: the frames before', off <= POS_TOL,
+                    f'off {off:.4f} at frame {frame}')
+            step = rt_fixture.compare_matrices(was[now - 1], was[now])['pos']
+            half = rt_fixture.motion_drift(was, rt_fixture.motion(rig, [now - 0.5]))[0]
+            c.check(f'{label}: halfway to the switch', half <= step + POS_TOL,
+                    f'off {half:.4f}, and the tail moves {step:.4f}')
+
+        for mode, ctrl in (('Float', rig.float_ctrls[-1]), ('IK', rig.ik_ctrls[-1]),
+                           ('SplineIK', rig.spline_ctrls[4]), ('FK', rig.basectrl)):
+            fresh(mode)
+            check(f'{mode} between keys', 'World', ctrl, 10)
+            check(f'{mode} again on the next frame', 'Root', ctrl, 11)
+        for where, now in (('on the first key', 1), ('before it', -4)):
+            fresh()
+            check(where, 'World', rig.float_ctrls[-1], now)
+        fresh(None)
+        rig.set_mode('Float')
+        _jitter(rig, seed)
+        check('key=True without keys', 'World', rig.float_ctrls[-1], 10, True)
+
+        fresh()
+        cmds.currentTime(10)
+        keys = rt_fixture.key_state(nodes)
+        rt_space.switch_space('World', rig.float_ctrls[-1])
+        changed = rt_fixture.key_state(nodes) != keys
+        cmds.undo()
+        c.check('one undo puts every key back',
+                changed and rt_fixture.key_state(nodes) == keys)
+    return c.result()
+
+
 def _locator(value=0.0):
     '''A locator with a drv attribute, for driving a control.'''
     loc = cmds.spaceLocator()[0]
@@ -533,9 +598,9 @@ def test_driven(force=False):
         cmds.setAttr(f'{base}.space', lock=True)
         out, err, warnings = _switch(rt_space, 'World', rig, True)
         c.check('a keyed Space switches', rt_space.current_space(tip) == 'World', str(err))
-        c.check('and is keyed on this frame only',
+        c.check('and is keyed on this frame, and held on the one before',
                 cmds.keyframe(tip, at='space', q=True, vc=True)
-                == [rt_space.spaces(tip).index('World'), 0],
+                == [0, rt_space.spaces(tip).index('World'), 0],
                 str(cmds.keyframe(tip, at='space', q=True, vc=True)))
         c.check('key=True keys the controls that switched',
                 all(cmds.keyframe(x, at=a, q=True, kc=True)
@@ -782,6 +847,7 @@ def run_all(force=False):
         'follow': test_follow(True),
         'switch holds': test_switch_holds(True),
         'undo and keys': test_undo_and_keys(True),
+        'motion before': test_motion_before(True),
         'driven': test_driven(True),
         'targets': test_targets(True),
         'extra space': test_extra_space(True),
