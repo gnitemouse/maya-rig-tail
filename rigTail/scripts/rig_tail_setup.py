@@ -111,6 +111,10 @@ THINGS TO WATCH FOR
     _apply_frames and _reparent disconnect that first, or the joints jump.
     The build connects it again.
 
+    A locked rotate or jointOrient refuses the write, with the joints above
+    it already turned. Check the whole chain with _locked_channel before
+    writing to any of it.
+
 Functions:
     Run:
         setup_tails: find the chains and run every step that is on
@@ -339,6 +343,9 @@ def setup_tails(root=None, dry_run=None):
             # painted weights.
             with timer.phase('unbind'):
                 for rigname in active:
+                    # A chain with a locked joint isn't going to move either
+                    if _locked_channel(rt_constants.JOINTS_BN.get(rigname)):
+                        continue
                     if rt_maya.unbind_geometry(rigname):
                         skinned.append(rigname)
 
@@ -392,7 +399,8 @@ def run_setup(dry_run=None, skip=None):
             avoids.
 
     Return
-        dict: {'oriented': n, 'mirrored': n, 'dry_run': bool}.
+        dict: {'oriented': n, 'mirrored': n, 'dry_run': bool, 'locked':
+        {rigname: the locked channel its chain was skipped for}}.
     '''
     if dry_run is None:
         dry_run = bool(_cst('MIRROR_DRYRUN'))
@@ -407,8 +415,9 @@ def run_setup(dry_run=None, skip=None):
                 f'mirror_orient={mir_orient}{behavior}, '
                 f'mirror_joints={mir_joints}')
 
-    oriented = orient_chains(dry_run, skip) if do_orient else 0
-    mirrored = mirror_chains(dry_run, mir_orient, mir_joints, skip) \
+    locked = {}
+    oriented = orient_chains(dry_run, skip, locked) if do_orient else 0
+    mirrored = mirror_chains(dry_run, mir_orient, mir_joints, skip, locked) \
         if (mir_orient or mir_joints) else 0
     if not (do_orient or mir_orient or mir_joints):
         logger.info('Setup: nothing enabled (ORIENT_JOINTS, MIRROR_ORIENT '
@@ -426,9 +435,10 @@ def run_setup(dry_run=None, skip=None):
         # every option off, or with parts held back, moved nothing.
         if do_orient or mir_orient or mir_joints:
             _clear_rest_pose([p for p in rt_cache.active_parts()
-                              if p not in skip])
+                              if p not in skip and p not in locked])
 
-    return {'oriented': oriented, 'mirrored': mirrored, 'dry_run': dry_run}
+    return {'oriented': oriented, 'mirrored': mirrored, 'dry_run': dry_run,
+            'locked': locked}
 
 
 def _clear_rest_pose(rignames=None):
@@ -495,7 +505,30 @@ def show_joint_orients(show=True):
 # OPERATIONS ===========================================================
 # Both operate on the BN skeleton only (rt_constants.JOINTS_BN).
 
-def orient_chains(dry_run, skip=None):
+def _locked_channel(joints):
+    '''
+    The first locked rotate or jointOrient channel of a chain or its end
+    joint, or None. Connections don't matter, since _apply_frames breaks
+    them.
+
+    Arguments
+        joints (list): chain joints, root first; None for no chain.
+
+    Return
+        str or None: '<joint>.<channel>', the joint by its short name.
+    '''
+    if not joints:
+        return None
+    ee = _find_end_joint(joints[-1])
+    for jnt in list(joints) + ([ee] if ee else []):
+        for attr in ('rotate', 'jointOrient'):
+            for axis in 'XYZ':
+                if cmds.getAttr(f'{jnt}.{attr}{axis}', lock=True):
+                    return f'{rt_maya.leaf(jnt)}.{attr}{axis}'
+    return None
+
+
+def orient_chains(dry_run, skip=None, locked=None):
     '''
     Aim-orient every BN chain to remove intra-chain twist.
 
@@ -505,12 +538,15 @@ def orient_chains(dry_run, skip=None):
     joint's current up down the chain, keeping the roll it already has, and
     'best-fit' derives the roll from the chain's bend plane instead.
     Applies to every rig part, both sides. Skips chains with fewer than two
-    joints. To turn a single chain onto a different plane afterwards, use
+    joints, and with a warning, chains with a joint that is locked against
+    turning. To turn a single chain onto a different plane afterwards, use
     roll_chain.
 
     Arguments
         dry_run (bool): only log the intended changes, do not modify.
         skip (set): rignames to leave alone this run.
+        locked (dict): filled with {rigname: locked channel} for the chains
+            skipped for one.
 
     Return
         int: joints re-oriented (or that would be, in a dry run).
@@ -524,6 +560,13 @@ def orient_chains(dry_run, skip=None):
     for rigname in _active():
         joints = rt_constants.JOINTS_BN.get(rigname)
         if rigname in skip or not joints or len(joints) < 2:
+            continue
+        channel = _locked_channel(joints)
+        if channel:
+            logger.warning(f'Orient: {channel} is locked, so {rigname} was '
+                           f'not oriented. Unlock it and run Setup again')
+            if locked is not None:
+                locked[rigname] = channel
             continue
         try:
             positions = [cmds.xform(j, q=True, ws=True, translation=True)
@@ -598,7 +641,7 @@ def _report_twist(rigname, joints, positions, aim_axis, up_axis):
                 f'(aim={aim_axis}, up={up_axis}, {len(rolls)} segs)')
 
 
-def mirror_chains(dry_run, do_orient, do_positions, skip=None):
+def mirror_chains(dry_run, do_orient, do_positions, skip=None, locked=None):
     '''
     Reflect each L/R pair's BN chain across the symmetry plane.
 
@@ -615,13 +658,15 @@ def mirror_chains(dry_run, do_orient, do_positions, skip=None):
     MIRROR_AXIS as its normal (the standard rig convention: 'x' = the YZ
     plane at x=0). Orientation is copied as-is, so it does not remove twist;
     run orient_chains first for a clean source. No-op when RIGPARTS has no
-    L/R pair.
+    L/R pair. A target with a joint that is locked against turning is
+    skipped, with a warning.
 
     Arguments
         dry_run (bool): only log the intended changes, do not modify.
         do_orient (bool): reflect orientation (MIRROR_ORIENT).
         do_positions (bool): reflect positions (MIRROR_JOINTS).
         skip (set): rignames to leave alone this run.
+        locked (dict): as orient_chains.
 
     Return
         int: joints changed (or that would be, in a dry run).
@@ -673,6 +718,14 @@ def mirror_chains(dry_run, do_orient, do_positions, skip=None):
             logger.warning(f'Mirror: {source} ({len(src)}) and {target} '
                            f'({len(tgt)}) differ in joint count; mirroring '
                            f'the first {min(len(src), len(tgt))}')
+        channel = _locked_channel(tgt)
+        if channel:
+            logger.warning(f'Mirror: {channel} is locked, so {source} was '
+                           f'not mirrored onto {target}. Unlock it and run '
+                           f'Setup again')
+            if locked is not None:
+                locked[target] = channel
+            continue
         try:
             src_mats = [cmds.xform(j, q=True, ws=True, matrix=True)
                         for j in src]
@@ -2182,7 +2235,8 @@ def roll_chain(rigname, degrees):
         degrees (float): roll angle about the aim axis.
 
     Return
-        int: joints rolled (0 if none, or on a no-op angle).
+        int: joints rolled (0 if none, on a no-op angle, or when a joint is
+        locked against turning).
     '''
     rt_cleanup.detect_joints_bn()
     joints = rt_constants.JOINTS_BN.get(rigname)
@@ -2191,6 +2245,11 @@ def roll_chain(rigname, degrees):
         return 0
     if not degrees:
         logger.info(f'Roll: {rigname} angle is 0, nothing to do')
+        return 0
+    channel = _locked_channel(joints)
+    if channel:
+        logger.warning(f'Roll: {channel} is locked, so {rigname} was not '
+                       f'rolled. Unlock it first')
         return 0
 
     aim_axis = _cst('ORIENT_AIM_AXIS')

@@ -27,8 +27,11 @@ Functions:
     run_all: the math tests, and how to run the scene tests
     check_mirror: the mirror math, and one real L/R pair in every behavior
     check_skin: what is bound to a rig part, and how far it has moved
+    test_locked_joints: a chain with a locked joint is skipped whole. Opens
+        a new scene, so run_all and run_scene leave it out
     test_*: one test each. The docstring says what it checks.
 '''
+import logging
 import math
 
 import maya.cmds as cmds
@@ -37,6 +40,7 @@ import rig_tail_constants as rt_constants
 import rig_tail_cleanup as rt_cleanup
 import rig_tail_mirror as rt_mirror
 import rig_tail_setup as rt_setup
+import rig_tail_test_fixture as rt_fixture
 
 
 # Defaults for the sample squid scene.
@@ -586,6 +590,91 @@ def test_orient(rigname=DEFAULT_CHAIN):
     ok &= _verdict(f'orient {rigname} right-handed', rh)
     ok &= _verdict(f'orient {rigname} aim follows chain', aim_err < ANG_TOL,
                    f'max aim err={aim_err:.3f} deg')
+    return ok
+
+
+def test_locked_joints(force=False):
+    '''
+    A chain with a locked rotate or jointOrient is left as it was, by
+    Orient, Mirror and Roll, and the warning and the result name the joint.
+    The other chains go through, and so does the chain once it is unlocked.
+    Its mesh stays bound where Setup unbinds the others.
+
+    Opens a NEW SCENE with its own chains.
+    '''
+    rt_fixture.guard_unsaved(force)
+    lines = []
+
+    class Lines(logging.Handler):
+        def emit(self, record):
+            lines.append(record.getMessage())
+
+    def world(joints):
+        return [cmds.xform(j, q=True, ws=True, matrix=True) for j in joints]
+
+    def same(a, b):
+        return all(abs(x - y) < 1e-6 for m, n in zip(a, b) for x, y in zip(m, n))
+
+    handler = Lines()
+    rt_setup.logger.addHandler(handler)
+    saved_side = rt_constants.MIRROR_SOURCE_SIDE
+    ok = True
+    try:
+        with rt_fixture.isolated_constants():
+            # So that the locked chain is the one mirrored onto
+            rt_constants.MIRROR_SOURCE_SIDE = 'L'
+            rt_constants.BIND_GEOMETRY = True
+            rt_constants.KEEP_WEIGHTS = False
+            for channel in ('BN_R_tail_03_jnt.rotateY',
+                            'BN_R_tail_03_jnt.jointOrientZ',
+                            'BN_R_tail_00_jnt.rotateX', 'the end joint'):
+                parts = ('C_tail', 'L_tail', 'R_tail')
+                cmds.file(new=True, force=True)
+                cmds.group(em=True, n=rt_constants.GEOMETRY_GRP)
+                for p in parts:
+                    rt_fixture._make_chain(p, 8)
+                joints = {p: _chain_joints(p) for p in parts}
+                for p in parts:
+                    # Twisted along its length, so an orient turns the joints
+                    for j in joints[p]:
+                        cmds.setAttr(f'{j}.rotateX', 10)
+                    cmds.parent(cmds.polyCube(n=f'{p}_geo')[0],
+                                rt_constants.GEOMETRY_GRP)
+                    cmds.skinCluster(joints[p], f'{p}_geo', tsb=True, n=f'{p}_skin')
+                if channel == 'the end joint':
+                    tip = joints['R_tail'][-1]
+                    ee = rt_setup._find_end_joint(tip)
+                    channel = f"{ee.split('|')[-1]}.rotateZ"
+                cmds.setAttr(channel, lock=True)
+                before = {p: world(joints[p]) for p in parts}
+                for step, flags in (('orient', {'orient': True}),
+                                    ('mirror', {'mir_orient': True})):
+                    del lines[:]
+                    result = _run_setup_on(parts, **flags)
+                    ok &= _verdict(f'{step}, {channel}: the chain is untouched',
+                                   same(before['R_tail'], world(joints['R_tail'])))
+                    ok &= _verdict(f'{step}, {channel}: the result names it',
+                                   result.get('locked') == {'R_tail': channel},
+                                   str(result.get('locked')))
+                    ok &= _verdict(f'{step}, {channel}: a warning names it',
+                                   any(channel in line for line in lines), str(lines[-3:]))
+                    if step == 'orient':
+                        ok &= _verdict(f'orient, {channel}: the others are done', not any(
+                            same(before[p], world(joints[p])) for p in ('C_tail', 'L_tail')))
+                        bound = [p for p in parts if cmds.objExists(f'{p}_skin')]
+                        ok &= _verdict(f'orient, {channel}: only its mesh stays bound',
+                                       bound == ['R_tail'], str(bound))
+                ok &= _verdict(f'roll, {channel}: refused',
+                               rt_setup.roll_chain('R_tail', 45) == 0
+                               and same(before['R_tail'], world(joints['R_tail'])))
+                cmds.setAttr(channel, lock=False)
+                result = _run_setup_on(parts, orient=True)
+                ok &= _verdict(f'{channel}: oriented once unlocked',
+                               not result.get('locked')
+                               and not same(before['R_tail'], world(joints['R_tail'])))
+    finally:
+        rt_constants.MIRROR_SOURCE_SIDE = saved_side
+        rt_setup.logger.removeHandler(handler)
     return ok
 
 

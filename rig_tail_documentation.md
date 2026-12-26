@@ -171,6 +171,9 @@ Setup is optional and never runs during a build.
   without one is reported and skipped.
 - Two chains with the same rig part name are left alone, and the window reports
   the run as incomplete. See [Stray joints](#stray-joints).
+- A chain with a locked rotate or jointOrient on any joint isn't oriented,
+  mirrored onto or rolled. The warning names the joint. The other chains are
+  still done.
 - Dry Run doesn't apply to Roll Chain or Show Joint Local Axes, which act at
   once.
 

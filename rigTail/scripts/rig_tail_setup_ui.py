@@ -878,6 +878,7 @@ class RigTailSetupUI(QtWidgets.QDialog):
             (result.get('marked'), f"joint(s) marked '{rt_setup.STRAY_SUFFIX}'"),
             (result.get('reparented'), 'chain(s) reparented'),
             (result.get('duplicates'), 'ambiguous, skipped'),
+            (result.get('locked'), 'locked, skipped'),
             (result.get('unresolved'), 'chain(s) not reconciled'),
             (result.get('missing_chains'), 'chain(s) missing'),
             (result.get('missing_geo'), 'without geometry'),
@@ -902,6 +903,12 @@ class RigTailSetupUI(QtWidgets.QDialog):
                 'These rig parts were left untouched because Setup could '
                 'not tell which chain they meant, or where the mirrored '
                 f"chain belongs: {', '.join(held)}.{where}")
+        locked = result.get('locked') or {}
+        if locked:
+            notes.append(
+                'These rig parts were not turned because a joint is locked: '
+                + ', '.join(f'{part} ({channel})'
+                            for part, channel in locked.items()) + '.')
         if notes:
             QtWidgets.QMessageBox.warning(self, 'Setup incomplete',
                 summary + '\n\n' + '\n\n'.join(notes)
