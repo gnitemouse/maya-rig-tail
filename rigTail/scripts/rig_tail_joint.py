@@ -41,18 +41,18 @@ logger = logger_setup(__name__)
 
 def get_joint_chain(start, end=None):
     """
-    Get joint chain from start joint to optional end joint.
+    The joints of a chain, from a start joint to an optional end joint.
 
     Follows the first child at each level, stopping at an end joint or
     where the chain stops being this rig part's (see _same_rigpart).
 
     Arguments
         start (str): Starting joint name or DAG path
-        end (str): Optional ending joint (name or path; stops when reached)
+        end (str): Optional last joint (name or path), where the walk stops
 
     Return
-        list: List of joint DAG paths in chain order, empty when start does
-        not resolve to exactly one node
+        list: List of joint DAG paths in chain order, empty when start
+            doesn't match exactly one node
     """
     start = rt_maya.unique_path(start)
     if not start:
@@ -71,7 +71,7 @@ def get_joint_chain(start, end=None):
         if not children:
             break
         j = children[0]
-        # The marker is the joint's OWN name: testing the path would make
+        # The marker is in the joint's own name: testing the path would make
         # every descendant of an '_ee_' joint read as an end joint too.
         if rt_maya.is_end_joint(j):
             return chain
@@ -89,9 +89,9 @@ def _same_rigpart(parent, child):
     '''
     Whether a child joint belongs to the same rig part as its parent.
 
-    A name that can't be read answers True, so a hand-named chain is still
-    walked to its end. Only two joints that BOTH name a rig part, and not
-    the same one, are separated.
+    A name that can't be read gives True, so a chain named by hand is still
+    walked to its end. Only two joints whose names both have a rig part,
+    and not the same one, are separated.
 
     Arguments
         parent (str): the joint already in the chain
@@ -107,7 +107,7 @@ def _same_rigpart(parent, child):
 
 def get_joint_hierarchy(start_jnt, end_jnt=None):
     """
-    Return joints in deterministic DAG order (parent before child).
+    Every joint under a joint, in a fixed DAG order, parents first.
 
     Arguments
         start_jnt (str): Starting joint name or DAG path
@@ -137,7 +137,7 @@ def get_joint_hierarchy(start_jnt, end_jnt=None):
 
 def get_joint_position_from_list(joints):
     """
-    Get world positions from list of joints.
+    The world positions of a list of joints.
 
     Arguments
         joints (list): List of joint names
@@ -153,7 +153,7 @@ def get_joint_position_from_list(joints):
 
 def is_equal_joint(joint1, joint2, tolerance=0.1):
     """
-    Check if two joints are equal in translation and rotation.
+    Whether two joints have the same world translation and rotation.
 
     Arguments
         joint1 (str): First joint name
@@ -191,9 +191,9 @@ def set_joint_attributes(joints):
     Label each joint with a locked 'joint_pos' attribute running 0 at the
     base to 1 at the tip.
 
-    The value is the joint's normalised Greville abscissa on the FK curve,
+    The value is the joint's normalized Greville abscissa on the FK curve,
     not a distance: the parameter fraction that lands on that joint. The
-    variable-FK controls are placed with the same measure. The animator's
+    variable FK controls are placed with the same measure. The animator's
     `position` dial is in tail-length units, and a remapValue converts it.
     See rig_tail_fk.set_curveinfo_fk.
 

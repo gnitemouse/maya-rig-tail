@@ -135,7 +135,7 @@ def build_dial(attr):
 
 def sweep(skip=()):
     '''
-    Delete the build's dials that this build did not declare, from every
+    Delete the build's dials that this build didn't declare, from every
     control it touched: those of an option that is off, or the joint-scale
     dials of joints that are gone. They drive nothing. Their keys go with
     them. Call at the end of a build, before relay.
@@ -178,11 +178,12 @@ def sweep(skip=()):
 
 def relay():
     '''
-    Lay down again, in declared order, every declared node whose attributes
-    list in another order. Call once, at the end of a build.
+    Make the attributes again, in the declared order, on every declared
+    node whose attributes are listed in another order. Call once, at the
+    end of a build.
 
     Return
-        list: names of the nodes laid down
+        list: names of the nodes whose attributes were made again
     '''
     wanted = {}
     for node, attrs in declared().items():
@@ -234,13 +235,13 @@ def relay():
 
 def _closure(wanted, seed):
     '''
-    The nodes to lay down with seed, each from the index it must start at:
-    a master laid down takes every proxy of it, and the attributes after
-    that proxy, with it.
+    The nodes whose attributes are made again with seed's, each with the
+    index to start at: a master made again takes every proxy of it with
+    it, and the attributes after that proxy.
 
     Return
         tuple: ({node: start index}, None), or (partial, holder plug) when a
-            proxy of a master laid down is one the build did not declare
+            proxy of a master made again is one the build didn't declare
     '''
     starts = dict(seed)
     todo = list(seed)
@@ -260,7 +261,8 @@ def _closure(wanted, seed):
 
 
 def _master_first(wanted, starts):
-    '''The nodes in starts ordered so each master's node precedes its holders.'''
+    '''The nodes in starts, ordered so each master's node comes before its
+    holders.'''
     after = {node: set() for node in starts}
     for node in starts:
         for attr in wanted[node][starts[node]:]:
@@ -324,7 +326,7 @@ def _snapshot(node, attr):
         lock=cmds.getAttr(plug, lock=True),
         master=sources[0] if proxy and sources else None,
         sources=[] if proxy else sources[:1],
-        # A proxy of this one is laid down with it, and made a proxy again
+        # A proxy of this one is made again with it, and made a proxy again
         dests=[d for d in cmds.listConnections(plug, s=0, d=1, p=1, scn=True) or []
                if not is_proxy(d)],
         value=None if proxy else cmds.getAttr(plug),

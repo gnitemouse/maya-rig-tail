@@ -57,15 +57,15 @@ logger = logger_setup(__name__)
 
 def linspace(start, stop, n):
     """
-    Generate n evenly spaced values from start to stop (inclusive).
+    n evenly spaced values from start to stop, both included.
 
     Arguments
         start (float): Start value
         stop (float): End value
         n (int): Number of values to generate
 
-    Yields:
-        float: Each value in the sequence
+    Return
+        generator: each value in the sequence, as a float
     """
     if n == 1:
         yield stop
@@ -95,11 +95,11 @@ def cumulative_lengths(points):
 
 def length_fractions(points):
     """
-    cumulative_lengths normalised to 0..1, base to tip.
+    cumulative_lengths scaled to 0..1, base to tip.
 
-    This is the metric an animator reads as 'how far along the tail': it is
-    evenly spaced in space, unlike joint INDEX, which bunches toward the tip
-    on a tapered chain.
+    This is the measure an animator reads as 'how far along the tail': it is
+    evenly spaced in space, unlike the joint index, which bunches toward the
+    tip on a tapered chain.
 
     Arguments
         points (list): List of [x, y, z] positions
@@ -132,7 +132,7 @@ def nearest_index(values, target):
 
 def greville_fractions(num, degree=3):
     """
-    Normalised Greville abscissae for a clamped uniform NURBS curve.
+    Normalized Greville abscissae for a clamped uniform NURBS curve.
 
     A CV influences a stretch of curve. Its Greville abscissa is the
     parameter that belongs to it most: for CV j of a degree-d curve, the
@@ -143,7 +143,7 @@ def greville_fractions(num, degree=3):
     joint. The first two joints are furthest off.
 
     Not a closest-point query, which would be more accurate at the first
-    joints but might not increase from joint to joint. joint_pos MUST
+    joints but might not increase from joint to joint. joint_pos must
     increase, or falloff_rotation would give one control's rotation to two
     separate stretches of tail.
 
@@ -183,10 +183,10 @@ def clamp_degree(num, degree=3):
 def clamped_uniform_knots(num, degree=3):
     """
     Full knot vector for the curve cmds.curve(p=...) builds: clamped ends,
-    unit-spaced interior, num+degree+1 knots.
+    inner knots one apart, num+degree+1 knots.
 
-    Maya's own .knots data omits the outermost knot at each end; this
-    returns the mathematical vector, which is what an evaluator needs.
+    Maya's own .knots data leaves out the outermost knot at each end; this
+    returns the whole vector, which is what an evaluator needs.
 
     Arguments
         num (int): Number of CVs
@@ -204,11 +204,11 @@ def clamped_uniform_knots(num, degree=3):
 
 def transform_vector(vec, matrix):
     """
-    Transform a DISPLACEMENT by a matrix: the 3x3 part only, no translation.
+    Transform a displacement by a matrix: the 3x3 part only, no translation.
 
     Maya matrices are row-major and vectors multiply on the left (v * M).
-    pointMatrixMult in vectorMultiply mode does the same, so it undoes a
-    value baked here with the inverse matrix.
+    pointMatrixMult in vectorMultiply mode does the same, so with the
+    inverse matrix it undoes a value worked out here and stored.
 
     Arguments
         vec (list): [x, y, z] displacement
@@ -226,7 +226,7 @@ def invert_matrix(matrix):
 
     Goes through MMatrix rather than transposing the 3x3, which is only the
     inverse when the matrix is a pure rotation. The frames this is used on
-    carry the rig's global scale as well.
+    have the rig's global scale in them as well.
 
     Arguments
         matrix (list): 16 floats, row-major, as cmds.getAttr returns
@@ -279,7 +279,7 @@ def bspline_point(cvs, u, degree=3):
 
 def bspline_arclength_table(cvs, degree=3, samples=0):
     """
-    Sample a clamped uniform B-spline and accumulate arclength along it.
+    Sample a clamped uniform B-spline and add up the arclength along it.
 
     For B-splines only. A curve that passes through its points needs another
     table.
@@ -287,10 +287,10 @@ def bspline_arclength_table(cvs, degree=3, samples=0):
     Arguments
         cvs (list): CV positions, each an [x, y, z]
         degree (int): Curve degree (clamped against the CV count)
-        samples (int): Sample count; 0 picks 8 per CV, floor 200
+        samples (int): Sample count; 0 picks 8 per CV, and at least 200
 
     Return
-        (list, list): (points, cumulative) - cumulative[i] is the arclength
+        (list, list): (points, cumulative); cumulative[i] is the arclength
             from the start to points[i], so cumulative[-1] is the total
     """
     n = len(cvs)
@@ -315,7 +315,7 @@ def bspline_at_arclength(points, cumulative, target):
     """
     Point at a given arclength along a sampled curve.
 
-    Interpolates INSIDE the sample interval. Snapping to the nearest sample
+    Interpolates inside the sample interval. Snapping to the nearest sample
     would be too coarse for solver_curve_cvs, whose passes would then not
     converge.
 
@@ -342,11 +342,13 @@ def bspline_at_arclength(points, cumulative, target):
 
 def get_axis_orientation(nodes, secondary_axis=False):
     """
-    Guess axis orientation for a list of objects based on pivot world positions.
+    Guess the world axis a list of objects runs along, from the spread of
+    their world pivot positions.
 
     Arguments
         nodes (list): List of objects
-        secondary_axis (bool): If True, return secondary axis; else return up axis
+        secondary_axis (bool): If True, return a second axis to go with it;
+            else the axis along which the pivots spread the most
 
     Return
         str: '+x', '+y', or '+z' representing the axis
@@ -384,7 +386,7 @@ def get_axis_orientation(nodes, secondary_axis=False):
 
 def get_local_orientation(nodes, tol=1e-5):
     """
-    Determine which local axis of the first node the chain extends along.
+    Which local axis of the first node the chain runs along.
 
     Compares the first node with the nearest following node that is not in
     the same place, since a chain can have several joints on one point.
@@ -399,7 +401,7 @@ def get_local_orientation(nodes, tol=1e-5):
 
     Return
         str: '+x', '+y', '+z', '-x', '-y', or '-z', or None if the chain
-            direction cannot be determined
+            direction can't be found
     """
     if len(nodes) < 2:
         logger.warning('Need at least 2 nodes to determine chain direction')
@@ -447,7 +449,7 @@ def get_local_orientation(nodes, tol=1e-5):
 
 def get_local_pos(node):
     """
-    Get node's local (object-space) position.
+    A node's local (object space) position.
 
     Arguments
         node (str): Node name
@@ -460,7 +462,7 @@ def get_local_pos(node):
 
 def get_world_pos(node):
     """
-    Get node's world position.
+    A node's world position.
 
     Arguments
         node (str): Node name
@@ -473,7 +475,7 @@ def get_world_pos(node):
 
 def get_local_vec_to_worldspace(node, vec=om.MVector.kXaxisVector):
     """
-    Transform a local axis vector to worldspace.
+    A local axis vector in world space.
 
     Arguments
         node (str): Node name
@@ -489,7 +491,7 @@ def get_local_vec_to_worldspace(node, vec=om.MVector.kXaxisVector):
 
 def get_local_vec(start_node, end_node):
     """
-    Get normalized direction vector from start to end node.
+    The normalized direction vector from start to end node.
 
     Arguments
         start_node (str): Start node name
@@ -506,7 +508,7 @@ def get_local_vec(start_node, end_node):
 
 def get_vec_length(start_node, end_node):
     """
-    Get distance between two nodes.
+    The distance between two nodes.
 
     Arguments
         start_node (str): Start node name
@@ -523,7 +525,7 @@ def get_vec_length(start_node, end_node):
 
 def axis_vector_colinearity(node, vec):
     """
-    Find which local axis of a node is most aligned with a world vector.
+    Which local axis of a node points most nearly along a world vector.
 
     Arguments
         node (str): Node name

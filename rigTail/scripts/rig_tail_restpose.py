@@ -55,11 +55,12 @@ import rig_tail_joint as rt_joint
 
 logger = logger_setup(__name__)
 
-# Locked world-matrix attribute holding a BN joint's captured rest pose. A
-# full matrix (not just the position the anchor uses) is stored so a future
-# method can read the rest orientation too without a re-capture. Capturing
-# again after the first build would store the already-smoothed pose and
-# defeat the whole fix.
+# Locked world-matrix attribute holding a BN joint's stored rest pose. The
+# whole matrix is stored, not only the position the IK curve uses, so
+# rig_tail_cleanup.capture_bn_poses can put the joint's rest orientation
+# back too. Storing it again after the first build would store the pose the
+# spline has already smoothed, which is what this attribute is there to
+# prevent.
 REST_ATTR = 'restMatrix'
 
 
@@ -67,10 +68,10 @@ def capture_rest_pose(rignames=None):
     '''
     Store each BN joint's rest world matrix, once.
 
-    Call while BN is at true rest, at the start of the build, before the IK
-    curve and spline smooth anything. Guarded per joint on the attribute's
-    absence, so a joint that already carries one is left alone rather than
-    re-captured from a smoothed BN.
+    Call while BN is at its true rest, at the start of the build, before
+    the IK curve and spline smooth anything. Only a joint without the
+    attribute is stored, so a joint that already has one is left alone
+    rather than stored again from a smoothed BN.
 
     Arguments
         rignames (list): Parts to capture, or None for all of
@@ -81,7 +82,7 @@ def capture_rest_pose(rignames=None):
             if not cmds.objExists(jnt):
                 continue
             if cmds.attributeQuery(REST_ATTR, node=jnt, exists=True):
-                continue  # already captured: never overwrite (would store the smoothed pose)
+                continue  # already stored: never overwrite with the smoothed pose
             try:
                 mtx = cmds.xform(jnt, q=True, ws=True, m=True)
                 cmds.addAttr(jnt, ln=REST_ATTR, dt='matrix')
@@ -94,13 +95,13 @@ def capture_rest_pose(rignames=None):
 
 def rest_positions(rigname, joints):
     '''
-    Stored rest world positions for a rig part, aligned to a target chain.
+    Stored rest world positions for a rig part, one per joint of a chain.
 
-    Rest is captured on the BN chain, and FK/IK are duplicated from BN one
-    to one, so the BN rest positions line up with whichever chain is passed
-    in. Returns None when no complete rest pose is stored (a joint missing
-    its attribute, or a length mismatch), so callers fall back to live
-    positions.
+    Rest is stored on the BN chain, and FK and IK are copied from BN one to
+    one, so the BN rest positions line up with whichever chain is passed
+    in. Returns None when no complete rest pose is stored (a joint without
+    its attribute, or chains of different lengths), so callers use the
+    live positions instead.
 
     Arguments
         rigname (str): Rig part name.
@@ -123,11 +124,11 @@ def rest_positions(rigname, joints):
 
 def curve_source_positions(rigname, joints):
     '''
-    Positions the IK curve should be built from (the anchor's swap point).
+    Positions the IK curve should be built from.
 
     Returns the stored rest pose when one is complete, so every rebuild
-    traces the same source. Falls back to the joints' live world positions
-    when nothing is captured yet or the store is incomplete.
+    starts from the same positions. Falls back to the joints' live world
+    positions when nothing is stored yet or the stored pose is incomplete.
 
     Arguments
         rigname (str): Rig part name.
@@ -146,9 +147,9 @@ def clear_rest_pose(rignames=None):
     '''
     Remove the stored rest pose from a part's BN joints.
 
-    For re-capturing on a corrected/clean scene, or resetting during testing.
-    The next build recaptures from whatever pose BN is in, so only clear when
-    BN is (or will be rebuilt to) the pose you want recorded.
+    For storing it again on a corrected scene, or resetting it in tests.
+    The next build stores whatever pose BN is in, so only clear it when BN
+    is in the pose you want stored, or will be before the next build.
 
     Arguments
         rignames (list): Parts to clear, or None for all of rt_constants.RIGPARTS.

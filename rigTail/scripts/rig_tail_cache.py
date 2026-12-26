@@ -2,8 +2,8 @@
 # rig_tail_cache.py
 author: Daisy Jane @gnitemouse
 
-Answers two questions for a build: which rig parts to work on, and whether
-the rig that is there can be used again.
+Tells a build which rig parts to work on, and whether the rig that is there
+can be used again.
 
 This header is a guide to the module. It explains the groups of rig parts,
 the comparison with the last build, and what to watch for.
@@ -89,12 +89,13 @@ def active_parts():
     """
     Rig parts the build should act on: RIGPARTS minus RIGPARTS_EXCLUDE.
 
-    Every build phase iterates this instead of RIGPARTS, so an excluded part
-    is neither torn down nor rebuilt. Work that concerns the whole roster,
-    such as the attributes on the cog, still reads RIGPARTS.
+    Every build phase loops over this instead of RIGPARTS, so an excluded
+    part is neither torn down nor rebuilt. Work for the whole roster, such
+    as the attributes on the cog, still reads RIGPARTS.
 
-    Falls back to the full RIGPARTS list on a session started before
-    active_rigparts existed, since rig_tail_constants is never reloaded.
+    Falls back to the full RIGPARTS list when the loaded rig_tail_constants
+    comes from older code without active_rigparts, since the Setup and
+    Build launchers don't reload it.
 
     Return
         list: included rig part names, in RIGPARTS order
@@ -120,7 +121,7 @@ def include_parts(rignames):
 
     For the builds that name their parts (rig_tail_single,
     rig_tail_selected), which must build what was asked for.
-    rig_tail_multiple does not call this, since the exclusion is the user's
+    rig_tail_multiple doesn't call this, since the exclusion is the user's
     choice there.
 
     Arguments
@@ -140,7 +141,7 @@ def scene_order():
     """
     The rig parts the scene's cog has an IKFK switch for, in the order the
     channel box lists them. A part taken off RIGPARTS keeps its switch while
-    its rig stands, so this remembers where it was.
+    its rig is in the scene, so this remembers where it was.
 
     Return
         list: rig part names; [] without a cog
@@ -178,10 +179,10 @@ def built_parts():
     Every rig part with a built rig in the scene, whether or not RIGPARTS
     lists it.
 
-    An unlisted part is recognized by its manifest or, on a rig built
-    before there was one, by a base control carrying the TWIST divider every
-    build gives it. The name alone is not enough: an autorigger's control can
-    be named like a base control.
+    An unlisted part is recognized by its manifest or, on a rig built by a
+    version without manifests, by a base control with the TWIST divider
+    every build gives it. The name alone isn't enough: an autorigger's
+    control can be named like a base control.
 
     Return
         list: the listed parts in RIGPARTS order, then the rest by name
@@ -206,8 +207,8 @@ def built_parts():
 def standing_parts():
     """
     The rig parts a build leaves as they are: the excluded ones, and any
-    built part RIGPARTS does not list. Nothing scene-wide in a build may
-    take what belongs to them.
+    built part RIGPARTS doesn't list. Nothing a build does to the whole
+    scene may take what belongs to them.
 
     Return
         list: rig part names
@@ -220,14 +221,14 @@ def place_index(roster, name, anchor=None, scene=None):
     """
     Where a rig part joins a roster without moving any part already in it.
 
-    Beside its neighbours on the cog when the scene still lists it (a part
+    Beside its neighbors on the cog when the scene still lists it (a part
     removed and added again goes back to its slot); otherwise right after
     anchor (a mirror target after its source); otherwise at the end.
 
     Arguments
         roster (list): Rig part names in order; name not among them
         name (str): The part joining
-        anchor (str): Part to follow when the scene does not place it
+        anchor (str): Part to follow when the scene doesn't place it
         scene (list): scene_order(), when the caller has it already
 
     Return
@@ -285,9 +286,10 @@ def validate_cache():
     Bring the cache in step when RIGPARTS or ROOT differ from the
     LAST_BUILD state.
 
-    A part that left RIGPARTS keeps its joint lists while its rig stands:
-    Remove Rig restores its skeleton from them. A part that joined is rebuilt
-    in full, since the build settings may have changed while it was away.
+    A part that left RIGPARTS keeps its joint lists while its rig is in the
+    scene: Remove Rig restores its skeleton from them. A part that joined is
+    rebuilt in full, since the build settings may have changed while it was
+    away.
     """
     # Check if RIGPARTS changed
     if set(rt_constants.RIGPARTS) != set(rt_constants.LAST_BUILD['rigparts']):
@@ -318,14 +320,14 @@ def validate_cache_structure(fk=None, ik=None):
     the full teardown path.
 
     NUM_CTRL_FK and NUM_CTRL_IK set the SDK group, curve CV and cluster
-    layout, and INDIV_FK adds or removes the per-joint FK controls, so
-    reusing the previous nodes down the light path would mix two layouts.
+    layout, and INDIV_FK adds or removes the FK control of each joint, so
+    reusing the previous nodes on the light path would mix two layouts.
 
-    The BUILD MODE counts as structure too. The light path only touches the
+    The build mode counts as structure too. The light path only touches the
     modes being built, so after a change from FK+IK to FK it would leave the
     old IK curves, clusters and handles in the scene.
 
-    Stored values are refreshed on every call.
+    The stored values are updated on every call.
 
     Arguments
         fk (bool): FK is being built this run; None skips the mode check
@@ -371,11 +373,11 @@ def validate_cache_joints(rigname, tol=None):
 
     Positions are compared per joint by Euclidean distance within tol
     rather than exactly: building the rig drives the BN joints through
-    the OPM network, which perturbs world positions by float noise.
+    the OPM network, which moves world positions by float noise.
 
     Arguments
         rigname (str): Name of rig component
-        tol (float): Max per-joint position drift in scene units.
+        tol (float): Most a joint may have moved, in scene units.
             Defaults to rt_constants.JOINT_POS_TOLERANCE.
 
     Return
@@ -416,7 +418,7 @@ def validate_cache_joints(rigname, tol=None):
 
 def cache_controls_ik(rigname):
     """
-    Scan the scene for a rig part's IK controls and cache them.
+    Find a rig part's IK controls in the scene and store them.
 
     rig_tail_control is imported inside the call, since it imports this
     module in turn.
@@ -436,10 +438,10 @@ def cache_controls_ik(rigname):
 
 def clear_control_cache():
     """
-    Drop every cached control, so the next read rescans the scene.
+    Drop every stored control, so the next read searches the scene again.
 
     Called at the start of each build and cleanup: the cache must never
-    outlive the scene state it was read from.
+    outlast the scene it was read from.
     """
     global _CONTROL_CACHE
     _CONTROL_CACHE.clear()
@@ -447,7 +449,8 @@ def clear_control_cache():
 
 def get_cached_controls_ik(rigname):
     """
-    A rig part's IK controls, scanning the scene only on a cache miss.
+    A rig part's IK controls, searching the scene only when none are
+    stored.
 
     Arguments
         rigname (str): Name of rig component

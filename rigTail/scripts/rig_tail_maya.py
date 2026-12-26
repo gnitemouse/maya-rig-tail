@@ -160,14 +160,14 @@ logger = logger_setup(__name__)
 # BUILD PERFORMANCE SCOPE ==============================================
 
 # True while build_performance_scope() has the viewport refresh suspended.
-# cmds.refresh has no query for the suspend state, so it is tracked here
-# for force_refresh() to restore correctly.
+# cmds.refresh has no query for the suspend state, so it is kept here for
+# force_refresh() to put back.
 _REFRESH_SUSPENDED = False
 
 def _refresh(**kwargs):
     """
-    cmds.refresh that tolerates batch/mayapy sessions, where refresh can
-    raise instead of no-op.
+    cmds.refresh that works in batch and mayapy sessions, where refresh can
+    raise instead of doing nothing.
     """
     try:
         cmds.refresh(**kwargs)
@@ -185,10 +185,10 @@ def build_performance_scope(name='rig_tail build'):
       The previous mode is restored afterwards.
     - One undo chunk: the build undoes as a single step.
 
-    Re-entrant: a scope opened inside another one is a no-op, so the
-    entry points in rig_tail.py can each wrap their own pipeline.
-    Everything is restored in a finally block, so an aborted build
-    (abort_build raises) cannot leave the viewport suspended.
+    A scope opened inside another one does nothing, so the entry points in
+    rig_tail.py can each wrap their own steps. Everything is put back in a
+    finally block, so a stopped build (abort_build raises) can't leave the
+    viewport suspended.
     """
     global _REFRESH_SUSPENDED
     if _REFRESH_SUSPENDED:
@@ -229,19 +229,18 @@ def build_timer(name='build'):
     Which phase takes longest depends on the scene. Reported at INFO, so it
     shows up in a normal run.
 
-    Usage:
         with build_timer('rig_tail_multiple') as timer:
             with timer.phase('cleanup'):
                 ...
 
-    Steps inside a phase are timed with the module-level timed(), which
-    finds this timer on its own and reports on a second line.
+    Steps inside a phase are timed with the module's timed(), which finds
+    this timer by itself and reports on a second line.
 
     Arguments
         name (str): Label for the run, normally the entry point's name
 
-    Yield:
-        _PhaseTimer: Call .phase(label) around each phase
+    Return
+        _PhaseTimer: the with target; call .phase(label) around each phase
     """
     global _ACTIVE_TIMER
     timer = _PhaseTimer(name)
@@ -251,27 +250,28 @@ def build_timer(name='build'):
         yield timer
     finally:
         _ACTIVE_TIMER = previous
-        # Report even on an aborted build: knowing which phase it died in,
-        # and how long it had been running, is the point
+        # Report even on a stopped build: which phase it stopped in, and how
+        # long it had been running, is what the report is for
         timer.report()
 
 
 @contextmanager
 def timed(label):
     """
-    Time one step of the build in progress; a no-op outside a build_timer.
+    Time one step of the build in progress; does nothing outside a
+    build_timer.
 
     Wrap a step to see its time in the log of the next build:
 
         with rt_maya.timed('cleanup.unbind'):
             rt_maya.unbind_geometry(rigname)
 
-    Re-entering a label accumulates, and the call count is reported with
-    the total, so 'per part' costs are visible as such. Labels are free
-    text; the convention is '<phase>.<step>'.
+    A label used again adds to its total, and the call count is reported
+    with it, so a cost that is paid once per part shows as such. Labels are
+    free text, by convention '<phase>.<step>'.
 
     Arguments
-        label (str): Step name, e.g. 'cleanup.unbind'
+        label (str): Step name, for example 'cleanup.unbind'
     """
     timer = _ACTIVE_TIMER
     if timer is None:
@@ -287,7 +287,7 @@ def timed(label):
 
 
 class _PhaseTimer:
-    """Accumulates wall-clock time per phase label. See build_timer."""
+    """Adds up wall-clock time per phase label. See build_timer."""
 
     def __init__(self, name):
         self.name = name
@@ -297,7 +297,7 @@ class _PhaseTimer:
 
     @contextmanager
     def phase(self, label):
-        """Time one phase. Re-entering a label adds to its total."""
+        """Time one phase. A label used again adds to its total."""
         started = time.perf_counter()
         try:
             yield
@@ -312,9 +312,9 @@ class _PhaseTimer:
 
     def report(self, top=12):
         """
-        Log the summary: per-phase times and the total, then the slowest
-        timed() steps (they overlap the phases, and each other where a step
-        wraps another, so they are listed rather than summed).
+        Log the summary: the time of each phase and the total, then the
+        slowest timed() steps. These overlap the phases, and each other
+        where a step wraps another, so they are listed rather than added.
 
         Arguments
             top (int): How many steps to list, slowest first
@@ -336,10 +336,10 @@ class _PhaseTimer:
 
 def force_refresh():
     """
-    Force a full evaluation/redraw even while build_performance_scope has
-    refresh suspended (temporarily resumes it), for the places that need
-    the DG settled mid-build (e.g. match_fk_to_ik_rest reading the IK
-    joints' final rest).
+    Force a full evaluation and redraw even while build_performance_scope
+    has refresh suspended, by resuming it for a moment. For the places that
+    need the DG evaluated partway through a build, such as
+    match_fk_to_ik_rest reading the IK joints' final rest.
     """
     if _REFRESH_SUSPENDED:
         _refresh(suspend=False)
@@ -354,11 +354,10 @@ def force_refresh():
 
 def ensure_plugins(plugins=('matrixNodes',)):
     """
-    Load plugins the rig build depends on. When a node type's plugin is
-    unloaded (common in mayapy/batch sessions), cmds.createNode does
-    not error -- it silently creates a useless 'unknown' placeholder
-    node with no attributes -- so required plugins must be loaded
-    before any nodes are created.
+    Load the plugins the build needs. When a node type's plugin isn't
+    loaded, as is common in mayapy and batch sessions, cmds.createNode
+    doesn't fail. It creates an 'unknown' node with no attributes, without
+    a warning, so the plugins must be loaded before any node is created.
 
     Arguments
         plugins (tuple): Plugin names to load
@@ -376,7 +375,7 @@ def ensure_plugins(plugins=('matrixNodes',)):
 
 def obj_exists(node):
     """
-    Check if Maya object exists.
+    Whether a Maya object exists.
 
     Arguments
         node (str): Node name
@@ -396,11 +395,11 @@ def unique_path(node):
     Callers resolve names to full paths up front instead of catching that.
 
     Arguments
-        node (str): Node name or DAG path (None/'' is accepted)
+        node (str): Node name or DAG path (None or '' is accepted)
 
     Return
         str or None: full path, or None when the name is missing or
-        matches more than one node (both are logged)
+            matches more than one node (both are logged)
     '''
     if not node:
         return None
@@ -439,14 +438,14 @@ def is_end_joint(node):
         node (str): Node name or DAG path
 
     Return
-        bool: True when the node's own name carries the '_ee_' marker
+        bool: True when the node's own name has the '_ee_' marker
     '''
     return '_ee_' in leaf(node)
 
 
 def is_marked_stray(node):
     '''
-    Whether a node carries the Setup phase's '_del' mark, by its own name.
+    Whether a node has the Setup phase's '_del' mark, by its own name.
 
     The mark says no rig part owns this joint. Test for it wherever a name
     is read, because a name that can't be read otherwise counts as a joint
@@ -456,14 +455,16 @@ def is_marked_stray(node):
         node (str): Node name or DAG path
 
     Return
-        bool: True when the node's own name carries the mark
+        bool: True when the node's own name has the mark
     '''
     return rt_constants.STRAY_SUFFIX in leaf(node)
 
 
 def remove(node):
     """
-    Delete Maya object safely, handling connected nodes.
+    Delete one node. The curveInfo nodes it drives go with it, and other
+    nodes connected to it stay, because it is disconnected first; a
+    constraint is deleted without that step.
 
     Arguments
         node (str): Node to delete
@@ -479,10 +480,10 @@ def remove(node):
 
 def curveinfo_consumers(nodes):
     """
-    The curveInfo nodes fed by a list of nodes, INCLUDING through their
+    The curveInfo nodes driven by a list of nodes, including through their
     shapes.
 
-    A curve reaches its curveInfo from the SHAPE
+    A curve is connected to its curveInfo from the shape
     ('curveShape.worldSpace[0] -> curveInfo.inputCurve'), so asking the
     transform for connections never finds it. Deleting the curve without
     this leaves a curveInfo with no input, which then prints 'No valid NURBS
@@ -492,7 +493,7 @@ def curveinfo_consumers(nodes):
         nodes (list): Nodes about to be deleted
 
     Return
-        list: curveInfo nodes that would be orphaned
+        list: curveInfo nodes that would be left with no input
     """
     nodes = [n for n in nodes if n]
     if not nodes:
@@ -539,7 +540,7 @@ def remove_nodes(nodes):
 
 def existing(nodes):
     """
-    The nodes in a list that exist, in ONE command.
+    The nodes in a list that exist, in one command.
 
     cmds.ls resolves a whole list at once where objExists asks per node, and
     teardown filters lists of hundreds at a time.
@@ -548,7 +549,7 @@ def existing(nodes):
         nodes (list): Node names, possibly with duplicates or None
 
     Return
-        list: the existing ones, deduped
+        list: the existing ones, each once
     """
     nodes = [n for n in dict.fromkeys(nodes) if n]
     if not nodes:
@@ -562,7 +563,7 @@ def existing(nodes):
 
 def parent_to(node, parent, a=False, r=False):
     """
-    Parent node to given parent. Check first if already parent.
+    Parent a node, unless it is already under that parent.
 
     Arguments
         node (str): Node to parent
@@ -581,7 +582,7 @@ def parent_to(node, parent, a=False, r=False):
 
 def is_parent(node, parent):
     """
-    Check if node is already a child of parent.
+    Whether a node is already a child of parent.
 
     Arguments
         node (str): Child node
@@ -600,7 +601,7 @@ def is_parent(node, parent):
 
 def get_constraint(node, typ=None):
     """
-    Get constraints on a node.
+    The constraints on a node.
 
     Arguments
         node (str): Node to query
@@ -622,7 +623,8 @@ def get_constraint(node, typ=None):
 
 def get_geometry_from_scene():
     """
-    Collect ungrouped geometry from scene (top-level mesh transforms).
+    The geometry that isn't in a group: the mesh transforms at the top
+    level of the scene.
 
     Return
         list: List of mesh transform names
@@ -637,7 +639,7 @@ def get_geometry_from_scene():
 
 def is_geometry(node):
     """
-    Check if node is or contains mesh geometry.
+    Whether a node is a mesh or a transform with a mesh shape.
 
     Arguments
         node (str): Node to check
@@ -648,9 +650,9 @@ def is_geometry(node):
     if cmds.objectType(node, i='mesh'):
         return True
     elif cmds.objectType(node, i='transform'):
-        # Full paths: short shape names are ambiguous when the scene
-        # contains duplicate node names ('rivetsShape' under two
-        # different 'rivets' transforms)
+        # Full paths: short shape names are ambiguous when the scene has
+        # two nodes of the same name ('rivetsShape' under two 'rivets'
+        # transforms)
         shapes = cmds.listRelatives(node, s=True, f=True) or []
         for shp in shapes:
             if cmds.objectType(shp, i='mesh'):
@@ -660,7 +662,7 @@ def is_geometry(node):
 
 def list_hierarchy(root, end=None, predicate=None):
     """
-    Iterative traversal of transform hierarchy.
+    Every transform under a node, walked without recursion.
 
     Arguments
         root (str): Starting transform
@@ -691,7 +693,7 @@ def list_hierarchy(root, end=None, predicate=None):
 
 def disconnect_all(node, source=True, destination=True, attrs=None):
     """
-    Disconnect all connections from/to a node.
+    Disconnect every connection to and from a node.
 
     Arguments
         node (str): Node to disconnect
@@ -703,8 +705,8 @@ def disconnect_all(node, source=True, destination=True, attrs=None):
         return
 
     def disconnect(src, dst):
-        # One undisconnectable pair (locked plug, connection into an
-        # unknown node such as Node Editor bookkeeping) must not abort
+        # One pair that can't be disconnected (a locked plug, a connection
+        # into an unknown node such as the Node Editor's own) must not stop
         # the whole cleanup
         try:
             cmds.disconnectAttr(src, dst)
@@ -755,8 +757,8 @@ def disconnect_nodes(nodes, source=True, destination=True, verified=False):
 
     broken = 0
     def disconnect(src, dst):
-        # One undisconnectable pair must not abort the cleanup; same rule
-        # as disconnect_all
+        # One pair that can't be disconnected must not stop the cleanup;
+        # the same rule as disconnect_all
         nonlocal broken
         try:
             cmds.disconnectAttr(src, dst)
@@ -778,7 +780,7 @@ def disconnect_nodes(nodes, source=True, destination=True, verified=False):
 def ensure_connect(src, dst):
     """
     Connect src to dst unless the two are already connected, so a
-    rebuild over a live rig re-runs as a query.
+    rebuild over a live rig only queries.
 
     Asks isConnected, ignoring the unitConversion Maya inserts on an
     angle plug, rather than comparing names: listConnections names a
@@ -796,7 +798,7 @@ def ensure_connect(src, dst):
 
 def break_connection(plug):
     """
-    Break plug connection.
+    Disconnect a plug from its source.
 
     Arguments
         plug (str): Attribute plug to disconnect
@@ -810,7 +812,7 @@ def break_connection(plug):
     plug = cmds.connectionInfo(plug, ged=True)
 
     # -icn also deletes the driver, an animCurve or a conversion node, so
-    # that rebuilds leave no orphans. It does nothing on a read-only plug,
+    # that rebuilds leave no unused nodes. It does nothing on a read-only plug,
     # as on a referenced node. A plug that is still connected afterwards
     # gets a plain disconnect.
     try:
@@ -834,19 +836,19 @@ def opm(node):
     node at identity but in the same world position.
 
     A joint or group then holds its rest pose in offsetParentMatrix, and
-    translate/rotate/scale are free for the rig to drive.
+    translate, rotate and scale are free for the rig to drive.
 
     When the local matrix is already identity, as on a new group, only the
     channels are unlocked, which is much faster.
 
     Arguments
-        node (str): Node to bake transforms
+        node (str): Node whose transform moves into offsetParentMatrix
     """
     local_matrix = om.MMatrix(cmds.xform(node, q=1, m=1, os=1))
     if local_matrix.isEquivalent(IDENTITY_MATRIX):
-        # An identity local matrix IS every channel at its default, which is
-        # all has_non_default_locked_attributes tests for, so the locked-attr
-        # scan below can be skipped along with the bake.
+        # An identity local matrix means every channel is at its default,
+        # which is all has_non_default_locked_attributes tests for, so the
+        # locked attribute scan below can be skipped along with the bake.
         logger.trace(f"'{node}' is already at identity, nothing to bake")
         reset_transforms(node, local_matrix=local_matrix)
         return
@@ -863,7 +865,7 @@ def opm(node):
 
 def reset_opm(node, unlock=True):
     """
-    Reset offset parent matrix to identity.
+    Set offsetParentMatrix back to identity.
 
     Arguments
         node (str): Node to reset
@@ -879,8 +881,8 @@ def reset_opm(node, unlock=True):
 
 def reset_transforms(node, unlock=True, local_matrix=None, locked=None):
     """
-    Return translate/rotate/scale (and jointOrient on a joint) to their
-    defaults, clearing the locks and incoming connections in the way.
+    Set translate, rotate and scale (and jointOrient on a joint) back to
+    their defaults, clearing the locks and incoming connections in the way.
 
     The rig connects drivers to these channels next, and a locked or driven
     plug would refuse them.
@@ -893,7 +895,7 @@ def reset_transforms(node, unlock=True, local_matrix=None, locked=None):
         node (str): Node to reset
         unlock (bool): If True, unlock and break connections
         local_matrix (MMatrix): The node's local matrix if the caller
-            already read it, so opm() does not pay for it twice
+            already read it, so opm() doesn't read it twice
         locked (list): The node's locked attributes if already queried
     """
     conns = cmds.listConnections(node, s=True, d=False, p=True, c=True) or []
@@ -950,7 +952,7 @@ def reset_transforms(node, unlock=True, local_matrix=None, locked=None):
 
 def match_transform(source, target, pos=False, rot=False, scl=False, moc=False, unlock=True):
     """
-    Move source onto target and bake the result into offsetParentMatrix.
+    Move source onto target and store the result in offsetParentMatrix.
 
     With moc, source's children keep their world positions across the move.
     They are parented under a temporary group at the target and then back.
@@ -983,16 +985,17 @@ def match_transform(source, target, pos=False, rot=False, scl=False, moc=False, 
             return
         src_matrix = om.MMatrix(cmds.xform(source, q=1, m=1, ws=1))
         if src_matrix.isEquivalent(om.MMatrix(cmds.xform(target, q=1, m=1, ws=1))):
-            # Already in place, so there is no move. The bake still runs. It
-            # keeps the world matrix, so the children don't move.
+            # Already in place, so there is no move. The move into
+            # offsetParentMatrix still runs. It keeps the world matrix, so
+            # the children don't move.
             logger.trace(f"'{source}' already matches '{target}', nothing to move")
             opm(source)
             return
         # Children are tracked by UUID and their path is read again before
         # each use, since reparenting can rename them on a clash
         child_uids = cmds.ls(src_children, uuid=True)
-        # createNode over cmds.group(em=True) - the same empty transform at
-        # the origin for a sixth of the cost, once per node down this path
+        # createNode rather than cmds.group(em=True): the same empty
+        # transform at the origin, for much less, once per node on this path
         tmp_grp = cmds.createNode('transform', n=f"{source}_tmp", ss=1)
         apply_transform(tmp_grp, target, pos, rot, scl)
 
@@ -1022,13 +1025,13 @@ def match_transform(source, target, pos=False, rot=False, scl=False, moc=False, 
 
 def has_non_default_locked_attributes(node, attrcheck=None, locked=None):
     """
-    Check whether node has locked non-default attributes.
+    Whether a node has a locked attribute that isn't at its default.
 
     Arguments
         node (str): Node to check
         attrcheck (list): Specific attributes to check
         locked (list): The node's locked attributes if the caller already
-            queried them (opm does), to save the repeat query
+            queried them (opm does), to save the second query
 
     Return
         bool: True if locked non-default attributes exist
@@ -1042,9 +1045,9 @@ def has_non_default_locked_attributes(node, attrcheck=None, locked=None):
                 logger.error(f"Attribute invalid '{attribute}'")
 
     # Only a locked plug can make this True, so query the locked
-    # attributes once instead of value+lock reads on every plug. This
-    # runs inside opm(), which the build calls for every SDK group and
-    # control, so the per-plug version would dominate build time.
+    # attributes once instead of reading the value and lock of every plug.
+    # This runs inside opm(), which the build calls for every SDK group and
+    # control, so reading every plug would take much of the build's time.
     if locked is None:
         locked = cmds.listAttr(node, locked=True) or []
     if not locked:
@@ -1065,27 +1068,28 @@ def has_non_default_locked_attributes(node, attrcheck=None, locked=None):
 def set_channel_flags(node, attrs, k=None, cb=None, l=None,
                       compound=False):
     """
-    Set keyable / channel-box / lock flags on a node's plugs, undoably.
+    Set the keyable, channel box and lock flags on a node's plugs, in a way
+    undo can reverse.
 
-    A compound name ('translate') flags its CHILDREN, translateX/Y/Z. The
+    A compound name ('translate') flags its children, translateX/Y/Z. The
     compound itself is only touched with compound=True, which is what
     unlocking needs: a lock on the compound blocks its children too, and
     clearing the per-axis locks alone leaves them stuck.
 
     The current flags are read through the API, and only a flag that changes
     is written. The write itself has to be cmds.setAttr. Undo never sees an
-    API write, and a lock it does not know about stops it partway through
+    API write, and a lock it doesn't know about stops it partway through
     the build.
 
     A plug is keyable, shown in the channel box or neither, never both, so
     k and cb together leave it shown and not keyable. The flag being cleared
     is written before the one being set: setting either clears the other
-    without recording it, and undo would not bring that one back.
+    without recording it, and undo wouldn't bring that one back.
 
     Arguments
         node (str): Node whose plugs to flag
-        attrs (list): Attribute names, compound or leaf. One the node does
-            not have is skipped
+        attrs (list): Attribute names, compound or leaf. One the node
+            doesn't have is skipped
         k (bool|int|None): Keyable, None to leave alone
         cb (bool|int|None): Show in channel box, None to leave alone
         l (bool|int|None): Locked, None to leave alone
@@ -1093,7 +1097,7 @@ def set_channel_flags(node, attrs, k=None, cb=None, l=None,
             per-axis children
 
     Return
-        bool: False when the node's name does not resolve to one node
+        bool: False when the node's name doesn't match exactly one node
     """
     sel = om.MSelectionList()
     try:
@@ -1147,7 +1151,7 @@ def set_channel_flags(node, attrs, k=None, cb=None, l=None,
 
 def set_visibility(node, value, k=1, cb=1, l=0, keep_locked=False):
     """
-    Set Visibility on/off and show/hide or lock attribute.
+    Set a node's visibility, and show, hide or lock its channel.
 
     A visibility that something other than keys drives is logged and left
     alone. Setting it would fail, or slip back at the next evaluation.
@@ -1178,7 +1182,7 @@ def set_visibility(node, value, k=1, cb=1, l=0, keep_locked=False):
 
 def set_transform_visibility(node, k=1, cb=1, l=0):
     """
-    Set translate, rotate show/hide or lock attribute.
+    Show, hide or lock a transform's translate and rotate channels.
 
     Arguments
         node (str): Node to modify
@@ -1193,7 +1197,7 @@ def set_transform_visibility(node, k=1, cb=1, l=0):
 
 def set_curve_visibility(curve, visibility=1):
     """
-    Set curve visibility nonkeyable, attributes nonkeyable.
+    Set a curve's visibility, and make it and its channels non-keyable.
 
     Arguments
         curve (str): Curve transform
@@ -1206,7 +1210,7 @@ def set_curve_visibility(curve, visibility=1):
 
 def set_group_visibility(group, visibility=1):
     """
-    Set group visibility nonkeyable, hide attributes.
+    Set a group's visibility, make it non-keyable, and hide its channels.
 
     Arguments
         group (str): Group transform
@@ -1221,20 +1225,20 @@ def set_group_visibility(group, visibility=1):
 def set_joint_channels(joint, keyable, visibility=None):
     """
     Set the keyable state of a joint's channels (translate, rotate, scale,
-    radius) WITHOUT locking them, so rig-driven connections (offsetParent-
-    Matrix, constraints, SDKs) stay intact -- locking would break an
-    incoming connection, but toggling the keyable flag does not.
+    radius) without locking them, so the connections that drive them
+    (offsetParentMatrix, constraints, SDKs) stay intact: a lock would break
+    an incoming connection, but changing the keyable flag doesn't.
 
     keyable=False leaves the channels shown in the channel box (cb=1) but
-    non-keyable, so they can be read yet not accidentally keyed in
-    animation. keyable=True restores them to keyable.
+    non-keyable, so they can be read but not keyed by accident.
+    keyable=True makes them keyable again.
 
     Arguments
         joint (str): Joint transform.
         keyable (bool): Keyable state to apply.
         visibility (int|None): When not None, also set the joint's
-            visibility to this value (0/1); its keyable flag follows
-            `keyable`.
+            visibility to this value (0 or 1); its keyable flag follows
+            keyable.
     """
     if not cmds.objExists(joint):
         logger.error(f"'{joint}' does not exist.")
@@ -1253,7 +1257,7 @@ def set_joint_channels(joint, keyable, visibility=None):
 
 def finalize_joint_channels(keyable, visibility=None, joint_dicts=None):
     """
-    Apply set_joint_channels across cached rig joints.
+    Apply set_joint_channels to every stored rig joint.
 
     The build calls this with keyable=False for all four caches, so that no
     joint is keyed by accident. Setup calls it with keyable=True,
@@ -1288,14 +1292,14 @@ def finalize_joint_channels(keyable, visibility=None, joint_dicts=None):
 
 def set_joint_color(joint, color):
     """
-    Colour a joint's viewport wireframe via the drawing override.
+    Color a joint's viewport wireframe through the drawing override.
 
-    Uses overrideColor (the index / "Wireframe - Index" colour), the same
-    mechanism controls use -- NOT the outliner colour, which only tints the
+    Uses overrideColor (the index, "Wireframe - Index" color), the same way
+    the controls are colored, not the outliner color, which only tints the
     outliner text and does nothing in the viewport. A joint draws from its
-    own transform (no separate shape), so the override goes on the joint
-    itself. Locked or connected override plugs are skipped rather than
-    erroring.
+    own transform, with no separate shape, so the override goes on the
+    joint itself. Locked or connected override plugs are skipped rather
+    than failing.
 
     Arguments
         joint (str): Joint node.
@@ -1314,24 +1318,25 @@ def set_joint_color(joint, color):
         try:
             cmds.setAttr(f'{joint}.{plug}', value)
         except RuntimeError as err:
-            # Locked, or driven by a display layer / referenced override
+            # Locked, or driven by a display layer or a referenced override
             logger.trace(f"Skip '{joint}.{plug}': {err}")
 
 
 def color_skeletons(bn_color=None, ik_color=None, fk_color=None):
     """
-    Colour each cached rig joint by its chain type (BN / IK / FK; FX
-    follows the IK colour), so the three skeletons read apart at a glance.
+    Color each stored rig joint by its chain type (BN, IK, FK; FX follows
+    the IK color), so the skeletons can be told apart at a glance.
 
-    Colours default to the rt_constants.*_COLOR settings; getattr fallbacks keep
-    it working in a session started before those constants existed
-    (rig_tail_constants is never reloaded).
+    The colors default to the rt_constants *_COLOR settings; getattr
+    fallbacks keep it working when the loaded rig_tail_constants comes from
+    older code without them, since the Setup and Build launchers don't
+    reload it.
 
     Arguments
         bn_color/ik_color/fk_color (str|int|None): override the defaults.
 
     Return
-        int: number of joints coloured.
+        int: number of joints colored.
     """
     bn = bn_color or rt_constants.BN_COLOR
     ik = ik_color or rt_constants.IK_COLOR
@@ -1360,7 +1365,7 @@ def swap_shapes(target, source):
     is three circles) transfers whole.
 
     Full DAG paths are used throughout, and an ambiguous target or source is
-    an error, since short shape names clash easily.
+    an error, since two shapes often have the same short name.
 
     Arguments
         target (str): Transform receiving the shapes
@@ -1386,7 +1391,7 @@ def swap_shapes(target, source):
         logger.error(f"'{source}' has no shapes to move onto '{target}'")
         return []
 
-    # Old shapes go first so the incoming ones cannot collide by name
+    # Old shapes go first so the incoming ones can't clash by name
     old_shapes = cmds.listRelatives(target, s=True, f=True) or []
     if old_shapes:
         cmds.delete(old_shapes)
@@ -1417,8 +1422,8 @@ _current_node_types = {}
 def current_node_type(node_type):
     """
     The running Maya's spelling of a node type the build spells the old way;
-    any other type comes back as it is. Cached: these are built-in types, so
-    no plugin load can change the answer during a session.
+    any other type comes back as it is. Stored for the session: these are
+    built-in types, so no plugin load can change the result.
     """
     alias = NODE_TYPE_ALIASES.get(node_type)
     if alias is None:
@@ -1436,14 +1441,14 @@ def create_node(node_type, name, **kwargs):
 
     A light rebuild uses the nodes that are there, by name. Not
     createNode(shared=True), which does the same but also marks the node
-    shared. Shared nodes of a referenced rig load into the scene's ROOT
+    shared. Shared nodes of a referenced rig load into the scene's root
     namespace, so a second reference would use the first one's nodes.
 
     Arguments
         node_type (str): Maya node type, either spelling of a renamed one
             (NODE_TYPE_ALIASES)
         name (str): Node name
-        **kwargs: Passed to cmds.createNode, e.g. p= for a DAG parent
+        **kwargs: Passed to cmds.createNode, for example p= for a DAG parent
 
     Return
         str or None: The new node, or None when the name was taken
@@ -1457,9 +1462,9 @@ def shared_node_names():
     """
     Names of the scene's own shared nodes, skipping referenced ones.
 
-    Nodes are shared only at creation and the flag cannot be cleared, so a
-    rig built before create_node existed keeps its shared nodes through
-    every light rebuild. The build looks for them to know when a part needs
+    Nodes are shared only at creation and the flag can't be cleared, so a
+    rig from a version that made shared nodes keeps them through every
+    light rebuild. The build looks for them to know when a part needs
     a full teardown instead. Maya's own defaults are shared as well; callers
     filter by name.
 
@@ -1478,7 +1483,7 @@ def shared_node_names():
 
 def create_group(group, parent=None):
     """
-    Create transform group.
+    Create an empty transform group.
 
     Arguments
         group (str): Group name
@@ -1499,12 +1504,12 @@ def create_group(group, parent=None):
 
 def create_condition(node, firstTerm=None, secondTerm=0, op=0):
     """
-    Create condition node.
+    Create a condition node.
 
     Arguments
         node (str): Condition node name
-        firstTerm (str): FirstTerm input connection
-        secondTerm (float): SecondTerm value
+        firstTerm (str): Plug to connect to firstTerm
+        secondTerm (float): secondTerm value
         op (int): Operation (0=equal, 1=not equal, 2=greater, 3=greater or equal,
                   4=less, 5=less or equal)
 
@@ -1525,13 +1530,14 @@ def create_condition(node, firstTerm=None, secondTerm=0, op=0):
 
 def create_condition_multi(driveattr, drivenattrs, node=None, secondTerm=0, op=0):
     """
-    Create condition node with On/Off values to multiple nodes.
+    Create a condition node whose on and off values drive several
+    attributes.
 
     Arguments
-        driveattr (str): FirstTerm driver attribute
+        driveattr (str): Attribute that drives firstTerm
         drivenattrs (list): List of driven attributes
         node (str): Optional condition node name
-        secondTerm (float): SecondTerm value for On state
+        secondTerm (float): secondTerm value for the on state
         op (int): Operation
 
     Return
@@ -1562,7 +1568,7 @@ def create_condition_multi(driveattr, drivenattrs, node=None, secondTerm=0, op=0
 
 def get_num_cv(curve):
     """
-    Get curve CV information.
+    A curve's CV count, spans and degree.
 
     Arguments
         curve (str): Curve name
@@ -1582,7 +1588,7 @@ def get_num_cv(curve):
 
 def create_curveinfo(rigname, curve, typ=''):
     """
-    Create curveInfo node for curve length measurement.
+    Create a curveInfo node that measures a curve's length.
 
     Arguments
         rigname (str): Rig component name
@@ -1612,7 +1618,7 @@ def create_curveinfo(rigname, curve, typ=''):
 
 def sdk(driver, driven, dv, v):
     """
-    Create a Set Driven Key entry.
+    Create one set driven key.
 
     Arguments
         driver (str): Attribute driving the SDK
@@ -1636,7 +1642,7 @@ def attribute_is_reusable(node, attr, pxy=None):
 
     1. Proxy state. addAttr -e can't set or clear 'usedAsProxy'. An
        attribute whose master was deleted stays a proxy and is stuck at its
-       default value. An attribute that already IS a proxy of the wanted
+       default value. An attribute that already is a proxy of the wanted
        master can be kept, which also keeps its place in the channel box.
     2. Type. An attribute of another type, such as a float ikfk switch from
        a hand-built rig, can't become an enum.
@@ -1651,14 +1657,14 @@ def attribute_is_reusable(node, attr, pxy=None):
     """
     if pxy:
         # Already a proxy of the wanted master: keep it as is. Anything
-        # else must be rebuilt to attach a fresh proxy link.
+        # else must be made again to get a new proxy link.
         if attribute_is_proxy(node, attr):
             src = cmds.listConnections(f'{node}.{attr}', s=1, d=0, p=1) or []
             if pxy in src:
                 return True
         return False
     if attribute_is_proxy(node, attr):
-        return False  # Rebuild to shed the flag; -e cannot clear it
+        return False  # Make it again to drop the flag; -e can't clear it
     try:
         return cmds.getAttr(f'{node}.{attr}', type=1) == 'enum'
     except RuntimeError:
@@ -1666,10 +1672,10 @@ def attribute_is_reusable(node, attr, pxy=None):
 
 def attribute_is_proxy(node, attr):
     """
-    Whether an attribute carries Maya's 'usedAsProxy' flag.
+    Whether an attribute has Maya's 'usedAsProxy' flag.
 
-    Read through the API because addAttr exposes usedAsProxy on create
-    only, so there is no command-level query for it.
+    Read through the API because addAttr only takes usedAsProxy on create,
+    so no command can query it.
 
     Arguments
         node (str): Node name
@@ -1684,9 +1690,9 @@ def attribute_is_proxy(node, attr):
     try:
         return om.MFnAttribute(mfn.attribute(attr)).isProxyAttribute
     except (AttributeError, RuntimeError):
-        # isProxyAttribute is Maya 2019+. On older versions report False
-        # so an unqueryable attribute is treated as an ordinary one and
-        # edited in place.
+        # isProxyAttribute is Maya 2019 and later. On older versions report
+        # False, so an attribute that can't be queried is treated as an
+        # ordinary one and edited in place.
         logger.trace(f"cannot query proxy state of '{node}.{attr}'")
         return False
 
@@ -1695,7 +1701,7 @@ def edit_attribute(plug, dv=None, **kwargs):
     Edit an existing dynamic attribute's definition, for a rebuild that
     reuses it.
 
-    The default does not go through addAttr's dv flag: undoing that sets the
+    The default doesn't go through addAttr's dv flag: undoing that sets the
     default to 0, even when the edit changed nothing, and Reset would then
     send the dial there. It is written through the API, and only when it
     differs. Undo leaves it at the new value.
@@ -1722,7 +1728,7 @@ def edit_attribute(plug, dv=None, **kwargs):
 
 def set_attr_value(plug, value):
     """
-    Set an attribute, skipping it when Maya will not accept the value.
+    Set an attribute, skipping it when Maya won't keep the value.
 
     For the states a build sets at its end, such as visibility and the IKFK
     mode. A channel that is locked, or driven by anything but keys, is logged
@@ -1752,7 +1758,7 @@ def set_attr_value(plug, value):
 def remove_attribute(node, attr):
     """
     Delete a dynamic attribute, unlocking it and its incoming connection
-    first so the delete cannot fail on a locked or driven attribute.
+    first so the delete can't fail on a locked or driven attribute.
 
     Static attributes are never touched.
 
@@ -1778,13 +1784,13 @@ def remove_attribute(node, attr):
 
 def add_attribute_enum(plug, ln, nn, en=None, dv=0, pxy=None):
     """
-    Add Enum attribute to node.
+    Add an enum or proxy attribute to a node.
 
     An attribute that already exists is updated in place where possible, and
     otherwise deleted and made again (see attribute_is_reusable).
 
     Arguments
-        plug (str): Node plug (e.g., control.attribute)
+        plug (str): Node plug (for example control.attribute)
         ln (str): Attribute long name
         nn (str): Attribute nice name
         en (str): Enum name options
@@ -1809,9 +1815,9 @@ def add_attribute_enum(plug, ln, nn, en=None, dv=0, pxy=None):
         logger.trace(f"cannot edit '{plug}' into wanted definition, rebuilding")
         exists = not remove_attribute(node, node_attr)
         if exists and pxy:
-            # Undeletable (static) attribute in the way of a proxy. Editing
-            # it cannot produce a proxy, so say so instead of leaving a
-            # plain enum that looks right and drives nothing.
+            # A static attribute, which can't be deleted, is in the way of a
+            # proxy. Editing it can't make a proxy, so say so instead of
+            # leaving a plain enum that looks right and drives nothing.
             logger.error(f"'{plug}' cannot be replaced by a proxy of "
                          f"'{pxy}'; leaving it unchanged")
             return
@@ -1856,7 +1862,7 @@ def add_attribute_enum(plug, ln, nn, en=None, dv=0, pxy=None):
 def ensure_attr(node, ln, **kwargs):
     """
     Add a dynamic attribute unless the node has it already, and declare it
-    to the build's channel-box layout (see rig_tail_layout) either way.
+    to the build's channel box layout (see rig_tail_layout) either way.
 
     Arguments
         node (str): Node name
@@ -1877,11 +1883,11 @@ def ensure_attr(node, ln, **kwargs):
 
 def geometry_matches_rigname(rigname, geo, warn=False):
     '''
-    Check if a geometry name belongs to the rig part. Preferred naming
-    is '<rigname>_geo' (with optional numeric indices: 'tail_01_geo');
-    a bare '<rigname>' / '<rigname>_01' also matches, optionally with
-    a warning that it does not follow the naming convention. Names of
-    other parts never match ('R_tail_geo' does not belong to 'tail').
+    Whether a geometry name belongs to the rig part. The preferred name is
+    '<rigname>_geo', with optional numeric indices ('tail_01_geo'); a bare
+    '<rigname>' or '<rigname>_01' also matches, optionally with a warning
+    that it doesn't follow the naming convention. Names of other parts never
+    match ('R_tail_geo' doesn't belong to 'tail').
 
     Arguments
         rigname (str): Rig component name
@@ -1908,9 +1914,9 @@ def bind_geometry(rigname):
     '''
     Bind every mesh named after the rig part to its BN joints.
 
-    Multi-mesh parts work because every match binds: rigname 'tail' takes
-    'tail_geo', 'tail_01_geo' and 'tail_02_geo'. A mesh named after the
-    part but missing the geo term ('tail', 'tail_01') is bound with a
+    A part with several meshes works because every match binds: rigname
+    'tail' takes 'tail_geo', 'tail_01_geo' and 'tail_02_geo'. A mesh named after the
+    part but without the geo term ('tail', 'tail_01') is bound with a
     naming warning. A mesh belonging to another part is left alone
     ('R_tail_geo' is not bound by 'tail').
 
@@ -1957,8 +1963,8 @@ def geometry_transforms(root=None):
     times for each rig part.
 
     Intermediate shapes (the 'Orig' mesh a skinCluster leaves behind) share
-    their transform with the visible shape, so the result is deduped
-    through dict.fromkeys, which preserves scene order.
+    their transform with the visible shape, so each transform is kept once,
+    through dict.fromkeys, which keeps the scene order.
 
     Arguments
         root (str): Subtree to search, defaulting to the rig geometry group.
@@ -1969,9 +1975,9 @@ def geometry_transforms(root=None):
     group = root or rt_naming.fstr('', rt_constants.GEOMETRY_GRP)
     if not cmds.objExists(group):
         return []
-    # Full paths: descendant short names are frequently ambiguous under a
-    # geometry group (L_fin|body and R_fin|body both come back as 'body'),
-    # and an ambiguous name binds the skinCluster to the wrong mesh
+    # Full paths: short names under a geometry group are often ambiguous
+    # (L_fin|body and R_fin|body both come back as 'body'), and an
+    # ambiguous name binds the skinCluster to the wrong mesh
     shapes = cmds.listRelatives(group, typ='mesh', ad=1, f=1) or []
     geos = [s.rsplit('|', 1)[0] for s in shapes]
     if not root:
@@ -1984,10 +1990,10 @@ def find_geometry_for_rigname(rigname):
     '''
     Geometry transforms under the geometry group that match a rig part.
 
-    Uses the same name rule as bind_geometry/unbind_geometry
+    Uses the same name rule as bind_geometry and unbind_geometry
     (geometry_matches_rigname: '<rigname>_geo', '<rigname>', or
-    '<rigname>_NN'). Full DAG paths, since descendant short names are
-    frequently ambiguous under a geometry group.
+    '<rigname>_NN'). Full DAG paths, since short names under a geometry
+    group are often ambiguous.
 
     Arguments
         rigname (str): Rig component name.
@@ -2003,12 +2009,12 @@ def report_missing_geometry(rignames):
     '''
     Warn about rig parts with no geometry matching the naming convention.
 
-    A part whose mesh is not named '<rigname>_geo' / '<rigname>' /
-    '<rigname>_NN' cannot be matched, so it is never unbound before Setup
-    re-orients (its mesh distorts) nor rebound by the build. Rather than
-    guess, this logs one consolidated warning listing every unmatched part
-    so its mesh can be renamed. No-op when there is no geometry group
-    (nothing to bind against).
+    A part whose mesh isn't named '<rigname>_geo', '<rigname>' or
+    '<rigname>_NN' can't be matched, so it is neither unbound before Setup
+    orients the joints, which distorts the mesh, nor bound again by the
+    build. Rather than guess, this logs one warning that lists every part
+    without a match, so its mesh can be renamed. Does nothing when there is
+    no geometry group to bind against.
 
     Arguments
         rignames (list): Rig parts to check.
@@ -2033,10 +2039,10 @@ def report_missing_geometry(rignames):
 
 def unbind_geometry(rigname, force=False):
     '''
-    Get geometry and unbind skinclusters.
+    Unbind the skinClusters of a rig part's geometry.
 
-    Geometry that already carries a skinCluster is LEFT BOUND and returned
-    instead whenever an unbind would not be made good again:
+    Geometry that already has a skinCluster is left bound, and returned,
+    whenever an unbind couldn't be undone by a later bind:
 
       - KEEP_WEIGHTS on: an unbind would lose the painted weights. A caller
         that moves the joints has to call rebaseline_skin afterwards, as
@@ -2048,8 +2054,8 @@ def unbind_geometry(rigname, force=False):
         force (bool): Unbind regardless of either setting
 
     Return
-        list: geometry deliberately left bound (empty when everything was
-        unbound).
+        list: geometry left bound on purpose (empty when everything was
+            unbound).
     '''
     logger.trace(f"{rigname}: Unbind geometry")
     preserve = not force and (keep_weights() or not bind_enabled())
@@ -2069,7 +2075,8 @@ def unbind_geometry(rigname, force=False):
 
 def unbind_geometry_all():
     '''
-    Get geometry and unbind all skinclusters.
+    Unbind every mesh at the top level of the scene and in the geometry
+    group.
     '''
     logger.trace(f"Unbind geometry")
     geos = get_geometry_from_scene()
@@ -2085,7 +2092,7 @@ def _delete_orphan_bindposes(poses):
     Delete bindPose (dagPose) nodes no skinCluster still uses.
 
     Called after unbinding. Maya creates a bindPose per bind and never
-    removes it, so rebuilds accumulate one orphan per rebind.
+    removes it, so every rebind would leave one more unused bindPose.
 
     Arguments
         poses (list): Candidate dagPose node names
@@ -2115,8 +2122,8 @@ def keep_weights():
     '''
     Whether existing skinClusters and their painted weights are kept.
 
-    Only consulted when bind_enabled() is on: unbinding with no rebind to
-    follow never happens.
+    Only read when bind_enabled() is on: an unbind with no bind after it
+    never happens.
 
     Return
         bool: rt_constants.KEEP_WEIGHTS
@@ -2149,8 +2156,8 @@ def skin_influence_indices(skincluster):
     '''
     Map each influence to its logical index on the skinCluster.
 
-    Influence indices are SPARSE: a mesh that has had influences added and
-    removed has gaps in them. bindPreMatrix[i] has to be found through the
+    Influence indices can have gaps: a mesh that has had influences added
+    and removed has gaps in them. bindPreMatrix[i] has to be found through the
     matrix connections, never by counting the influence list.
 
     Arguments
@@ -2194,8 +2201,8 @@ def add_missing_influences(skincluster, joints):
         if _leaf(jnt) in existing or not cmds.objExists(jnt):
             continue
         try:
-            # lw/wt: join the cluster contributing nothing. The lock is
-            # released again so the weights stay paintable.
+            # lw/wt: join the cluster with no weight. The lock is released
+            # again so the weights can still be painted.
             cmds.skinCluster(skincluster, e=True, ai=jnt, lw=True, wt=0.0)
             if cmds.attributeQuery('liw', node=jnt, exists=True):
                 cmds.setAttr(f'{jnt}.liw', 0)
@@ -2208,20 +2215,19 @@ def add_missing_influences(skincluster, joints):
 
 def joints_missing_from_skin(rigname):
     '''
-    BN joints that are not yet influences of an already-skinned mesh --
-    exactly the joints a preserving bind is about to add at WEIGHT 0.
+    BN joints that aren't yet influences of a mesh that is already skinned:
+    the joints a bind that keeps weights is about to add at weight 0.
 
-    This is the joint-count-change trap made visible. A chain that has
-    grown since the mesh was painted still has a cluster holding the old
-    influences; preserving keeps every painted weight on those, adds the
-    new joints weightless, and the mesh goes on following the joints it
-    was painted to. Nothing errors, the rig builds, and the tail deforms
-    as though the new joints were not there.
+    This makes a change of joint count visible. A chain that has grown
+    since the mesh was painted still has a cluster with the old
+    influences; keeping weights keeps every painted weight on those, adds
+    the new joints with no weight, and the mesh goes on following the
+    joints it was painted to. Nothing fails, the rig builds, and the tail
+    deforms as though the new joints weren't there.
 
-    Meshes with no skinCluster are not reported: those get a clean bind to
-    the whole chain, which is correct. Reads the cached chain, so
-    JOINTS_BN must be populated (detect_joints_bn) for this to see
-    anything.
+    Meshes with no skinCluster aren't reported: those get a new bind to the
+    whole chain, which is correct. Reads the stored chain, so JOINTS_BN
+    must be filled (detect_joints_bn) for this to find anything.
 
     Arguments
         rigname (str): Rig component name
@@ -2249,24 +2255,23 @@ def _chain_influence_joints(rigname):
     '''
     The rig part's BN joints plus its end ('ee') joint.
 
-    get_joint_chain stops before the end joint, so JOINTS_BN excludes it --
-    but Setup re-orients it too and it is frequently an influence, so a
-    re-baseline that skipped it would leave the mesh's tip behind.
+    get_joint_chain stops before the end joint, so JOINTS_BN leaves it out.
+    But Setup orients it too and it is often an influence, so a rebaseline
+    that skipped it would leave the mesh's tip behind.
 
     Arguments
         rigname (str): Rig component name
 
     Return
-        list: joints to re-baseline
+        list: joints to rebaseline
     '''
     joints = list(rt_constants.JOINTS_BN.get(rigname) or [])
     if not joints:
         return []
     # fullPath: the Setup phase fills JOINTS_BN with full DAG paths, and the
-    # end joint returned here is handed straight to the skin re-baseline. A
-    # short name for it is unusable the moment another chain in the scene
-    # has an end joint of the same name, which is exactly the state Setup
-    # tolerates.
+    # end joint returned here goes straight to the skin rebaseline. A short
+    # name for it can't be used once another chain in the scene has an end
+    # joint of the same name, which Setup allows.
     for child in cmds.listRelatives(joints[-1], c=True, typ='joint',
                                     fullPath=True) or []:
         if child not in joints:
@@ -2276,18 +2281,19 @@ def _chain_influence_joints(rigname):
 
 def _rest_drift(bind_pre, joint):
     '''
-    How far a joint has moved since the skinCluster was baselined.
+    How far a joint has moved since the skinCluster's rest pose was set.
 
     bindPreMatrix holds the inverse of the joint's world matrix at bind
     time, so bindPreMatrix * worldMatrix is the identity while the joint
-    sits where it was bound; its translation is the drift.
+    sits where it was bound; its translation is how far it moved.
 
     Arguments
         bind_pre (list): Stored bindPreMatrix (16 floats)
         joint (str): Influence joint
 
     Return
-        tuple: (position drift in scene units, max rotation-term delta)
+        tuple: (distance moved in scene units, largest change of a
+            rotation term)
     '''
     delta = om.MMatrix(bind_pre) * om.MMatrix(
         cmds.getAttr(f'{joint}.worldMatrix[0]'))
@@ -2303,7 +2309,7 @@ def skinclusters_for_joints(joints):
     rather than through the mesh's name.
 
     This finds a mesh that doesn't follow the naming convention. Setup has
-    to re-baseline that one too, or the mesh would be deformed when the
+    to rebaseline that one too, or the mesh would be deformed when the
     joints move.
 
     Arguments
@@ -2323,26 +2329,26 @@ def skinclusters_for_joints(joints):
 
 def rebaseline_skin(rigname, tolerance=None):
     '''
-    Accept the joints' CURRENT pose as the skin's rest pose.
+    Make the joints' current pose the skin's rest pose.
 
     Setup turns and moves the BN joints, which deforms a bound mesh. This
     writes the inverse of each moved joint's new world matrix into the
     skinCluster's bindPreMatrix. The new pose then counts as the pose the
-    mesh was bound in, and the mesh has its modelled shape again, with its
+    mesh was bound in, and the mesh has its modeled shape again, with its
     weights.
 
-    Only the rig part's own joints are re-baselined. Other influences on a
-    shared mesh (a body skinned to head and limb joints as well) did not
+    Only the rig part's own joints are rebaselined. Other influences on a
+    shared mesh (a body skinned to head and limb joints as well) didn't
     move and are left alone. Joints still within tolerance are skipped, so
     a run that changed nothing writes nothing.
 
     Arguments
         rigname (str): Rig component name
-        tolerance (float): Position drift treated as unchanged. Defaults
-            to rt_constants.JOINT_POS_TOLERANCE.
+        tolerance (float): How far a joint may have moved and still count
+            as unchanged. Defaults to rt_constants.JOINT_POS_TOLERANCE.
 
     Return
-        int: influences re-baselined
+        int: influences rebaselined
     '''
     joints = _chain_influence_joints(rigname)
     if not joints:
@@ -2351,8 +2357,8 @@ def rebaseline_skin(rigname, tolerance=None):
         tolerance = rt_constants.JOINT_POS_TOLERANCE
 
     total = 0
-    # Traced from the joints, not from the mesh names: these joints are
-    # about to move, so whatever they deform has to be re-baselined whether
+    # Found from the joints, not from the mesh names: these joints are
+    # about to move, so whatever they deform has to be rebaselined whether
     # or not it is named the way the convention asks.
     for skincluster in skinclusters_for_joints(joints):
         indices = skin_influence_indices(skincluster)
@@ -2370,9 +2376,9 @@ def rebaseline_skin(rigname, tolerance=None):
                          type='matrix')
             written.append(jnt)
         updated = len(written)
-        # Only what was rewritten: a joint whose rest pose still holds has
-        # nothing to re-stamp, and every name handed over is a name the
-        # pose has to be searched for.
+        # Only what was written: a joint whose rest pose is unchanged needs
+        # nothing in the bindPose, and every name passed on is one the pose
+        # has to be searched for.
         if written:
             _reset_bindpose(skincluster, written)
         total += updated
@@ -2388,9 +2394,9 @@ def rebaseline_skin(rigname, tolerance=None):
 
 def _reset_bindpose(skincluster, joints):
     '''
-    Re-stamp the bindPose for joints whose rest pose was just rewritten,
-    so 'Go to Bind Pose' and any later rebind agree with the skinCluster.
-    Best-effort: a missing or shared bindPose is not worth failing over.
+    Reset the bindPose for joints whose rest pose was written, so 'Go to
+    Bind Pose' and any later bind agree with the skinCluster. A missing or
+    shared bindPose is skipped rather than failing.
 
     Only the joints that are in the pose are passed on. For any other joint
     Maya prints 'Joint X is not in the pose', which can't be caught.
@@ -2415,10 +2421,10 @@ def _reset_bindpose(skincluster, joints):
 
 def bind_skincluster(joints, node, name, preserve=False):
     '''
-    Bind joints to the node (an object such as curve or geo),
+    Bind joints to the node (an object such as a curve or geometry),
     creating a skinCluster with the given name.
 
-    skinCluster Options:
+    skinCluster options:
         normalizeWeights: interactive
         bindMethod: closest distance between joint and point on geo
         skinMethod: classic linear
@@ -2426,10 +2432,10 @@ def bind_skincluster(joints, node, name, preserve=False):
         toSelectedBones: True
 
     An existing skinCluster with exactly these influences is always
-    reused. One with a DIFFERENT influence set is deleted and rebuilt,
-    unless preserve is on -- then the rig joints are added to it at
-    weight 0 and its weights survive. Only geometry passes preserve: the
-    IK/FK driver curves are rig-owned, rebuilt with the rig, and must be
+    reused. One with other influences is deleted and made again, unless
+    preserve is on: then the rig joints are added to it at weight 0 and
+    its weights are kept. Only geometry passes preserve: the IK and FK
+    driver curves belong to the rig, are rebuilt with it, and must be
     bound to exactly their own joints.
 
     Arguments
@@ -2455,10 +2461,10 @@ def bind_skincluster(joints, node, name, preserve=False):
             logger.debug(f'Reusing existing skinCluster: {existing_skin[0]}')
             return existing_skin[0]
         elif existing_influences is not None and preserve:
-            # A different influence set is the normal case for a mesh the
-            # rig shares with the rest of the character, or one whose
-            # weights have been painted. Join the existing cluster instead
-            # of replacing it: deleting it here is what destroys the paint.
+            # Other influences are the normal case for a mesh the rig
+            # shares with the rest of the character, or one whose weights
+            # have been painted. Join the existing cluster instead of
+            # replacing it: deleting it here would lose the painted weights.
             added = add_missing_influences(existing_skin[0], joints)
             if added:
                 logger.warning(
@@ -2487,7 +2493,7 @@ def bind_skincluster(joints, node, name, preserve=False):
 
 def unbind_skincluster(node, delete_history=True):
     '''
-    Unbind skinClusters on given node and optionally delete history.
+    Unbind the skinClusters on a node, and optionally delete its history.
 
     Arguments
         node (str): Object to unbind
@@ -2495,8 +2501,8 @@ def unbind_skincluster(node, delete_history=True):
     '''
     if not cmds.objExists(node):
         return
-    # Full paths: short shape names are ambiguous when the scene
-    # contains duplicate node names
+    # Full paths: short shape names are ambiguous when the scene has two
+    # nodes of the same name
     shapes = cmds.listRelatives(node, s=1, ni=1, f=1) or []
     if not shapes:
         logger.warning(f"No shapes found for '{node}'")

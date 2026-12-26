@@ -19,6 +19,7 @@ USING IT
 
 THE LEVELS
 
+    ERROR    a step failed and was skipped, and the build goes on
     WARNING  something is wrong, and the build goes on
     INFO     the phases of a build, and each rig part
     DEBUG    the steps of a phase
@@ -42,8 +43,8 @@ Functions:
 
 import logging
 
-# Detail below DEBUG. Routine build steps sit at DEBUG; the per-node
-# dumps that are only useful when tracing one function sit here.
+# Detail below DEBUG. The usual build steps are at DEBUG; the output for
+# each node, only useful when following one function, is here.
 TRACE = 5
 logging.addLevelName(TRACE, 'TRACE')
 
@@ -62,7 +63,7 @@ class RigTailBuildError(RuntimeError):
 
 
 def _trace(self, message, *args, **kwargs):
-    """logger.trace(...) - detail below DEBUG."""
+    """logger.trace(...): detail below DEBUG."""
     if self.isEnabledFor(TRACE):
         self._log(TRACE, message, args, **kwargs)
 
@@ -75,7 +76,7 @@ def _configure_root():
     root = logging.getLogger(ROOT)
     if not root.handlers:
         root.setLevel(logging.INFO)
-        root.propagate = False       # do not double-print through Maya's root
+        root.propagate = False       # don't print twice through Maya's root
         handler = logging.StreamHandler()
         handler.setFormatter(
             logging.Formatter('%(levelname)s: %(funcName)s: %(message)s'))
@@ -99,11 +100,11 @@ def logger_setup(name=__name__):
 
 def set_level(level, module=None):
     """
-    Set logging verbosity.
+    Set how much is logged.
 
     Arguments
         level (int): logging.WARNING / INFO / DEBUG, or TRACE
-        module (str): Single module to change (e.g. 'rig_tail_fk'), or
+        module (str): Single module to change (for example 'rig_tail_fk'), or
             None for every Rig Tail module
 
     Return
@@ -116,8 +117,8 @@ def set_level(level, module=None):
 
 def reset_levels():
     """
-    Clear per-module level overrides so every module follows the parent
-    again. Module loggers set to NOTSET inherit the parent's level.
+    Clear the levels set for single modules, so every module follows the
+    parent again. A module logger set to NOTSET takes the parent's level.
     """
     prefix = f'{ROOT}.'
     for name in list(logging.root.manager.loggerDict):
@@ -129,9 +130,9 @@ def abort_build(logger, message):
     """
     Report that the build cannot continue, then stop it.
 
-    Use where carrying on would produce a rig that is wrong rather than
-    merely incomplete. Everything recoverable should log and return
-    instead, leaving the caller to decide.
+    Use where going on would make a rig that is wrong rather than only
+    incomplete. Anything the build can recover from should log and return
+    instead, and leave the caller to decide.
 
     Arguments
         logger (logging.Logger): Reporting module's logger
