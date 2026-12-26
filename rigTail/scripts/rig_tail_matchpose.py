@@ -67,6 +67,15 @@ WHAT IS KEYED
     A channel that ends up at the value it had only gets keys inserted, and
     its curve doesn't change at all.
 
+    The channels that every mode uses need more: the up-vector controls and
+    the tail's own stretch dial. The group of an up-vector control follows
+    the end control of the active mode, so the same value is another place in
+    another mode. If the switch is keyed to another mode later on, a curve
+    that ran on to its next key would move the tail while the new mode is
+    still on, towards a value that belongs to the other one. So
+    _keep_next_mode first keys the old value on the frame of that change, and
+    _hold_to_next_mode holds the matched value up to it.
+
 HOW EACH DIRECTION IS SOLVED
 
     Between SplineIK, IK and Float (_pose_ik_family)
@@ -170,6 +179,11 @@ THINGS TO WATCH FOR
     Locked channels, and channels driven by anything but keys, are left
     alone and named in a warning. A driven key counts as driven, because
     its driver sets the value again later.
+
+    Up-vector and stretch keys between a match and the next mode change
+    belong to the old mode. They are the animator's, so they stay, and the
+    channels move towards them. An ALL TAILS stretch dial isn't held either,
+    because it also moves the other tails.
 
     A curve that repeats outside its keys (Cycle, Cycle with Offset or
     Oscillate) repeats the new keys too, so a switch does change its earlier
@@ -335,7 +349,13 @@ def match_and_switch(rig, mode, key=None, fit_layout=False):
             else:
                 for ctrl, world in captured[r]['upvec']:
                     set_world(ctrl, world, written, skipped)
+        change = _next_mode_change(plug, target)
+        shared = {}
+        if change is not None:
+            shared = _shared_channels(moving, written)
+            _keep_next_mode(shared, change, key)
         key_written(written, key)
+        _hold_to_next_mode(shared, change, key)
     if skipped:
         cmds.warning('rigTail match: left driven channels alone: '
                      + ', '.join(sorted(set(skipped))[:8]))
@@ -1922,6 +1942,84 @@ def _key(plug, was, value):
     # Inserting a key puts the channel back on its curve, and what follows the
     # channel can miss the new key until the time changes
     cmds.setAttr(plug, value)
+
+
+def _next_mode_change(plug, index):
+    '''The next frame where the switch is keyed to another mode, or None.'''
+    node, attr = plug.split('.', 1)
+    now = cmds.currentTime(q=True)
+    times = cmds.keyframe(node, attribute=attr, q=True, timeChange=True) or []
+    values = cmds.keyframe(node, attribute=attr, q=True, valueChange=True) or []
+    return next((t for t, v in zip(times, values)
+                 if t > now + KEY_NEAR and round(v) != index), None)
+
+
+def _is_keyed(plug, key):
+    '''Whether key_written keys a channel. key is as in match_and_switch.'''
+    return key is not False and bool(key or rt_meta.animated(plug)[1])
+
+
+def _shared_channels(rigs, written):
+    '''
+    The part of written that every mode uses: the up-vector controls and each
+    tail's own stretch dial. An animated up-vector channel that the match
+    didn't write is added to written at its value. Its curve goes on in the
+    new mode too, and turns FK's root there.
+    '''
+    out = {}
+    for rig in rigs:
+        for plug in [f'{c}.{a}' for c in rig.upvec_ctrls for a in TRANSLATE + ROTATE]:
+            if plug not in written and rt_meta.animated(plug)[1] \
+                    and not cmds.getAttr(plug, lock=True):
+                value = cmds.getAttr(plug)
+                written[plug] = (value, value)
+            if plug in written:
+                out[plug] = written[plug]
+        dial = f'{rig.basectrl}.stretch'
+        if dial in written:
+            out[dial] = written[dial]
+    return out
+
+
+def _keep_next_mode(shared, change, key):
+    '''
+    Key the shared channels on the frame of the next mode change, at the
+    value they have there, so that the frames from there on stay as they were.
+    Runs before key_written, while the old curves are still whole.
+
+    Arguments
+        shared (dict): What _shared_channels returned
+        change (float): The frame of the next mode change
+        key (bool or None): as in match_and_switch
+    '''
+    for plug, (was, _value) in shared.items():
+        if not _is_keyed(plug, key):
+            continue
+        node, attr = plug.split('.', 1)
+        times = cmds.keyframe(node, attribute=attr, q=True, timeChange=True) or []
+        if not times:
+            cmds.setKeyframe(node, attribute=attr, time=change, value=was)
+        elif not any(abs(t - change) < KEY_NEAR for t in times):
+            _insert(node, attr, change)
+        else:
+            # The new keys before it would change an automatic slope
+            _freeze(node, attr, change, 'out')
+
+
+def _hold_to_next_mode(shared, change, key):
+    '''
+    Hold the shared channels at their matched values up to the next mode
+    change. If there are keys in between, the curve goes on to them.
+    Arguments as in _keep_next_mode.
+    '''
+    now = cmds.currentTime(q=True)
+    for plug in shared:
+        if not _is_keyed(plug, key):
+            continue
+        node, attr = plug.split('.', 1)
+        times = cmds.keyframe(node, attribute=attr, q=True, timeChange=True)
+        if not any(now + KEY_NEAR < t < change - KEY_NEAR for t in times):
+            cmds.keyTangent(node, attribute=attr, time=(now,), outTangentType='step')
 
 
 def _insert(node, attr, time):

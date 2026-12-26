@@ -1049,6 +1049,11 @@ A match is one undo step. It sets keys only on channels that are already
 animated: one on the current frame, and one on the frame before. The second
 holds the old motion, so the frames before the match stay as they were.
 
+If the **IKFK Switch** is keyed to another mode later on, the up-vector controls
+hold the matched pose up to that frame, and get a key there with their old value.
+Every mode uses them, and their old keys were made for the other one. The same
+goes for the tail's own **Stretch**, if the match changes it.
+
 **How close the match is**
 
 | From | To | Result |
@@ -1072,6 +1077,12 @@ holds the old motion, so the frames before the match stay as they were.
 - After the match, the tail can move away from its old motion, up to the next
   keys. Those keys were made for the old mode. Go to each later pose, set it
   again in the new mode, and key it.
+- Up-vector keys between the match and the next mode change are left as they are,
+  and the up-vector controls move towards them. Delete those keys, or set them
+  again in the new mode. **Stretch** does the same.
+- When the switch goes back to a mode that has its own animation, the tail jumps
+  to that animation. To go back without a jump, delete the switch's key on that
+  frame and match back to the mode there.
 - A channel without keys has one value for the whole shot, so a match changes it
   on every frame. Key the controls and the **IKFK Switch** before the first match
   in an animated shot.

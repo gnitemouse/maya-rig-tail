@@ -56,7 +56,9 @@ WHAT ELSE IS TESTED
 
     A match that sets keys leaves every frame before it as it was
     (test_motion_before), and so does one on a referenced rig
-    (test_motion_before_reference).
+    (test_motion_before_reference). If the switch is keyed to another mode
+    later on, the tail holds the match up to there and is as it was from
+    there on (test_next_mode).
 
     The modes don't agree exactly at rest. test_rest_agreement checks that
     the difference stays small (REST_POS, REST_ROT).
@@ -940,6 +942,140 @@ def test_motion_before(seed=4):
     return _report('MOTION BEFORE', checks)
 
 
+def _between_modes(rig, source, mode, seed=4, change=40, last=40, key=None,
+                   keyed=(0, 1)):
+    '''
+    Animate a tail in one mode, match it to another at frame 20, and measure
+    the frames around that. The switch is keyed back to the first mode at
+    change. The new mode's own controls have no keys, so the tail has to hold
+    still from the match up to there. keyed is which of the up-vector controls
+    keep their keys, base and end.
+
+    Return
+        dict: the drift 'before' the match, 'held' from the match up to the
+            change, and 'after' from the change on, each with its frame. Then
+            the same for the keyed up-vector controls: 'curves', how far their
+            channels are off before the match and from the change on, and
+            'controls', how far they move in between
+    '''
+    cmds.cutKey(rig.controls() + [rig.mode_plug().split('.')[0]], clear=True)
+    cmds.currentTime(1)
+    rt_fixture.reset_pose(rig)
+    rt_fixture.animate(rig, source, seed, frames=(1, last))
+    own = [c for c in rig.controls()
+           if c not in rig.mode_controls(source) and c not in rig.upvec_ctrls]
+    own += [c for i, c in enumerate(rig.upvec_ctrls) if i not in keyed]
+    cmds.cutKey(own, attribute=('translate', 'rotate'), clear=True)
+    upvec = [rig.upvec_ctrls[i] for i in keyed]
+
+    def channels(frames):
+        out = {}
+        for f in frames:
+            cmds.currentTime(f)
+            out[f] = [v for c in upvec for a in ('translate', 'rotate')
+                      for v in cmds.getAttr(f'{c}.{a}')[0]]
+        return out
+
+    def places(frames):
+        out = {}
+        for f in frames:
+            cmds.currentTime(f)
+            out[f] = [cmds.xform(c, q=True, ws=True, m=True) for c in upvec]
+        return out
+    cmds.setKeyframe(rig.mode_plug(), time=(change,))
+    earlier = [1, 10, 18.5, 19]
+    later = [change, change + 0.5, change + 5, 50, 70]
+    was = rt_fixture.motion(rig, earlier + later)
+    curves = channels(earlier + later)
+    cmds.currentTime(20)
+    _matcher().match_and_switch(rig, mode, key)
+    at = rt_fixture.bn_matrices(rig)
+    stands = places([20])[20]
+    held = [20 + (change - 20) * f for f in (0.01, 0.25, 0.5, 0.75, 0.99)]
+    return {'before': rt_fixture.motion_drift(was, rt_fixture.motion(rig, earlier)),
+            'held': rt_fixture.motion_drift({f: at for f in held},
+                                            rt_fixture.motion(rig, held)),
+            'after': rt_fixture.motion_drift(was, rt_fixture.motion(rig, later)),
+            'curves': max((max(abs(a - b) for a, b in zip(curves[f], now)), f)
+                          for f, now in channels(earlier + later).items()),
+            'controls': rt_fixture.motion_drift({f: stands for f in held}, places(held))}
+
+
+def test_next_mode(seed=4):
+    '''
+    With the switch keyed back to the old mode later on, a match changes
+    nothing from there on, and nothing moves the tail in between: in every direction, with the change on the next frame, and with
+    up-vector keys only past the change. Up-vector keys in between stay, and
+    without a later mode the curve goes on to its next key.
+
+    The base and the end up-vector control get other values, and both follow
+    the same rule: with both keyed, and with only one of them. The one without
+    keys has one value for the whole shot unless key is True, so there only
+    the keyed one and the frames in between are checked.
+    '''
+    rig = rt_fixture.build_fixture(('C_tail',), force=True)['C_tail']
+    nodes = rig.controls() + [rig.mode_plug().split('.')[0]]
+    checks = []
+
+    def check(label, got, parts=('before', 'held', 'after', 'curves', 'controls')):
+        for part in parts:
+            checks.append((f'{label}: {part}', got[part][0] <= POS_TOL,
+                           'off {:.4f} at frame {}'.format(*got[part])))
+
+    def tangent():
+        return cmds.keyTangent(rig.upvec_ctrls[0], attribute='translateY', time=(20,),
+                               q=True, outTangentType=True)[0]
+
+    for source in rig.mode_kinds:
+        for mode in rig.mode_kinds:
+            if mode != source:
+                check(f'{source} to {mode}', _between_modes(rig, source, mode, seed))
+    check('back on the next frame', _between_modes(rig, 'float', 'ik', seed, change=21))
+    check('up-vector keys past the change',
+          _between_modes(rig, 'float', 'ik', seed, change=40, last=60))
+    for name, keyed in (('base', (0,)), ('end', (1,))):
+        for source, mode in (('fk', 'ik'), ('float', 'ik'), ('ik', 'spline'), ('float', 'fk')):
+            check(f'only the {name} keyed, {source} to {mode}',
+                  _between_modes(rig, source, mode, seed, keyed=keyed),
+                  ('held', 'curves', 'controls'))
+            check(f'only the {name} keyed, {source} to {mode}, key=True',
+                  _between_modes(rig, source, mode, seed, key=True, keyed=keyed))
+    check('key=True', _between_modes(rig, 'float', 'ik', seed, key=True))
+
+    # The animator's own up-vector keys between the match and the change
+    _between_modes(rig, 'float', 'ik', seed)
+    cmds.cutKey(nodes, time=(19, 20), clear=True)
+    between = {'attribute': ('translate', 'rotate'), 'time': (30,)}
+    cmds.setKeyframe(rig.upvec_ctrls, insert=True, **between)
+    cmds.currentTime(20)
+    values = cmds.keyframe(rig.upvec_ctrls, q=True, valueChange=True, **between)
+    _matcher().match_and_switch(rig, 'ik')
+    checks.append(('up-vector keys in between stay', values
+                   == cmds.keyframe(rig.upvec_ctrls, q=True, valueChange=True, **between), ''))
+    checks.append(('and the curve goes on to them', tangent() != 'step', tangent()))
+
+    _between_modes(rig, 'float', 'ik', seed)
+    cmds.cutKey(nodes, time=(19, 20), clear=True)
+    cmds.cutKey(rig.mode_plug().split('.')[0], time=(40,), clear=True)
+    cmds.currentTime(20)
+    _matcher().match_and_switch(rig, 'ik')
+    checks.append(('without a later mode the curve goes on', tangent() != 'step', tangent()))
+
+    _between_modes(rig, 'float', 'ik', seed)
+    cmds.cutKey(nodes, time=(19, 20), clear=True)
+    cmds.currentTime(20)
+    keys = rt_fixture.key_state(nodes)
+    _matcher().match_and_switch(rig, 'ik')
+    changed = rt_fixture.key_state(nodes) != keys
+    cmds.undo()
+    checks.append(('one undo puts every key back',
+                   changed and rt_fixture.key_state(nodes) == keys, ''))
+    _matcher().match_and_switch(rig, 'ik', False)
+    checks.append(('key=False sets no key', rt_fixture.key_state(nodes) == keys, ''))
+    cmds.cutKey(nodes, clear=True)
+    return _report('NEXT MODE', checks)
+
+
 def test_motion_before_reference(seed=5):
     '''The same on a referenced rig, animated in the scene that uses it.'''
     folder = tempfile.mkdtemp()
@@ -952,12 +1088,15 @@ def test_motion_before_reference(seed=5):
     rig = rt_meta.find_rig('C_tail', 'hero')
     rt_fixture.animate(rig, 'float', seed)
     got = _before_match(rig, 'ik', 10)
+    until = _between_modes(rig, 'fk', 'ik', seed)
     cmds.file(new=True, force=True)
     os.remove(path)
     os.rmdir(folder)
     return _report('MOTION BEFORE, REFERENCED', [
         ('the frames before', got['before'][0] <= POS_TOL, str(got)),
-        ('the match holds', got['at'] <= POS_TOL, str(got))])
+        ('the match holds', got['at'] <= POS_TOL, str(got)),
+        ('up to the next mode and after it',
+         max(d for d, _f in until.values()) <= POS_TOL, str(until))])
 
 
 def test_refused(rig):
@@ -1444,6 +1583,7 @@ def run_all(force=False, global_scales=(1.0, 2.0)):
             results['refused'] = test_refused(rig)
             results['fk length'] = test_fk_length(rig)
             results['motion before'] = test_motion_before()
+            results['next mode'] = test_next_mode()
             results['motion before, referenced'] = test_motion_before_reference()
             results['shared switch'] = test_shared_switch()
             results['repeated names'] = test_repeated_names()
