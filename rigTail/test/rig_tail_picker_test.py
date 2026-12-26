@@ -29,6 +29,8 @@ Functions:
     test_tails: the list of tails and what the panels show
     test_picking_tails: Select All, None and Get from Selected
     test_pick: the control buttons, and the selection they show
+    test_rig_row: the Root and Cog buttons, also with one of them missing
+    test_rig_row_references: each character's own root and cog
     test_modes: Match Pose to, Switch Mode to, and the marked mode
     test_pose: Reset, Mirror, Flip and Key, and warnings in the status line
     test_inherit: the Inherit row
@@ -42,6 +44,7 @@ import ast
 import inspect
 import os
 import sys
+import tempfile
 
 import maya.cmds as cmds
 import maya.api.OpenMaya as om
@@ -161,6 +164,10 @@ def _same(a, b):
     return set(cmds.ls(a, uuid=True) or []) == set(cmds.ls(b, uuid=True) or [])
 
 
+def _uuid_set(nodes):
+    return set(cmds.ls(nodes, uuid=True) or [])
+
+
 def _channels(ctrls):
     '''Every control's translate and rotate, rounded against float noise.'''
     return [tuple(round(v, 6) for v in cmds.getAttr(f'{c}.translate')[0]
@@ -208,9 +215,14 @@ def test_picking_tails(force=False):
         c.check('Select All picks every tail', len(picker.tails()) == len(rigs))
         picker.tail_list.clearSelection()
         c.check('Select None picks none', not picker.tails() and picker.rig is None)
-        c.check('and hides every panel but Tails',
-                all(box.isHidden() for box in (picker.controls_box, picker.pose_box,
-                                               picker.modes_box, picker.spaces_box)))
+        c.check('and hides every panel but Tails and Controls',
+                all(box.isHidden() for box in (picker.pose_box, picker.modes_box,
+                                               picker.spaces_box))
+                and not picker.controls_box.isHidden())
+        c.check('Controls keeps only the Rig row',
+                not picker._buttons
+                and all(b.isHidden() for b in picker._toggles.values())
+                and not any(b.isHidden() for b in picker._rig_buttons.values()))
         picker.reset()
         c.check('and an action then asks for a tail',
                 'pick a tail' in picker.status.text(), picker.status.text())
@@ -221,8 +233,8 @@ def test_picking_tails(force=False):
         c.check('Get from Selected picks the tails of the selected controls',
                 set(picker.tails()) == {left, right}, str(picker.tails()))
         c.check('and shows the first selected', picker.rig == right, str(picker.rig))
-        c.check('with its panels', not picker.controls_box.isHidden()
-                and not picker.pose_box.isHidden())
+        c.check('with its panels', not picker.pose_box.isHidden()
+                and not any(b.isHidden() for b in picker._toggles.values()))
         cmds.select(left.cog)
         picker.get_from_selected()
         c.check('the cog names no tail', set(picker.tails()) == {left, right})
@@ -290,6 +302,166 @@ def test_pick(force=False):
                 rig.upvec_ctrls[0] in rig.mode_controls('fk')
                 and rig.upvec_ctrls[1] not in rig.mode_controls('fk'))
         picker.close()
+    return c.result()
+
+
+def test_rig_row(force=False):
+    '''
+    Root and Cog select like the other buttons, with and without a tail
+    picked, and stay out of the toggles and the Pose buttons. A missing one
+    is greyed out, and one deleted since the last check gives a message.
+    '''
+    c = _Checks('RIG ROW')
+    with rt_fixture.isolated_constants():
+        picker, rigs = _picker(force)
+        rig = picker.rig
+        root, cog = rig.root, rig.cog
+        buttons = picker._rig_buttons
+        c.check('the root and cog are found', (root, cog) == ('root_ctrl', 'cog_ctrl'),
+                f'{root}, {cog}')
+        c.check('both buttons are on', all(b.isEnabled() for b in buttons.values()))
+        buttons['root'].click()
+        c.check('Root selects the root', _same(cmds.ls(sl=True), [root]))
+        c.check('and lights its button',
+                buttons['root'].isChecked() and not buttons['cog'].isChecked())
+        buttons['cog'].click()
+        c.check('Cog replaces it', _same(cmds.ls(sl=True), [cog])
+                and buttons['cog'].isChecked() and not buttons['root'].isChecked())
+        picker.rig_label.click()
+        c.check('the name of the row picks both', _same(cmds.ls(sl=True), [root, cog]))
+
+        # _clicked reads the keyboard, so answer for it
+        import rig_tail_picker as rt_picker
+        from rig_tail_qt import QtCore
+        held = rt_picker.QtWidgets.QApplication.keyboardModifiers
+        ctrl = rig.ik_ctrls[0]
+        try:
+            picker.pick([ctrl])
+            rt_picker.QtWidgets.QApplication.keyboardModifiers = staticmethod(
+                lambda: QtCore.Qt.ShiftModifier)
+            buttons['cog'].click()
+            c.check('Shift adds the cog', _same(cmds.ls(sl=True), [ctrl, cog]))
+            rt_picker.QtWidgets.QApplication.keyboardModifiers = staticmethod(
+                lambda: QtCore.Qt.ControlModifier)
+            buttons['cog'].click()
+            c.check('Ctrl deselects it', _same(cmds.ls(sl=True), [ctrl])
+                    and not buttons['cog'].isChecked())
+        finally:
+            rt_picker.QtWidgets.QApplication.keyboardModifiers = held
+
+        cmds.select(root)
+        picker.sync_selection()
+        c.check('a viewport selection lights Root', buttons['root'].isChecked())
+        picker._toggles['all'].click()
+        c.check('All Controls leaves both out',
+                not _uuid_set(cmds.ls(sl=True)) & _uuid_set([root, cog]))
+        picker.pick([rig.ik_ctrls[0]], 'toggle')
+
+        for node in (root, cog):
+            cmds.setAttr(f'{node}.translateX', 2.0)
+        # A side tail, because Mirror and Flip refuse one without a partner
+        _show(picker, rigs['L_tail'])
+        cmds.select(root, cog)
+        for name, press in (('Reset', picker.reset), ('Mirror', picker.mirror),
+                            ('Flip', picker.flip), ('Key', picker.key)):
+            press()
+            c.check(f'{name} leaves both alone',
+                    all(cmds.getAttr(f'{n}.translateX') == 2.0
+                        and not cmds.keyframe(f'{n}.translateX', q=True)
+                        for n in (root, cog)), picker.status.text())
+
+        picker.tail_list.clearSelection()
+        cmds.select(cl=True)
+        buttons['cog'].click()
+        c.check('Cog works with no tail picked',
+                picker.rig is None and _same(cmds.ls(sl=True), [cog]))
+
+        # An offset group between the two, as riggers add them
+        group = cmds.group(cog, n='cog_offset_grp')
+        c.check('a group above the cog is passed over', rig.root == root, str(rig.root))
+
+        # The cog taken out from under the root, so it has none above it
+        cmds.parent(cog, world=True)
+        cmds.delete(group)
+        cmds.select(cl=True)
+        buttons['root'].click()
+        c.check('a click on a root that is gone selects nothing and says so',
+                not cmds.ls(sl=True) and 'No root control' in picker.status.text(),
+                picker.status.text())
+        c.check('and greys the button out', not buttons['root'].isEnabled()
+                and not buttons['root'].isChecked()
+                and 'No root control' in buttons['root'].toolTip())
+        c.check('Cog still works', buttons['cog'].isEnabled())
+        cmds.parent(cog, root)
+        picker.refresh()
+        c.check('Refresh turns it on again', buttons['root'].isEnabled())
+
+        cmds.delete(cog)
+        picker.rig_label.click()
+        c.check('a deleted cog gives a message',
+                'cog control is missing' in picker.status.text(), picker.status.text())
+        c.check('and greys out both',
+                not any(b.isEnabled() for b in buttons.values()))
+        picker.refresh()
+        c.check('and Refresh still lists the tails',
+                picker.tail_list.count() == len(PARTS), str(picker.tail_list.count()))
+
+        cmds.file(new=True, force=True)
+        picker.refresh(pick_first=True)
+        c.check('a scene without tails greys out both',
+                not any(b.isEnabled() for b in buttons.values())
+                and buttons['cog'].toolTip() == 'No tail in the scene',
+                buttons['cog'].toolTip())
+        picker.close()
+    return c.result()
+
+
+def test_rig_row_references(force=False):
+    '''
+    With one rig referenced twice, Root and Cog are those of the shown
+    tail's character. When that character is gone, a click doesn't select
+    the other one's.
+    '''
+    c = _Checks('RIG ROW REFERENCES')
+    folder = tempfile.mkdtemp()
+    path = os.path.join(folder, 'rig_tail_picker_fixture.ma').replace('\\', '/')
+    with rt_fixture.isolated_constants():
+        rt_fixture.build_fixture(('C_tail',), force=force)
+        cmds.file(rename=path)
+        cmds.file(save=True, type='mayaAscii', force=True)
+        cmds.file(new=True, force=True)
+        for ns in ('hero', 'crowd'):
+            cmds.file(path, reference=True, namespace=ns)
+        _app()
+        import rig_tail_picker as rt_picker
+        picker = rt_picker.TailPicker()
+        buttons = picker._rig_buttons
+        for ns in ('hero', 'crowd'):
+            _show(picker, rt_meta.find_rig('C_tail', ns))
+            for key in ('root', 'cog'):
+                buttons[key].click()
+                c.check(f'{ns}: {key}', cmds.ls(sl=True) == [f'{ns}:{key}_ctrl'],
+                        str(cmds.ls(sl=True)))
+                c.check('named in the tooltip',
+                        buttons[key].toolTip() == f'{ns}:{key}_ctrl',
+                        buttons[key].toolTip())
+        picker.tail_list.clearSelection()
+        buttons['cog'].click()
+        c.check('with no tail picked, the last shown character',
+                cmds.ls(sl=True) == ['crowd:cog_ctrl'], str(cmds.ls(sl=True)))
+        cmds.select(cl=True)
+        cmds.file(removeReference=True, referenceNode='crowdRN')
+        buttons['cog'].click()
+        c.check('a click after its reference is removed selects nothing',
+                not cmds.ls(sl=True) and 'is gone' in picker.status.text(),
+                f'{cmds.ls(sl=True)}, {picker.status.text()}')
+        buttons['cog'].click()
+        c.check('then the row is on the one left',
+                cmds.ls(sl=True) == ['hero:cog_ctrl'], str(cmds.ls(sl=True)))
+        picker.close()
+        cmds.file(new=True, force=True)
+    os.remove(path)
+    os.rmdir(folder)
     return c.result()
 
 
@@ -607,6 +779,8 @@ def run_all(force=False):
         'tails': test_tails(True),
         'picking tails': test_picking_tails(True),
         'pick': test_pick(True),
+        'rig row': test_rig_row(True),
+        'rig row references': test_rig_row_references(True),
         'modes': test_modes(True),
         'pose': test_pose(True),
         'inherit': test_inherit(True),

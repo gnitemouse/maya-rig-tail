@@ -639,6 +639,22 @@ class RigPart(object):
 
     cog = property(lambda self: self.single('cog'))
     basectrl = property(lambda self: self.single('baseCtrl'))
+
+    @property
+    def root(self):
+        '''
+        The root control, which every tail of a character shares, or None.
+        The manifest doesn't record it. The build parents the cog under it,
+        so it is the first node above the cog that has a shape. A group put
+        between the two has none and is passed over.
+        '''
+        node = self.cog
+        while node:
+            node = (cmds.listRelatives(node, parent=True, path=True) or [None])[0]
+            if node and cmds.listRelatives(node, shapes=True):
+                return node
+        return None
+
     bn_joints = property(lambda self: self.nodes('bnJoints'))
     fk_joints = property(lambda self: self.nodes('fkJoints'))
     ik_joints = property(lambda self: self.nodes('ikJoints'))

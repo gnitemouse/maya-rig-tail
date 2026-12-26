@@ -20,12 +20,13 @@ HOW THE WINDOW WORKS
         Selecting, resetting, mirroring, keying   rig_tail_pose
         Switching and matching modes              rig_tail_matchpose
         Switching spaces                          rig_tail_space
-        Inherit                                   RigPart in rig_tail_meta
+        Finding the root and cog, Inherit         RigPart in rig_tail_meta
 
     1. _build makes the panels once. refresh lists the tails.
     2. _fill rebuilds the buttons for the first picked tail, self.rig, and
        hides the panels it has no use for. It runs when another tail is
-       picked.
+       picked. The Rig row stays, and _show_rig_row finds its root and cog
+       again.
     3. sync updates the marks: the selection, the mode, Inherit and the
        spaces. Script jobs run it when the time changes and on undo and
        redo. It restyles the buttons only when something changed, because
@@ -43,6 +44,11 @@ HOW THE WINDOW WORKS
     All Controls, Base Control and Active Mode stay on until something else
     is selected. The window remembers what it selected (_toggle_sel) and
     turns the button off when the scene's selection is different.
+
+    The Rig row takes the root and cog of the shown tail's character. With
+    no tail picked it keeps those of the last tail shown (_rig_row_tail).
+    It only selects them. Every tail shares them, so the toggles and the
+    Pose buttons leave them out.
 
 ADDING TO IT
 
@@ -96,6 +102,8 @@ IK_FAMILY = ('spline', 'ik', 'float')
 TAIL_ROWS_MIN = 4
 TAIL_ROWS_MAX = 6
 ROW_LABEL_WIDTH = 90
+# The Rig row's buttons: the text, and the RigPart property with the control
+RIG_BUTTONS = (('Root', 'root'), ('Cog', 'cog'))
 # The selection toggles under Controls, as rt_pose.controls names them
 TOGGLES = (('All Controls', 'all', 'every control of the picked tails'),
            ('Base Control', 'base', "the picked tails' base controls"),
@@ -187,6 +195,11 @@ PICK_STYLE = f'''
         color: white;
         border-color: {ACCENT};
     }}
+    QPushButton:disabled {{
+        background-color: #303030;
+        color: #666666;
+        border-color: #444444;
+    }}
 '''
 
 ROW_STYLE = '''
@@ -198,6 +211,7 @@ ROW_STYLE = '''
         padding: 2px 4px;
     }
     QPushButton:hover { color: #ffffff; }
+    QPushButton:disabled { color: #666666; }
 '''
 
 ROW_ACTIVE_STYLE = f'''
@@ -299,6 +313,9 @@ class TailPicker(QtWidgets.QDialog):
         self.rig = None
         self._buttons = {}      # control -> pick button
         self._rows = []         # (label button, kind)
+        self._rig_buttons = {}  # 'root' or 'cog' -> pick button
+        self._rig_ctrls = {}    # 'root' or 'cog' -> control, or None
+        self._last_rig = None   # the last tail shown, for the Rig row
         self._modes = {}        # mode name -> Switch Mode to button
         self._match_modes = {}  # mode name -> Match Pose to button
         self._combos = {}       # space control -> combo
@@ -364,6 +381,18 @@ class TailPicker(QtWidgets.QDialog):
 
         controls = _group_box('Controls')
         box = QtWidgets.QVBoxLayout(controls)
+        # Built once, outside rows_layout: _fill clears that one, and the
+        # Rig row stays when no tail is picked
+        for text, key in RIG_BUTTONS:
+            button = _button(text, style=PICK_STYLE)
+            button.setCheckable(True)
+            button.clicked.connect(lambda _=False, k=key: self._rig_clicked([k]))
+            self._rig_buttons[key] = button
+        row, self.rig_label = self._control_row(
+            'Rig', 'Pick the root and cog controls', self._rig_buttons.values())
+        self.rig_label.clicked.connect(
+            lambda: self._rig_clicked([key for _text, key in RIG_BUTTONS]))
+        box.addLayout(row)
         self.rows_layout = QtWidgets.QVBoxLayout()
         self.rows_layout.setSpacing(3)
         box.addLayout(self.rows_layout)
@@ -462,6 +491,24 @@ class TailPicker(QtWidgets.QDialog):
         layout.addWidget(self.status)
         layout.addStretch(1)
 
+    @staticmethod
+    def _control_row(name, tip, buttons):
+        '''A row of the Controls panel: (its layout, the button of its name).'''
+        row = QtWidgets.QHBoxLayout()
+        # Set here, because a row otherwise takes the spacing of the layout
+        # it is added to, and the Rig row is in another one than the rest
+        row.setSpacing(3)
+        label = _button(name, tip, ROW_STYLE)
+        label.setFixedWidth(ROW_LABEL_WIDTH)
+        row.addWidget(label, 0, QtCore.Qt.AlignTop)
+        grid = QtWidgets.QGridLayout()
+        grid.setSpacing(3)
+        for i, button in enumerate(buttons):
+            grid.addWidget(button, i // ROW_COLUMNS, i % ROW_COLUMNS)
+        row.addLayout(grid)
+        row.addStretch(1)
+        return row, label
+
     def _fill(self):
         '''Rebuild the control, mode and space panels for self.rig.'''
         for lay in (self.rows_layout, self.modes_layout, self.match_layout,
@@ -471,14 +518,17 @@ class TailPicker(QtWidgets.QDialog):
         self._modes, self._match_modes = {}, {}
         self._shown_mode = None
         rig = self.rig
-        # With no tail picked there is nothing to act on: only Tails shows
-        self.controls_box.setVisible(rig is not None)
+        self._show_rig_row()
+        # With no tail picked, only Tails and the Rig row of Controls show
+        for button in self._toggles.values():
+            button.setVisible(rig is not None)
         self.pose_box.setVisible(rig is not None)
         self.modes_box.setVisible(bool(rig and rig.modes))
         self.inherit_box.setVisible(bool(rig and rig.inherit_plug()))
         self.spaces_box.setVisible(bool(rig and rig.space_ctrls))
         notes = ('Pick a tail under Tails', 'No tail in the scene')
         if rig is None:
+            self.controls_box.setTitle('Controls')
             self.status.setText(notes[0] if self.tail_list.count() else notes[1])
             return
         if self.status.text() in notes:
@@ -487,22 +537,16 @@ class TailPicker(QtWidgets.QDialog):
         self._fk_upvec = rig.root_turn_ctrl is not None
 
         for name, kind, ctrls, labels in self._control_rows(rig):
-            row = QtWidgets.QHBoxLayout()
-            label = _button(name, f'Pick every {name} control', ROW_STYLE)
-            label.setFixedWidth(ROW_LABEL_WIDTH)
-            label.clicked.connect(lambda _=False, c=list(ctrls): self._clicked(c))
-            row.addWidget(label, 0, QtCore.Qt.AlignTop)
-            grid = QtWidgets.QGridLayout()
-            grid.setSpacing(3)
+            buttons = []
             for i, ctrl in enumerate(ctrls):
                 text = labels[i] if labels and i < len(labels) else str(i + 1)
                 button = _button(text, _short(ctrl), PICK_STYLE)
                 button.setCheckable(True)
                 button.clicked.connect(lambda _=False, c=ctrl: self._clicked([c]))
-                grid.addWidget(button, i // ROW_COLUMNS, i % ROW_COLUMNS)
+                buttons.append(button)
                 self._buttons[ctrl] = button
-            row.addLayout(grid)
-            row.addStretch(1)
+            row, label = self._control_row(name, f'Pick every {name} control', buttons)
+            label.clicked.connect(lambda _=False, c=list(ctrls): self._clicked(c))
             self.rows_layout.addLayout(row)
             self._rows.append((label, kind))
 
@@ -524,6 +568,40 @@ class TailPicker(QtWidgets.QDialog):
             combo.activated.connect(lambda i, c=ctrl: self.switch_space(c, i))
             self.spaces_layout.addRow(self._space_label(rig, ctrl), combo)
             self._combos[ctrl] = combo
+
+    def _rig_row_tail(self):
+        '''
+        The tail whose root and cog the Rig row selects: the shown one. With
+        none picked it is the last one shown, or the first in the scene once
+        that one is gone. None without a tail in the scene.
+        '''
+        if self._last_rig is None or not cmds.objExists(self._last_rig.node):
+            rigs = rt_meta.find_rigs()
+            self._last_rig = rigs[0] if rigs else None
+        return self._last_rig
+
+    def _show_rig_row(self):
+        '''Find the root and cog again, and grey out the button of a missing one.'''
+        rig = self._rig_row_tail()
+        for _text, key in RIG_BUTTONS:
+            ctrl = getattr(rig, key) if rig else None
+            self._rig_ctrls[key] = ctrl
+            button = self._rig_buttons[key]
+            button.setEnabled(ctrl is not None)
+            # The namespace says which character it is, so it stays on
+            button.setToolTip(ctrl.split('|')[-1] if ctrl else
+                              self._rig_missing(rig, key))
+        self.rig_label.setEnabled(any(self._rig_ctrls.values()))
+
+    @staticmethod
+    def _rig_missing(rig, key):
+        '''Why the Rig row has no control for key ('root' or 'cog').'''
+        if rig is None:
+            return 'No tail in the scene'
+        if rig.cog is None:
+            return ('The cog control is missing' if key == 'cog' else
+                    'The root control is found through the cog, which is missing')
+        return f"No root control above {rig.cog.split('|')[-1]}"
 
     @staticmethod
     def _control_rows(rig):
@@ -591,6 +669,8 @@ class TailPicker(QtWidgets.QDialog):
             items = self.tail_list.selectedItems()
             node = items[0].data(QtCore.Qt.UserRole) if items else None
         self.rig = rt_meta.RigPart(node) if node and cmds.objExists(node) else None
+        if self.rig is not None:
+            self._last_rig = self.rig
         self._fill()
         if self._toggle:
             self._select_toggle(self._toggle)
@@ -697,6 +777,10 @@ class TailPicker(QtWidgets.QDialog):
             self._set_toggle(None)
         for ctrl, button in self._buttons.items():
             button.setChecked(bool(selected) and bool(_uuids([ctrl]) & selected))
+        for key, button in self._rig_buttons.items():
+            # A missing one is turned off too: a click has just checked it
+            ctrl = self._rig_ctrls[key]
+            button.setChecked(bool(ctrl) and bool(_uuids([ctrl]) & selected))
 
     # ACTIONS ----------------------------------------------------------
 
@@ -735,6 +819,29 @@ class TailPicker(QtWidgets.QDialog):
             self.pick(ctrls, 'remove')
         else:
             self.pick(ctrls)
+
+    def _rig_clicked(self, keys):
+        '''
+        Pick the root, the cog or both. They are looked up again here, so one
+        that was deleted since the row was filled gives a message.
+        '''
+        if not cmds.objExists(self._last_rig.node):
+            # Its tail is gone. The next one may be another character's, so
+            # show the new list instead of selecting that one's controls
+            self.refresh()
+            self._report('Rig: the tail it belonged to is gone; the list is '
+                         'up to date again', warn=True)
+            return
+        self._show_rig_row()
+        ctrls = [self._rig_ctrls[key] for key in keys if self._rig_ctrls[key]]
+        if ctrls:
+            self._clicked(ctrls)
+        missing = [self._rig_missing(self._last_rig, key) for key in keys
+                   if not self._rig_ctrls[key]]
+        if missing:
+            self._report('; '.join(missing), warn=True)
+            # The click checked the button, and nothing was selected
+            self.sync_selection()
 
     def pick(self, ctrls, how='replace'):
         '''Select controls: 'replace', 'toggle' or 'remove'.'''

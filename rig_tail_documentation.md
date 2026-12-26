@@ -312,7 +312,7 @@ animate. It also works on a referenced rig.
 | Panel | What it does |
 |---|---|
 | **Tails** | Lists every tail in the scene. Everything in the window acts on the tails you pick here. **Get from Selected** picks the tails of the selected controls |
-| **Controls** | Has a button for each control of the first picked tail. Click selects, Shift toggles and Ctrl deselects. Click a row's name to select the row |
+| **Controls** | Has a button for each control of the first picked tail. Click selects, Shift toggles and Ctrl deselects. Click a row's name to select the row. The **Rig** row has the root and cog |
 | **Modes** | Switches the mode, or poses the current mode to match another. See [Modes](#modes) and [Matching a pose](#matching-a-pose) |
 | **Inherit** | Chooses where the tails' dials come from. See [Main Controller](#main-controller) |
 | **Pose** | Has **Reset**, **Mirror**, **Flip** and **Key**. See [Posing](#posing) |
@@ -325,6 +325,10 @@ Selecting anything else turns them off.
 The Controls, Modes, Pose and Spaces panels show the first picked tail. A panel
 is hidden when that tail has nothing to show in it.
 
+**Root** and **Cog** select the controls that the shown tail's character has for
+all its tails. They stay when no tail is picked, and then select those of the
+last tail shown. The other buttons in the window leave these two controls alone.
+
 Every action is one undo step. It sets keys only on channels that are already
 animated, except **Key**, which keys them all.
 
@@ -332,6 +336,10 @@ animated, except **Key**, which keys them all.
 
 - The window acts on picked tails only. A selected control of another tail is
   ignored.
+- **Root** or **Cog** is greyed out if the scene doesn't have that control. Its
+  tooltip says why. After you put the control back, click **Refresh**.
+- If only the root or cog is selected, the Pose buttons act on the whole picked
+  tails. Key the root and cog in Maya.
 - An action that can't be done shows the reason at the bottom of the window.
 - A rig has to be built or rebuilt with a version that writes a manifest before
   the Picker lists it.
@@ -1632,6 +1640,7 @@ A `RigPart` gives you:
 | For | Use |
 |---|---|
 | Its name and place | `rigname`, `namespace`, `side`, `mirror_partner` |
+| The controls it shares with the character's other tails | `root`, `cog` |
 | Its nodes, base to tip | `nodes(attr)` with the name of a list in the manifest, such as `nodes('ikCtrls')`. Also `controls`, `mode_controls(mode)`, `bn_joints`, `space_ctrls` |
 | Its mode | `modes`, `mode()`, `set_mode(mode)`, `mode_index(mode)`, `mode_plug()` |
 | Its Inherit flag | `inherits()`, `set_inherit(cog)`, `inherited_dials()`, `inherit_plug()` |

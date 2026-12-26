@@ -89,6 +89,7 @@ def test_manifest_contents(force=False):
                 str(rig.mode_kinds))
         c.check('cog and base control', (rig.cog, rig.basectrl)
                 == ('cog_ctrl', 'C_tail_base_ctrl'), f'{rig.cog}, {rig.basectrl}')
+        c.check('root control', rig.root == 'root_ctrl', str(rig.root))
         c.check('mode plug is the tail switch',
                 rig.mode_plug() == 'cog_ctrl.C_tail_ikfk', str(rig.mode_plug()))
         for name in ('Float', 'spline', 3):
@@ -257,6 +258,8 @@ def test_referenced_namespaces(force=False):
         if hero:
             c.check('controls carry the namespace',
                     all(n.startswith('hero:') for n in hero.controls()))
+            c.check('and so do the cog and root', (hero.cog, hero.root)
+                    == ('hero:cog_ctrl', 'hero:root_ctrl'), f'{hero.cog}, {hero.root}')
             c.check('rig_from_node resolves the right reference',
                     rt_meta.rig_from_node('hero:IK_C_tail_ik_02_ctrl') == hero)
             c.check('mode plug carries the namespace',
