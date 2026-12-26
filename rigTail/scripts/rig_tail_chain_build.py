@@ -31,7 +31,8 @@ HOW A REBUILD RUNS
     chain of the selection.
 
     1. _guard_chain stops for a chain that is skinned, driven by a rig,
-       branching or too short. Nothing has moved at that point.
+       locked or branching, and _guard_min_length for one that is too short.
+       Nothing has moved at that point.
     2. The positions come from _ORIGINALS if the chain is still as the last
        rebuild left it, and from the scene otherwise.
     3. rig_tail_chain_spacing.resample returns the new positions.
@@ -255,11 +256,13 @@ def _guess_rigname(joint):
 
 # GUARDS ================================================================
 
-def _guard_chain(joints):
+def _guard_chain(joints, orient=False):
     '''
     Abort if any joint in the chain is unsafe to modify: bound as a
     skinCluster influence, driven on translate or offsetParentMatrix,
-    branching, or locked on translate.
+    branching, or locked on translate. With orient, also if rotate or
+    jointOrient is driven or locked, on the end joint too, since the
+    orient pass writes them after the joints have moved.
     '''
     for j in joints:
         # Messages name the leaf, which is what the Outliner shows; every
@@ -284,6 +287,22 @@ def _guard_chain(joints):
             if cmds.getAttr(f'{j}.{attr}', lock=True):
                 abort_build(logger,
                     f'Joint {name}.{attr} is locked. Unlock it first.')
+
+    ee = _end_joint(joints[-1]) if orient else None
+    for j in (joints + ([ee] if ee else []) if orient else []):
+        name = rt_maya.leaf(j)
+        for attr in ('rotate', 'rotateX', 'rotateY', 'rotateZ', 'jointOrient',
+                     'jointOrientX', 'jointOrientY', 'jointOrientZ'):
+            if cmds.listConnections(f'{j}.{attr}', source=True,
+                                    destination=False):
+                abort_build(logger,
+                    f'Joint {name}.{attr} has incoming connections, so the '
+                    'chain cannot be oriented. Disconnect it, or turn off '
+                    'Orient joints.')
+            if cmds.getAttr(f'{j}.{attr}', lock=True):
+                abort_build(logger,
+                    f'Joint {name}.{attr} is locked, so the chain cannot be '
+                    'oriented. Unlock it, or turn off Orient joints.')
 
     # Any branch can be orphaned by shrinking, not just one at the tip.
     for index, joint in enumerate(joints):
@@ -1109,7 +1128,7 @@ def rebuild(root_joint, n, mode='power', param=None, invert=False, snap=True,
     # The names the run above holds, so the renumber can report a collision
     # rather than quietly making a duplicate.
     reserved = {rt_maya.leaf(j) for j in full_chain[:span_at]}
-    _guard_chain(chain)
+    _guard_chain(chain, orient)
     _guard_min_length(chain)
 
     with rt_maya.build_performance_scope(name='Joint Chain Builder'):

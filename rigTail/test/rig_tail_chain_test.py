@@ -1132,7 +1132,60 @@ def test_guards():
         cmds.xform(ee, ws=True, t=[tip_pos[0] + 2.0, tip_pos[1], tip_pos[2]])
         ok &= rebuilds('_ee_ child is not treated as a branch')
 
-        # 6. A lone joint is not a chain (_guard_min_length).
+        # 6. With orient on, a locked or driven rotate or jointOrient, on a
+        # joint of the chain or its _ee_: the orient pass would stop there,
+        # after the re-space. With orient off nothing writes them.
+        def end_joint():
+            # Looked up each time, since a rebuild renames it
+            return rt_chain_build._end_joint(_chain_bn(root)[-1])
+
+        def poses():
+            return [cmds.xform(j, q=True, ws=True, matrix=True)
+                    for j in _chain_bn(root) + [end_joint()]]
+
+        def orient_refused(label):
+            nonlocal root
+            before = poses()
+            try:
+                rt_chain_build.rebuild(root, n + 2, mode='uniform',
+                                       snap=False, orient=True)
+                good = _verdict(f'{label} refused with orient on', False,
+                                'the rebuild completed')
+            except Exception as exc:
+                good = _verdict(f'{label} refused with orient on',
+                                isinstance(exc, RigTailBuildError),
+                                f'{type(exc).__name__}: {exc}')
+            after = poses()
+            good &= _verdict(f'{label} left the chain untouched',
+                             len(after) == len(before) and all(
+                                 abs(x - y) < POS_TOL_SCENE
+                                 for a, b in zip(before, after)
+                                 for x, y in zip(a, b)),
+                             f'{len(before)} -> {len(after)} joints')
+            return good & rebuilds(f'{label} rebuilds with orient off')
+
+        for where, find in (('a joint', lambda: _chain_bn(root)[2]),
+                            ('the _ee_', end_joint)):
+            for attr in ('rotateY', 'jointOrientZ'):
+                uuid = cmds.ls(find(), uuid=True)[0]
+                cmds.setAttr(f'{find()}.{attr}', lock=True)
+                ok &= orient_refused(f'locked {attr} on {where}')
+                cmds.setAttr(f'{cmds.ls(uuid, long=True)[0]}.{attr}', lock=False)
+            for attr in ('rotate', 'jointOrient'):
+                cmds.connectAttr(f'{driver}.rotate', f'{find()}.{attr}')
+                ok &= orient_refused(f'driven {attr} on {where}')
+                for plug in cmds.listConnections(f'{driver}.rotate', s=False,
+                                                 d=True, p=True) or []:
+                    cmds.disconnectAttr(f'{driver}.rotate', plug)
+        try:
+            root = rt_chain_build.rebuild(root, n, mode='uniform', snap=False,
+                                          orient=True)[0]
+            ok &= _verdict('the freed chain rebuilds with orient on', True)
+        except Exception as exc:
+            ok &= _verdict('the freed chain rebuilds with orient on', False,
+                           f'{type(exc).__name__}: {exc}')
+
+        # 7. A lone joint is not a chain (_guard_min_length).
         lone = cmds.createNode('joint', name=f'{SCRATCH}_lone')
         junk.append(lone)
         try:

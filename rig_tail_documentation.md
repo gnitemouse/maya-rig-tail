@@ -110,7 +110,9 @@ range beside the field.
 **Limits**
 
 - A chain is skipped, with a warning, if any joint to be re-spaced is skinned,
-  driven, locked or branching. The other listed chains are still built.
+  driven, locked or branching. The other listed chains are still built. A locked
+  or driven rotate or jointOrient, keys included, counts only with **Orient
+  joints** ticked.
 - A lower joint count loses the bends between the joints that remain.
 - Keep isn't available for a new chain, which has no pattern to keep.
 
