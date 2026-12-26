@@ -110,8 +110,8 @@ THINGS TO WATCH FOR
     switch built over a posed rig takes that pose as its rest.
 
     A light rebuild keeps the offset of a space that still follows the
-    same node, and the space the animator chose. A full teardown measures
-    every offset again.
+    same node. A full teardown measures every offset again. The space the
+    animator chose is kept by rig_tail_keep in both.
 
     Don't put the switch on the control's own offsetParentMatrix. It would
     have to cancel the group through the group's worldInverseMatrix, and

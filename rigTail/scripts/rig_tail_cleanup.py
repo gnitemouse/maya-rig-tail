@@ -28,10 +28,12 @@ HOW A TEARDOWN IS CHOSEN
 
     cleanup_rig looks at each rig part and takes one of two ways:
 
-    1. Full (cleanup_rigname): deletes the controls, curves, clusters,
-       effects and utility nodes. It is used when the joints moved or
-       changed, when the control counts or the FK/IK options changed, and
-       with Force Rebuild.
+    1. Full (cleanup_rigname): deletes the curves, clusters, effects and
+       utility nodes, and the controls that the new layout doesn't have
+       (rig_tail_control.wanted_controls). The other controls stay, so that
+       what people added to them stays too. It is used when the joints
+       moved or changed, when the control counts or the FK/IK options
+       changed, and with Force Rebuild.
     2. Light (cleanup_connections): keeps the nodes and only disconnects
        them, so the build can use them again. It is used for the rest.
 
@@ -44,7 +46,8 @@ HOW A REMOVAL WORKS
     remove_rig uses the full teardown, then goes further:
 
     1. The rest pose of every BN joint is read while the rig still works.
-    2. The rig of each part is deleted, with its FK and IK chains.
+    2. The rig of each part is deleted, with its controls and its FK and IK
+       chains. Objects under the controls are moved out (free_children).
     3. The BN joints become plain joints in that pose. The skinClusters
        stay connected.
     4. If no other part is built, the skeleton and geometry are moved out
@@ -95,6 +98,7 @@ Functions:
         cleanup_rig: take down every part that is being built
         cleanup_rigname: the full teardown of one part
         cleanup_connections: the light teardown of one part
+        free_children: move objects out from under controls that go
         cleanup_anim_effects: delete the effect networks of one part
         cleanup_disabled_effects: delete those of effects switched off
         cleanup_dangling_unit_conversions: delete unused conversion nodes
@@ -148,6 +152,8 @@ import rig_tail_connect as rt_connect
 import rig_tail_ctrlall as rt_ctrlall
 import rig_tail_mirror as rt_mirror
 import rig_tail_meta as rt_meta
+import rig_tail_space as rt_space
+import rig_tail_stretch as rt_stretch
 
 logger = logger_setup(__name__)
 
@@ -389,7 +395,8 @@ def cleanup_rig(fk, ik):
                     or structure_changed or rigname in legacy_parts):
                 with rt_maya.timed('cleanup.teardown_full'):
                     cleanup_rigname(rigname, fk=True, ik=True,
-                                    utility_nodes=utility_nodes)
+                                    utility_nodes=utility_nodes,
+                                    keep=rt_control.wanted_controls(rigname, fk, ik))
             else:
                 with rt_maya.timed('cleanup.teardown_light'):
                     cleanup_connections(rigname, fk, ik)
@@ -1249,11 +1256,92 @@ def fk_sdk_structure_is_current(rigname):
     return True
 
 
-def cleanup_rigname(rigname, fk, ik, utility_nodes=None):
+def free_children(rigname, keep=()):
+    '''
+    Move out what someone parented under the controls of a rig part that are
+    about to be deleted, so that it isn't deleted with them.
+
+    Each object goes to the top level of the scene and keeps its world
+    position. One whose channels are keyed, driven or locked goes into a new
+    group there, which has the position of its old parent. At the top level
+    alone, its channels would put it somewhere else.
+
+    Call it before the pose of the controls changes. The build does
+    (rig_tail_keep.set_aside), and cleanup_rigname calls it again for a
+    caller that didn't.
+
+    Arguments
+        rigname (str): Name of rig component
+        keep (iterable): Controls that stay, with everything under them
+
+    Return
+        list: the objects that were moved
+    '''
+    built = rt_control.built_controls(rigname)
+    fkroot_grp = rt_naming.fstr(rigname, rt_constants.CTRLROOT_GRP, rt_constants.TYPE_FK)
+    going = [n for ctrl, (group, _) in built.items() if ctrl not in keep
+             for n in (ctrl, group)]
+    # The group of the FK controls stays while there are any
+    if not any(kind in ('varfk', 'fk') for ctrl, (_, kind) in built.items()
+               if ctrl in keep):
+        going.append(fkroot_grp)
+    made = {fkroot_grp} | set(built) | {group for group, _ in built.values()}
+
+    moved = []
+    for node in rt_maya.existing(going):
+        for child in cmds.listRelatives(node, c=True, typ='transform', f=True) or []:
+            leaf = rt_maya.leaf(child)
+            if leaf in made or cmds.objectType(child, isAType='constraint'):
+                continue
+            uuid = cmds.ls(child, uuid=True)
+            plugs = [f'{child}.{attr}{axis}' for attr in ('translate', 'rotate', 'scale')
+                     for axis in ('', 'X', 'Y', 'Z')]
+            if (cmds.listConnections(plugs, s=True, d=False)
+                    or any(cmds.getAttr(plug, lock=True) for plug in plugs)):
+                holder = cmds.createNode('transform', n=f'{leaf}_from_{node}', ss=True)
+                cmds.xform(holder, ws=True,
+                           matrix=cmds.xform(node, q=True, ws=True, matrix=True))
+                cmds.parent(child, holder, r=True)
+            else:
+                cmds.parent(child, world=True)
+            moved += cmds.ls(uuid, long=True)
+            logger.warning(f"{rigname}: '{node}' is deleted, so '{leaf}' was "
+                           f"moved out of it to '{moved[-1]}'")
+    return moved
+
+
+def _strip_control(ctrl, group, switches):
+    '''
+    Take off a control what its last build measured: the space switch and
+    the stored length of the stretch. The build measures both again, as it
+    does on a new control.
+
+    Arguments
+        ctrl (str): Control
+        group (str): Its group, which may be missing
+        switches (bool): Whether the build gives this control a space
+            switch again. If not, its Space attribute goes too
+    '''
+    nodes = cmds.ls(f'{ctrl}_space_*', type=['choice', 'multMatrix'])
+    rt_maya.remove_nodes(nodes)
+    if nodes and not switches:
+        _drop_attribute(ctrl, rt_space.SPACE_ATTR)
+    if cmds.objExists(group) and cmds.attributeQuery(
+            rt_stretch.REST_SEGMENT_ATTR, n=group, ex=True):
+        cmds.deleteAttr(f'{group}.{rt_stretch.REST_SEGMENT_ATTR}')
+
+
+def cleanup_rigname(rigname, fk, ik, utility_nodes=None, keep=()):
     '''
     The full teardown for one rig part: delete everything the build makes,
     leaving the skeleton and the bound geometry. Also usable on its own, and
     used by remove_rig.
+
+    A build passes the controls it is about to make again in keep. Those
+    stay, with their groups, because a control has more on it than the
+    build knows: attributes, connections to other rigging, child objects,
+    its place in sets and display layers. The build puts them back at rest
+    (rig_tail_control.create_control).
 
     Numbered below in the order it runs, and the order matters in one place:
     constraints and skinClusters come off before the nodes they are on are
@@ -1275,11 +1363,14 @@ def cleanup_rigname(rigname, fk, ik, utility_nodes=None):
         utility_nodes (list): Every utility node in the scene, when the
             caller has already listed them (cleanup_rig does, once for the
             whole teardown). Listed here when not given
+        keep (iterable): Controls to leave in the scene
     '''
     logger.debug(f"{rigname}: Cleanup rig part")
     types = ['', rt_constants.TYPE_BN, rt_constants.TYPE_IK, rt_constants.TYPE_FK, rt_constants.TYPE_FX]
     basectrl_grp = rt_naming.fstr(rigname, rt_constants.BASECTRL_GRP)
     basectrl = rt_naming.fstr(rigname, rt_constants.BASECTRL)
+    fkroot_grp = rt_naming.fstr(rigname, rt_constants.CTRLROOT_GRP, rt_constants.TYPE_FK)
+    free_children(rigname, keep)
 
     # 1. Disconnect the skeleton and drop its constraints, a chain at a time
     logger.trace(f"{rigname}: Cleaning up skeleton constraints")
@@ -1296,34 +1387,53 @@ def cleanup_rigname(rigname, fk, ik, utility_nodes=None):
             rt_maya.disconnect_nodes(chain, source=True,
                                     destination=not keep_skin)
 
-    # 2. Control constraints, in one query and one delete: a constraint is a
-    # child of what it constrains, so one query of the control subtree finds
-    # them all. Nothing else is reset on these controls; step 4 deletes them.
-    if cmds.objExists(basectrl):
-        constraints = cmds.listRelatives(basectrl, ad=True,
-                                         type='constraint', f=True) or []
-        if constraints:
-            cmds.delete(constraints)
+    # 2. Control constraints. A constraint is a child of what it constrains,
+    # so the children of the controls and their groups are all of them. One
+    # further down is on an object that someone parented there, and stays.
+    built = rt_control.built_controls(rigname)
+    layout = rt_maya.existing([fkroot_grp] + [
+        n for ctrl, (group, _) in built.items() for n in (group, ctrl)])
+    constraints = cmds.listRelatives(layout, type='constraint', f=True) if layout else None
+    if constraints:
+        cmds.delete(constraints)
 
     # 3. Delete skinClusters from curves
     logger.trace(f"{rigname}: Cleaning up skinClusters")
     if fk:
         curve_fk = rt_naming.fstr(rigname, rt_constants.CURVE, rt_constants.TYPE_FK)
-        rt_maya.unbind_skincluster(curve_fk)
+        rt_maya.unbind_skincluster(curve_fk, delete_history=True)
     if ik:
         curve_ik = rt_naming.fstr(rigname, rt_constants.CURVE, rt_constants.TYPE_IK)
         curve_ik_spline = rt_naming.fstr(rigname, rt_constants.CURVE, rt_constants.TYPE_IK, TAG='_spline')
-        rt_maya.unbind_skincluster(curve_ik)
-        rt_maya.unbind_skincluster(curve_ik_spline)
+        rt_maya.unbind_skincluster(curve_ik, delete_history=True)
+        rt_maya.unbind_skincluster(curve_ik_spline, delete_history=True)
 
-    # 4. Delete existing controls and control groups
+    # 4. Delete the controls and groups that don't stay. A group that stays
+    # comes out from under one that goes first.
     logger.trace(f"{rigname} Cleaning up controls and groups")
-    rt_maya.remove(basectrl_grp)
-    rt_maya.remove(basectrl)
-
-    if fk:
-        fkroot_grp = rt_naming.fstr(rigname, rt_constants.CTRLROOT_GRP, rt_constants.TYPE_FK)
-        rt_maya.remove(fkroot_grp)
+    if basectrl in keep and basectrl in built:
+        staying = {n for ctrl, (group, _) in built.items() if ctrl in keep
+                   for n in (ctrl, group)}
+        if any(kind in ('varfk', 'fk') for ctrl, (_, kind) in built.items()
+               if ctrl in keep):
+            staying.add(fkroot_grp)
+        going = [n for n in layout if n not in staying]
+        switching = [c for c, _ in rt_space._space_specs(rigname, 'ik' in {
+            kind for _, kind in keep.values()})]
+        for ctrl, (group, _) in built.items():
+            _strip_control(ctrl, group, ctrl in switching)
+            if ctrl not in keep:
+                continue
+            parent = (cmds.listRelatives(group, p=True) or [None])[0] \
+                if cmds.objExists(group) else None
+            if parent in going:
+                cmds.parent(group, basectrl)
+        rt_maya.remove_nodes(going)
+    else:
+        rt_maya.remove(basectrl_grp)
+        rt_maya.remove(basectrl)
+        if fk:
+            rt_maya.remove(fkroot_grp)
 
     # The FK joints come out of their SDK stack here, not deleted with it
     if fk and rigname in rt_constants.JOINTS_FK:

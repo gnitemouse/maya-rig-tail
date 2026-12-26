@@ -69,9 +69,9 @@ THINGS TO WATCH FOR
     Main Controller can override both. rig_tail_ctrlall.resolved_plug and
     ikfk_driver return the plug to read.
 
-    Maya can only add an attribute at the end of the channel box.
-    enforce_attr_order deletes and adds attributes to change the order, so
-    the caller has to connect them again.
+    Maya can only add an attribute at the end of the channel box. Add the
+    attributes in the order you want them listed. rig_tail_layout restores
+    that order on a rig that has some of them already.
 
     A light rebuild keeps the control groups but cuts what drives them, so
     the constraint of the last build is still under its group and does
@@ -97,7 +97,6 @@ Functions:
         connect_stretch: connect the stretch and squash dials
     Attributes:
         rootctrl_attr_specs: the root control's attributes, in order
-        enforce_attr_order: put a node's attributes in order
         add_ikfk_attributes_to_basectrl: a proxy of the switch
         add_twist_attributes_to_basectrl: the twist, roll and offset dials
         add_attributes_ikfk_switch: the switches on the cog
@@ -324,67 +323,31 @@ def rootctrl_attr_specs(fk, ik, root_ctrl):
         specs.append(('locators', 'Locators', None, 0, None))
     specs += [
         # Clusters is a visibility toggle, so it belongs above the DISPLAY
-        # divider; enforce_attr_order moves it on a rig where it was
-        # created out of order.
+        # divider
         ('clusters', 'Clusters', rt_naming.fstr('', rt_constants.CLUSTERS_GRP), 0, None),
         ('dispDivider', 'DISPLAY', None, None, None),
     ]
-    # export_geo is only created when there is a geometry group to drive. A
-    # reorder must not delete an attribute that isn't put back.
+    # export_geo is only created when there is a geometry group to drive
     if cmds.objExists(rt_naming.fstr('', rt_constants.GEOMETRY_GRP)):
         specs.append(
             ('export_geo', 'Export Geometry', None, 0, 'Unlocked:Wireframe:Locked'))
     return specs
 
 
-def enforce_attr_order(node, wanted):
-    '''
-    Make a node's dynamic attributes appear in the wanted order.
-
-    Maya adds each new attribute at the end of the channel box and has no
-    reorder command. Deleting and adding it again is the only way to move
-    one.
-
-    Only acts when the order is wrong, so a rebuild keeps the values. When
-    it does act, the caller must add every attribute and its connections
-    again.
-
-    The attributes already there must be the exact start of the wanted
-    order. The right relative order isn't enough, because a missing
-    attribute is added at the end. With only 'geo' and 'controls' there,
-    'visibilityDivider' would end up below them.
-
-    Arguments
-        node (str): Node holding the attributes
-        wanted (list): attribute long names, in the wanted order
-
-    Return
-        bool: True if attributes were deleted and need adding again
-    '''
-    wanted_set = set(wanted)
-    existing = [a for a in (cmds.listAttr(node, ud=True) or [])
-                if a in wanted_set]
-    if existing == wanted[:len(existing)]:
-        return False
-    logger.info(f"'{node}': rebuilding {len(existing)} attribute(s) to fix "
-                f'channel box order')
-    for attr in existing:
-        rt_maya.remove_attribute(node, attr)
-    return True
-
-
 def connect_root(fk, ik):
-    '''Parent the root and add its attributes.'''
+    '''
+    Parent the root and add its attributes. A new attribute starts at the
+    value in rootctrl_attr_specs. One that is there already keeps its value,
+    so that a rebuild doesn't change what is shown.
+    '''
     root_ctrl = rt_naming.fstr('', rt_constants.ROOT_CTRL)
     geometry_grp = rt_naming.fstr('', rt_constants.GEOMETRY_GRP)
     control_grp = rt_naming.fstr('', rt_constants.CONTROL_GRP)
     logger.debug(f'Connect root \'{root_ctrl}\'')
     rt_maya.parent_to(root_ctrl, control_grp)
 
-    rootctrl_attrs = rootctrl_attr_specs(fk, ik, root_ctrl)
-    enforce_attr_order(root_ctrl, [s[0] for s in rootctrl_attrs])
-
-    for ln_attr, nn_attr, group, value, en in rootctrl_attrs:
+    # rig_tail_layout puts them in this order at the end of the build
+    for ln_attr, nn_attr, group, value, en in rootctrl_attr_specs(fk, ik, root_ctrl):
         # export_geo is created here but connected further down, next to
         # the display override code it belongs to.
         if ln_attr == 'export_geo':
@@ -396,11 +359,6 @@ def connect_root(fk, ik):
                 rt_maya.ensure_connect(f'{root_ctrl}.{ln_attr}', f'{group}.visibility')
             else:
                 logger.warning(f'Group \'{group}\' does not exist, skipping visibility connection.')
-        # Force the value, not just the default: a rebuild reuses the
-        # existing attribute, which would otherwise keep whatever the
-        # animator last set it to.
-        if value is not None:
-            rt_maya.set_attr_value(f'{root_ctrl}.{ln_attr}', value)
 
     if cmds.objExists(geometry_grp):
         rt_maya.add_attribute_enum(root_ctrl, ln='export_geo', nn='Export Geometry',
@@ -438,9 +396,6 @@ def connect_root(fk, ik):
                 cmds.setAttr(f'{geometry_grp}.overrideVisibility', 1)
             rt_maya.ensure_connect(f'{root_ctrl}.export_geo',
                                    f'{geometry_grp}.overrideDisplayType')
-            # Unlocked (0): Locked (2) leaves the geometry unselectable in
-            # the viewport.
-            rt_maya.set_attr_value(f"{root_ctrl}.export_geo", 0)
         else:
             logger.warning(
                 f"'{geometry_grp}.overrideEnabled' is locked or driven "
@@ -526,8 +481,7 @@ def connect_fk(rigname, fk, ik):
             last_sdk = rt_naming.fstr(rigname, rt_constants.SDK_GRP, rt_constants.TYPE_FK, i, rt_constants.NUM_CTRL_FK)
             sdk_grp = rt_naming.fstr(rigname, rt_constants.SDK_JNT, rt_constants.TYPE_FK, i)
 
-            if not cmds.objExists(f'{fk_ctrl_grp}_parentConstraint1'):
-                cmds.parentConstraint(last_sdk, fk_ctrl_grp, mo=bool(signs))
+            _constrain_group([last_sdk], fk_ctrl_grp, mo=bool(signs))
 
             rotation_plug = f'{fk_ctrl}.rotate'
             mirror_node = f'{rt_constants.TYPE_FK}_{rigname}_{i:02d}_ctrlmirror_multiplyDivide'
@@ -852,16 +806,17 @@ def add_proxy_attributes_to_controls(rigname, control, typ):
 
 # CONSTRAINTS ==========================================================
 
-def _constrain_group(targets, group):
+def _constrain_group(targets, group, mo=True):
     '''
-    parentConstraint a control group, keeping its offset, and delete the
-    constraints that earlier builds left on it. Those are known by Maya's
-    default name and by having exactly these targets. A constraint that
-    someone else put there is left alone.
+    parentConstraint a control group, and delete the constraints that
+    earlier builds left on it. Those are known by Maya's default name and
+    by having exactly these targets, or none: a light rebuild can cut the
+    target off. A constraint that someone else put there is left alone.
 
     Arguments
         targets (list): The controls to follow
         group (str): The control group
+        mo (bool): Keep the group's offset from the targets
 
     Return
         str: the new constraint
@@ -869,10 +824,16 @@ def _constrain_group(targets, group):
     default = re.compile(re.escape(f'{rt_maya.leaf(group)}_parentConstraint') + r'\d+')
     old = [c for c in cmds.listRelatives(group, type='parentConstraint', fullPath=True) or []
            if default.fullmatch(rt_maya.leaf(c))
-           and set(cmds.ls(cmds.parentConstraint(c, q=1, targetList=1) or [], uuid=True))
-           == set(cmds.ls(targets, uuid=True))]
+           and _constraint_targets(c) in (set(), set(cmds.ls(targets, uuid=True)))]
     rt_maya.remove_nodes(old)
-    return cmds.parentConstraint(targets, group, mo=1)[0]
+    return cmds.parentConstraint(targets, group, mo=mo)[0]
+
+
+def _constraint_targets(constraint):
+    '''The UUIDs of a parentConstraint's targets.'''
+    targets = cmds.parentConstraint(constraint, q=True, targetList=True)
+    return set(cmds.ls(targets, uuid=True)) if targets else set()
+
 
 def constrain_spline_controls(rigname, typ=rt_constants.TYPE_IK):
     '''Constrain each cluster to every mode.'''

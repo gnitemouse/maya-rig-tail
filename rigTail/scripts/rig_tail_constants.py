@@ -132,6 +132,22 @@ FORCE_REBUILD = False
 BIND_GEOMETRY = True
 KEEP_WEIGHTS = True
 
+# KEEP =================================================================
+# What a rebuild keeps of the work that people did on the controls. They
+# apply to every build of a tail that has controls, Force Rebuild included.
+# See rig_tail_keep.
+#
+# KEEP_KEYS: the pose, the keys, the dials, driven keys on the dials, Space
+#   and the mode of the tail. Off, the controls come back at rest.
+# KEEP_CONSTRAINTS: constraints that you put on a control or its group. Off,
+#   they are deleted.
+# KEEP_SHAPES: the curves and colors of every control. The control sizes
+#   then only count for new controls. Off, PRESERVE_CTRL decides for each
+#   type of control.
+KEEP_KEYS = True
+KEEP_CONSTRAINTS = True
+KEEP_SHAPES = True
+
 # SETUP PHASE ==========================================================
 # Options of Tail Setup (rig_tail_setup), which runs before the build and
 # never during it. The three steps are independent and run in this order:
@@ -500,8 +516,8 @@ SPLINE_CONTROLS_SZ = [SPLINE_BOT_SZ, SPLINE_BOT_SML_SZ, SPLINE_MID_SZ,
 # edits and color. The matching _SZ constant then has no effect on that
 # control type. Attributes and connections are rebuilt either way.
 #
-# Has no effect on a control that doesn't exist yet, or after a full
-# teardown, which deletes the controls of a tail.
+# Only read while KEEP_SHAPES is off. With it on, every type is kept. A
+# control that doesn't exist yet is always built from the size.
 PRESERVE_CTRL = {
     'root': True,
     'cog': True,
@@ -616,6 +632,9 @@ def get_user_editable_config():
         'ORIENT_UP_MODE': ORIENT_UP_MODE,
         'BIND_GEOMETRY': BIND_GEOMETRY,
         'KEEP_WEIGHTS': KEEP_WEIGHTS,
+        'KEEP_KEYS': KEEP_KEYS,
+        'KEEP_CONSTRAINTS': KEEP_CONSTRAINTS,
+        'KEEP_SHAPES': KEEP_SHAPES,
         'JOINT_POS_TOLERANCE': JOINT_POS_TOLERANCE,
         'COLOR_SKELETON': COLOR_SKELETON,
         'BN_COLOR': BN_COLOR,
@@ -746,7 +765,8 @@ def load_config(filepath=None):
     '''
     Load the settings from a JSON config file.
 
-    Missing keys keep their current values. Attribute templates saved as
+    Missing keys keep their current values, except the KEEP_ options, which
+    are on unless the file turns them off. Attribute templates saved as
     JSON lists are turned back into tuples, and the values that come from
     others (the IKFK_SWITCH enum, SPLINE_CONTROLS) are made again after.
 
@@ -759,6 +779,7 @@ def load_config(filepath=None):
     global LOADED_CONFIG
     global RIGPARTS, RIGPARTS_EXCLUDE, ROOT, EFFECTS, INDIV_FK
     global MAIN_CONTROLLER, SPACES_EXTRA, BIND_GEOMETRY, KEEP_WEIGHTS
+    global KEEP_KEYS, KEEP_CONSTRAINTS, KEEP_SHAPES
     global ORIENT_JOINTS, MIRROR_ORIENT, MIRROR_JOINTS, MIRROR_DRYRUN, MIRROR_AXIS
     global MIRROR_SOURCE_SIDE, MIRROR_BEHAVIOR, ORIENT_AIM_AXIS, ORIENT_UP_AXIS
     global ORIENT_UP_MODE
@@ -820,6 +841,11 @@ def load_config(filepath=None):
         # every build a teardown.
         BIND_GEOMETRY = config.get('BIND_GEOMETRY', BIND_GEOMETRY)
         KEEP_WEIGHTS = config.get('KEEP_WEIGHTS', KEEP_WEIGHTS)
+        # On for a config from before these settings, whatever this session
+        # has: nobody chose to turn them off for that rig
+        KEEP_KEYS = config.get('KEEP_KEYS', True)
+        KEEP_CONSTRAINTS = config.get('KEEP_CONSTRAINTS', True)
+        KEEP_SHAPES = config.get('KEEP_SHAPES', True)
         JOINT_POS_TOLERANCE = config.get('JOINT_POS_TOLERANCE', JOINT_POS_TOLERANCE)
         COLOR_SKELETON = config.get('COLOR_SKELETON', COLOR_SKELETON)
         BN_COLOR = config.get('BN_COLOR', BN_COLOR)

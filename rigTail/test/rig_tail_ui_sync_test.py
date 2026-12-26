@@ -34,6 +34,9 @@ Functions:
     test_ik_only_load: an IK-only config loads into a window set to FK only
     test_relaunch: opening a window again closes the open one
     test_hidden_relaunch: a window closed earlier doesn't write old fields
+    test_keep_row: the Keep boxes fill, save and gray out as they should
+    test_confirm_losses: a build asks before it deletes work, and Cancel
+        leaves the scene alone
 '''
 
 import os
@@ -63,7 +66,8 @@ class _Checks(object):
 # Every setting a window holds in a field, so a test can snapshot and
 # restore them around its changes
 FIELDS = ('ROOT', 'BUILD_FK', 'BUILD_IK', 'INDIV_FK', 'BIND_GEOMETRY',
-          'KEEP_WEIGHTS', 'MAIN_CONTROLLER', 'EFFECTS', 'ORIENT_JOINTS',
+          'KEEP_WEIGHTS', 'KEEP_KEYS', 'KEEP_CONSTRAINTS', 'KEEP_SHAPES',
+          'MAIN_CONTROLLER', 'EFFECTS', 'ORIENT_JOINTS',
           'MIRROR_ORIENT', 'MIRROR_JOINTS', 'MIRROR_DRYRUN', 'MIRROR_AXIS',
           'MIRROR_SOURCE_SIDE', 'MIRROR_BEHAVIOR', 'ORIENT_AIM_AXIS',
           'ORIENT_UP_AXIS', 'ORIENT_UP_MODE', 'RIGPARTS', 'RIGPARTS_EXCLUDE',
@@ -470,6 +474,92 @@ def test_hidden_relaunch(verbose=True):
     return t.result()
 
 
+def test_keep_row(verbose=True):
+    '''The Keep boxes show the settings, and save and load them.'''
+    t = _Checks('KEEP ROW')
+    names = {'chk_keep_keys': 'KEEP_KEYS', 'chk_keep_shapes': 'KEEP_SHAPES',
+             'chk_keep_constraints': 'KEEP_CONSTRAINTS'}
+    with _Session() as s:
+        import rig_tail_build_ui as rt_build_ui
+        for name in names.values():
+            t.check(f'{name} is on by default', getattr(s.c, name) is True)
+        builder, _setup = _windows()
+        for box, name in names.items():
+            getattr(builder, box).setChecked(False)
+        builder.save_config()
+        saved = s.read_config()
+        for box, name in names.items():
+            t.check(f'{name} is saved', saved[name] is False)
+            setattr(s.c, name, True)
+        builder.load_config_path(s.path)
+        for box, name in names.items():
+            t.check(f'{name} is loaded', not getattr(builder, box).isChecked()
+                    and getattr(s.c, name) is False)
+        builder.chk_bind.setChecked(False)
+        t.check('only Keep Weights is gray without Bind Geometry',
+                not builder.chk_keep.isEnabled() and all(
+                    getattr(builder, box).isEnabled() for box in names))
+
+        for on in (True, False):
+            editor = rt_build_ui.ConstantsEditor('size', builder, keep_shapes=on)
+            label = editor.findChildren(s.qt.QLabel)[0].text()
+            t.check(f'Control Size says so with Keep Shapes {on}',
+                    ('no effect on existing' in label) == on, label)
+            t.check(f'Preserve is gray with Keep Shapes {on}', all(
+                box.isEnabled() != on for box in editor.preserve_fields.values()))
+            editor.deleteLater()
+    return t.result()
+
+
+def test_confirm_losses(verbose=True):
+    '''Build Rig and Force Rebuild ask only when work would be lost.'''
+    t = _Checks('QUESTION BEFORE A BUILD')
+    import maya.cmds as cmds
+    import rig_tail_test_fixture as rt_fixture
+    with rt_fixture.isolated_constants(), _Session() as s:
+        import rig_tail_build_ui as rt_build_ui
+        rt_fixture.build_fixture(('C_tail',), force=True)
+        s.c.ROOT = rt_fixture.FIXTURE_ROOT
+        ctrl = 'IK_C_tail_ik_02_ctrl'
+        asked = []
+        reply = [s.qt.QMessageBox.Cancel]
+
+        def warning(parent, title, text, *args):
+            asked.append((title, text))
+            return reply[0]
+
+        s.qt.QMessageBox.warning = staticmethod(warning)
+
+        def press(button, **boxes):
+            del asked[:]
+            window = rt_build_ui.RigTailUI()
+            window.show()
+            for box, on in boxes.items():
+                getattr(window, box).setChecked(on)
+            getattr(window, button).click()
+            shown = window.isVisible()
+            window.close()
+            return shown
+
+        cmds.setAttr(f'{ctrl}.rotateX', 20)
+        for button in ('btn_build', 'btn_force'):
+            press(button)
+            t.check(f'{button}: no question with the boxes on', not asked, str(asked))
+            t.check(f'{button}: the pose is there', cmds.getAttr(f'{ctrl}.rotateX') == 20)
+        for button in ('btn_build', 'btn_force'):
+            open_still = press(button, chk_keep_keys=False)
+            t.check(f'{button}: asks with Keep Keys off, and names the control',
+                    len(asked) == 1 and ctrl in asked[0][1], str(asked))
+            t.check(f'{button}: Cancel builds nothing and leaves the window open',
+                    open_still and cmds.getAttr(f'{ctrl}.rotateX') == 20)
+        reply[0] = s.qt.QMessageBox.Yes
+        press('btn_build', chk_keep_keys=False)
+        t.check('Yes builds, with the control at rest', cmds.getAttr(f'{ctrl}.rotateX') == 0)
+        press('btn_build', chk_keep_keys=False)
+        t.check('no question when nothing is left to lose', not asked, str(asked))
+    return t.result()
+
+
 def run_all(verbose=True, force=False):
     '''
     Run every test; True when all pass.
@@ -488,7 +578,9 @@ def run_all(verbose=True, force=False):
         lambda v: test_rigparts_editor(v, force=True),
         test_ik_only_load,
         test_relaunch,
-        test_hidden_relaunch)]
+        test_hidden_relaunch,
+        test_keep_row,
+        test_confirm_losses)]
     print('\nUI SYNC:', 'ALL PASS' if all(results) else 'FAILURES')
     return all(results)
 

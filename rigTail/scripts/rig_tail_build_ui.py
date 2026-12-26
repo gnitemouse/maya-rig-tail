@@ -56,6 +56,9 @@ THINGS TO WATCH FOR
 
     Get Qt from rig_tail_qt, never from PySide.
 
+    confirm_losses asks before a build deletes work on the controls. What
+    counts as work is decided in rig_tail_keep.losses.
+
     confirm_unpainted_influences asks before a build adds joints without
     weights to a painted mesh. Such a rig looks finished, but the mesh
     doesn't follow the new joints.
@@ -370,10 +373,6 @@ class RigTailUI(QtWidgets.QDialog):
         options_layout.addLayout(features_layout)
         options_layout.addSpacing(8)
 
-        # Geometry: two options, in the order they matter. Bind Geometry
-        # decides whether the build changes skinClusters at all; Keep
-        # Weights only means something once it does, so it is shown as a
-        # sub-option and grayed out when binding is off.
         toggles_layout = QtWidgets.QHBoxLayout()
         self.chk_main = QtWidgets.QCheckBox('All Tails (Attrs on Cog)')
         self.chk_main.setEnabled(len(rt_constants.RIGPARTS) > 1)
@@ -386,27 +385,46 @@ class RigTailUI(QtWidgets.QDialog):
             'joints. Off leaves geometry untouched, bound or not, for '
             'meshes another department owns or a model that is not '
             'final. The rig still builds and drives its joints.')
-        self.chk_keep = QtWidgets.QCheckBox('Keep Weights (skinClusters)')
+        self.chk_bind.toggled.connect(self.on_bind_geometry_changed)
+        self.style_checkbox(self.chk_main)
+        self.style_checkbox(self.chk_bind)
+        toggles_layout.addStretch(1)
+        toggles_layout.addWidget(self.chk_main)
+        toggles_layout.addStretch(1)
+        toggles_layout.addWidget(self.chk_bind)
+        toggles_layout.addStretch(1)
+        options_layout.addLayout(toggles_layout)
+        options_layout.addSpacing(8)
+
+        # What a rebuild keeps. Build Rig and Force Rebuild both follow
+        # these. Keep Weights only means something while the build binds, so
+        # it is grayed out with Bind Geometry off.
+        keep_layout = QtWidgets.QHBoxLayout()
+        self.chk_keep = QtWidgets.QCheckBox('Keep Weights')
         self.chk_keep.setToolTip(
             'Add rig joints to existing skinClusters at weight 0, so '
             'painted weights survive. Off rebinds from scratch. Only '
             'applies while Bind Geometry is on.')
-        self.chk_bind.toggled.connect(self.on_bind_geometry_changed)
-        self.style_checkbox(self.chk_main)
-        self.style_checkbox(self.chk_bind)
-        self.style_checkbox(self.chk_keep, sub=True)
-        # Stretch shares of whatever space the row has left. The labels
-        # nearly fill it at the window's minimum width, so the weights only
-        # decide where the last few pixels go: a little before the first
-        # box, the rest split between the pairs.
-        toggles_layout.addStretch(2)
-        toggles_layout.addWidget(self.chk_main)
-        toggles_layout.addStretch(5)
-        toggles_layout.addWidget(self.chk_bind)
-        toggles_layout.addStretch(3)
-        toggles_layout.addWidget(self.chk_keep)
-        toggles_layout.addStretch(2)
-        options_layout.addLayout(toggles_layout)
+        self.chk_keep_keys = QtWidgets.QCheckBox('Keep Keys')
+        self.chk_keep_keys.setToolTip(
+            'Keep the pose, keys, dials, driven keys, Space and IKFK mode '
+            'of the controls. Off puts the controls back at rest.')
+        self.chk_keep_constraints = QtWidgets.QCheckBox('Keep Constraints')
+        self.chk_keep_constraints.setToolTip(
+            'Keep the constraints you added to controls and their groups. '
+            'Off deletes them.')
+        self.chk_keep_shapes = QtWidgets.QCheckBox('Keep Shapes')
+        self.chk_keep_shapes.setToolTip(
+            'Keep the curves and colors of the controls. Control sizes then '
+            'only count for new controls. Off builds them again, except the '
+            'types ticked Preserve in Edit Constants: Control Size.')
+        keep_layout.addStretch(1)
+        for box in (self.chk_keep, self.chk_keep_keys,
+                    self.chk_keep_constraints, self.chk_keep_shapes):
+            self.style_checkbox(box)
+            keep_layout.addWidget(box)
+            keep_layout.addStretch(1)
+        options_layout.addLayout(keep_layout)
 
         options_group.setLayout(options_layout)
         main_layout.addWidget(options_group)
@@ -650,6 +668,11 @@ class RigTailUI(QtWidgets.QDialog):
         self.chk_loop.setChecked(rt_constants.EFFECTS.get('loop', False))
         self.chk_bind.setChecked(rt_constants.BIND_GEOMETRY)
         self.chk_keep.setChecked(rt_constants.KEEP_WEIGHTS)
+        # On in a session whose rig_tail_constants is from before these
+        self.chk_keep_keys.setChecked(getattr(rt_constants, 'KEEP_KEYS', True))
+        self.chk_keep_constraints.setChecked(
+            getattr(rt_constants, 'KEEP_CONSTRAINTS', True))
+        self.chk_keep_shapes.setChecked(getattr(rt_constants, 'KEEP_SHAPES', True))
         self.on_bind_geometry_changed(self.chk_bind.isChecked())
         self.chk_main.setChecked(rt_constants.MAIN_CONTROLLER)
         self.update_display()
@@ -676,6 +699,9 @@ class RigTailUI(QtWidgets.QDialog):
         # the weights away, without saying so, the next time binding is
         # turned back on.
         rt_constants.KEEP_WEIGHTS = self.chk_keep.isChecked()
+        rt_constants.KEEP_KEYS = self.chk_keep_keys.isChecked()
+        rt_constants.KEEP_CONSTRAINTS = self.chk_keep_constraints.isChecked()
+        rt_constants.KEEP_SHAPES = self.chk_keep_shapes.isChecked()
         rt_constants.MAIN_CONTROLLER = self.chk_main.isChecked()
         rt_constants.EFFECTS = {
             'stretchy': self.chk_stretchy.isChecked(),
@@ -876,7 +902,8 @@ class RigTailUI(QtWidgets.QDialog):
 
     def open_constants_editor(self, section):
         '''Open the numeric constants pop-up editor for the given section.'''
-        dialog = ConstantsEditor(section, self)
+        dialog = ConstantsEditor(section, self,
+                                 keep_shapes=self.chk_keep_shapes.isChecked())
         if dialog.exec() == QtWidgets.QDialog.Accepted:
             self.update_display()
 
@@ -889,6 +916,14 @@ class RigTailUI(QtWidgets.QDialog):
         last build; the default keeps unchanged tails as they are.
         '''
         import rig_tail as rt
+
+        # The shelf button only reloads this module. An older rig_tail in
+        # the session would delete what the Keep options promise to keep
+        if not hasattr(rt, 'prepare_rebuild'):
+            QtWidgets.QMessageBox.warning(self, 'Build Rig',
+                'This Maya session is running an older rig_tail.\n'
+                'Run the TailReload shelf button, then try again.')
+            return
 
         self.apply_root_name()
         # Pass the raw text through; rt_cleanup.set_root strips the group
@@ -933,10 +968,13 @@ class RigTailUI(QtWidgets.QDialog):
             return
 
         # Write the checkboxes (BUILD_FK/IK, INDIV_FK, BIND_GEOMETRY,
-        # KEEP_WEIGHTS, MAIN_CONTROLLER, EFFECTS) as closeEvent does. The
-        # force flag belongs to the click, not to the settings: it lasts one
-        # build and is never saved.
+        # the KEEP_ options, MAIN_CONTROLLER, EFFECTS) as closeEvent does.
+        # The force flag belongs to the click, not to the settings: it lasts
+        # one build and is never saved.
         self.save_current_values()
+        # Reads the settings that were just written
+        if not self.confirm_losses(fk, ik, parts):
+            return
         rt_constants.FORCE_REBUILD = force
 
         try:
@@ -950,6 +988,40 @@ class RigTailUI(QtWidgets.QDialog):
             self.close()
         except Exception as e:
             QtWidgets.QMessageBox.critical(self, 'Error', f'Failed to build rig:\n{str(e)}')
+
+    def confirm_losses(self, fk, ik, parts):
+        '''
+        List the hand-made work that this build would delete, and let the
+        build be called off. Doesn't ask when there is none.
+
+        Arguments
+            fk (bool): FK is built
+            ik (bool): IK is built
+            parts (list): Rig parts this build will act on
+
+        Return
+            bool: True to go ahead with the build
+        '''
+        import rig_tail_keep as rt_keep
+
+        found = rt_keep.losses(fk, ik, parts)
+        if not found:
+            return True
+        lines = []
+        for reason, items in found.items():
+            lines.append(f'{reason}:')
+            lines += [f'  {item}' for item in items[:8]]
+            if len(items) > 8:
+                lines.append(f'  ... and {len(items) - 8} more')
+            lines.append('')
+        detail = '\n'.join(lines)
+        answer = QtWidgets.QMessageBox.warning(
+            self, 'This Build Deletes Work',
+            f'This build would delete work on the controls:\n\n{detail}\n'
+            'Build anyway? One undo brings it back.',
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel,
+            QtWidgets.QMessageBox.Cancel)
+        return answer == QtWidgets.QMessageBox.Yes
 
     def confirm_unpainted_influences(self, parts):
         '''
@@ -1760,9 +1832,11 @@ class ConstantsEditor(QtWidgets.QDialog):
         'SPLINE_TOP_SZ': ['spline'],
     }
 
-    def __init__(self, section, parent=None):
+    def __init__(self, section, parent=None, keep_shapes=False):
         super().__init__(parent)
         self.section = section
+        # Keep Shapes keeps every type, so the Preserve boxes do nothing
+        self.keep_shapes = keep_shapes
         self.setWindowTitle(f'Edit Constants: {section.title()}')
         self.setMinimumSize(480, 440)
         self.fields = {}
@@ -1797,11 +1871,17 @@ class ConstantsEditor(QtWidgets.QDialog):
         layout.setContentsMargins(15, 15, 15, 15)
 
         if self.section == 'size':
-            note = QtWidgets.QLabel(
+            text = (
+                'Keep Shapes is on, so these sizes have no effect on existing '
+                'controls. They only count for new ones. To resize existing '
+                'controls, turn Keep Shapes off and build again. Types ticked '
+                'Preserve stay as they are even then.'
+                if self.keep_shapes else
                 'Preserve keeps an existing control\'s curves as they are, '
                 'so hand-tuned shapes survive a rebuild. The size next to it '
                 'then has no effect and is greyed out. Controls that do not '
                 'exist yet are always built from the size.')
+            note = QtWidgets.QLabel(text)
             note.setWordWrap(True)
             note.setStyleSheet('color: #999999; padding-bottom: 6px;')
             layout.addWidget(note)
@@ -1850,7 +1930,8 @@ class ConstantsEditor(QtWidgets.QDialog):
                 f'{name} is ignored while this is checked.')
             checkbox.toggled.connect(
                 lambda checked, n=name: self.on_preserve_toggled(n, checked))
-            spinbox.setEnabled(not checkbox.isChecked())
+            checkbox.setEnabled(not self.keep_shapes)
+            spinbox.setEnabled(self.keep_shapes or not checkbox.isChecked())
             self.preserve_fields[name] = checkbox
 
             row = QtWidgets.QWidget()

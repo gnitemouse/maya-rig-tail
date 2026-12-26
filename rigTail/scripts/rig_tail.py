@@ -32,10 +32,11 @@ HOW A BUILD RUNS
 
     1. guard_unique_rigparts stops the build if two chains in the scene
        have one rig part name. Nothing has changed at that point.
-    2. Cleanup. restore_bn_for_build turns the BN joints back into plain
-       joints, so that a rebuild starts from what a first build has.
-       rig_tail_cleanup then finds or makes the BN, FK and IK chains, and
-       takes down as much of the old rig as it has to.
+    2. Cleanup. On a rebuild, rig_tail_keep first sets aside what people
+       added to the controls. restore_bn_for_build turns the BN joints back
+       into plain joints, so that a rebuild starts from what a first build
+       has. rig_tail_cleanup then finds or makes the BN, FK and IK chains,
+       and takes down as much of the old rig as it has to.
     3. Setup. rig_tail_cleanup.setup_rig makes the root, the cog, the base
        controls and the groups.
     4. Build. build_rig_tail stores the rest pose, then makes the curves,
@@ -43,6 +44,7 @@ HOW A BUILD RUNS
     5. Connect. rig_tail_connect wires the switch, the matrices and the
        effects, and binds the geometry.
     6. Layout. rig_tail_layout puts the channel box in order.
+    7. What was set aside goes back on the controls.
 
     Tail Setup (rig_tail_setup) is separate and a build never runs it.
 
@@ -86,6 +88,7 @@ Functions:
     build_rig_tail: the build phase, for every included part
     rig_tail_fk: the FK curve, controls and joints of one part
     rig_tail_ik: the IK curves, clusters and controls of one part
+    prepare_rebuild: set work on the controls aside, restore the BN chains
     restore_bn_for_build: turn the BN chains back into plain joints
     guard_unique_rigparts: stop if two chains have one rig part name
 '''
@@ -107,6 +110,7 @@ import rig_tail_control as rt_control
 import rig_tail_curve as rt_curve
 import rig_tail_fk as rt_fk
 import rig_tail_stretch as rt_stretch
+import rig_tail_keep as rt_keep
 import rig_tail_anim as rt_anim
 import rig_tail_connect as rt_connect
 # rig_tail_cleanup: teardown, and the setup of the rig's structure
@@ -284,6 +288,31 @@ def rig_tail_ik(rigname, typ=rt_constants.TYPE_IK):
 
 # RUN: RIG TAIL ========================================================
 
+def prepare_rebuild(kept, fk, ik):
+    '''
+    Set aside what people added to the controls, then put the BN skeleton
+    back to plain joints (restore_bn_for_build). The first thing a build
+    does with the parts, in this order: the skeleton can only be read with
+    the controls at rest, and free objects only while they are posed.
+
+    Covers every included part, also when the build was started from a
+    selection, since cleanup_rig and build_rig_tail do too.
+
+    Arguments
+        kept (rig_tail_keep.Kept): Takes what is set aside
+        fk (bool): FK is being built
+        ik (bool): IK is being built
+    '''
+    # Chain detection only: fills JOINTS_BN without duplicating FK and IK,
+    # which mustn't run first. Timed separately because it scans the whole
+    # scene, as set_joints_auto does again after it.
+    with rt_maya.timed('cleanup.detect_bn'):
+        rt_cleanup.detect_joints_bn()
+    with rt_maya.timed('cleanup.set_aside'):
+        kept.set_aside(fk, ik)
+    restore_bn_for_build()
+
+
 def restore_bn_for_build(rignames=None):
     '''
     Put the BN skeleton back to plain joints before the build touches it.
@@ -297,17 +326,13 @@ def restore_bn_for_build(rignames=None):
     posed rig doesn't freeze the pose into the skeleton. See
     rig_tail_cleanup.capture_bn_poses.
 
-    Runs before set_joints/set_joints_auto, and only on the parts being
-    built. An excluded part's rig still drives its joints.
+    Runs after detect_joints_bn and before set_joints/set_joints_auto, and
+    only on the parts being built. An excluded part's rig still drives its
+    joints.
 
     Arguments
         rignames (list): Parts to restore, or None for the active parts
     '''
-    # Chain detection only: fills JOINTS_BN without duplicating FK and IK,
-    # which mustn't run first. Timed separately because it scans the whole
-    # scene, as set_joints_auto does again after it.
-    with rt_maya.timed('cleanup.detect_bn'):
-        rt_cleanup.detect_joints_bn()
     parts = rignames if rignames is not None else rt_cache.active_parts()
     parts = [p for p in parts if p in rt_constants.JOINTS_BN]
     if not parts:
@@ -340,10 +365,10 @@ def rig_tail_single(root=None, fk=True, ik=True, start_jnt=None, end_jnt=None):
     # build_timer: logs where the time went, per phase
     with rt_maya.build_performance_scope(), \
             rt_maya.build_timer('rig_tail_single') as timer, \
-            rt_layout.recording():
+            rt_layout.recording(), rt_keep.keeping() as kept:
         with timer.phase('cleanup'):
             rt_cleanup.set_root(root)
-            restore_bn_for_build([root])
+            prepare_rebuild(kept, fk, ik)
             rt_cleanup.set_joints(root, start_jnt, end_jnt)
             rt_cleanup.cleanup_rig(fk, ik)
         with timer.phase('setup'):
@@ -369,10 +394,10 @@ def rig_tail_multiple(root=None, fk=True, ik=True):
     # rig_tail_single says why the performance scope and timer are used
     with rt_maya.build_performance_scope(), \
             rt_maya.build_timer('rig_tail_multiple') as timer, \
-            rt_layout.recording():
+            rt_layout.recording(), rt_keep.keeping() as kept:
         with timer.phase('cleanup'):
             rt_cleanup.set_root(root)
-            restore_bn_for_build()
+            prepare_rebuild(kept, fk, ik)
             # Timed on its own, since duplicating the FK/IK chains here can
             # take a large part of the cleanup phase
             with rt_maya.timed('cleanup.set_joints'):
@@ -392,8 +417,8 @@ def rig_tail_selected(root=None, fk=True, ik=True):
     '''
     Rig the chains of the selected joints.
 
-    Select a joint on each chain. The rig part and the end of each chain
-    are found from the joint.
+    Select the first joint of each chain. The rig part and the end of each
+    chain are found from the joint. The other included tails are built too.
     '''
     selected = cmds.ls(sl=True)
     if not selected:
@@ -408,12 +433,12 @@ def rig_tail_selected(root=None, fk=True, ik=True):
     # rig_tail_single says why the performance scope and timer are used
     with rt_maya.build_performance_scope(), \
             rt_maya.build_timer('rig_tail_selected') as timer, \
-            rt_layout.recording():
+            rt_layout.recording(), rt_keep.keeping() as kept:
         with timer.phase('cleanup'):
             rt_cleanup.set_root(root)
             # Rig parts first, then the BN restore, then the chains.
             # set_joints deletes the FK and IK chains the rig drives BN
-            # through, so restore_bn_for_build has to run before it.
+            # through, so prepare_rebuild has to run before it.
             picked = []
             for jnt in selected:
                 if cmds.objectType(jnt, i='joint'):
@@ -422,9 +447,14 @@ def rig_tail_selected(root=None, fk=True, ik=True):
                     # Selected by hand, so build it even if it was excluded
                     rt_cache.include_parts([rigname])
                     picked.append((rigname, jnt))
-            restore_bn_for_build([r for r, _ in picked])
+            prepare_rebuild(kept, fk, ik)
             for rigname, jnt in picked:
                 rt_cleanup.set_joints(rigname, jnt)
+            # The build covers the other included tails as well. Without new
+            # FK and IK chains they would move a little at every build
+            for rigname in rt_cache.active_parts():
+                if rigname not in [r for r, _ in picked]:
+                    rt_cleanup.set_joints(rigname)
             rt_cleanup.cleanup_rig(fk, ik)
         with timer.phase('setup'):
             rt_cleanup.setup_rig(fk, ik)

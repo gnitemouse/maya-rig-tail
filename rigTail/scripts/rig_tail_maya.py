@@ -136,6 +136,7 @@ Functions:
         bind_skincluster: bind one mesh or curve
         unbind_skincluster: unbind it
         find_skincluster: the skinCluster of a mesh
+        mesh_skinclusters: the skinClusters that deform a mesh itself
         skinclusters_for_joints: the skinClusters some joints drive
         skin_influence_indices: the index of each joint in a skinCluster
         joints_missing_from_skin: joints that a mesh has no weights for
@@ -2041,6 +2042,9 @@ def unbind_geometry(rigname, force=False):
     '''
     Unbind the skinClusters of a rig part's geometry.
 
+    A mesh without a skinCluster isn't touched, so its history stays, and
+    unbinding leaves the other deformers of a mesh on it.
+
     Geometry that already has a skinCluster is left bound, and returned,
     whenever an unbind couldn't be undone by a later bind:
 
@@ -2061,7 +2065,7 @@ def unbind_geometry(rigname, force=False):
     preserve = not force and (keep_weights() or not bind_enabled())
     kept = []
     for geo in find_geometry_for_rigname(rigname):
-        if preserve and find_skincluster(geo):
+        if preserve and mesh_skinclusters(geo):
             kept.append(geo)
             continue
         unbind_skincluster(geo)
@@ -2452,7 +2456,7 @@ def bind_skincluster(joints, node, name, preserve=False):
         return None
     logger.trace(f"Bind skinCluster '{name}' to object '{node}'")
 
-    existing_skin = cmds.ls(cmds.listHistory(node), type='skinCluster')
+    existing_skin = mesh_skinclusters(node)
     if existing_skin:
         logger.trace(f'SkinCluster already exists on {node}: {existing_skin[0]}')
 
@@ -2491,34 +2495,49 @@ def bind_skincluster(joints, node, name, preserve=False):
     return cmds.skinCluster(joints, node, n=name, nw=1, bm=0, sm=0, mi=4, tsb=True)
 
 
-def unbind_skincluster(node, delete_history=True):
+def mesh_skinclusters(node):
     '''
-    Unbind the skinClusters on a node, and optionally delete its history.
+    The skinClusters that deform a node itself, wherever they are in its
+    history. The history also reaches the targets of a blendShape, which
+    can be skinned meshes of their own; those skinClusters aren't listed.
+
+    Arguments
+        node (str): Geometry or curve transform
+
+    Return
+        list: skinCluster nodes, the last one applied first
+    '''
+    shapes = set(cmds.listRelatives(node, s=1, ni=1, f=1) or [])
+    return [skin for skin in cmds.ls(cmds.listHistory(node), type='skinCluster') or []
+            if shapes & set(cmds.ls(cmds.skinCluster(skin, q=1, geometry=1), long=1))]
+
+
+def unbind_skincluster(node, delete_history=False):
+    '''
+    Unbind the skinClusters of a node. Its blendShapes and other deformers
+    stay, and a node without a skinCluster is left as it is.
 
     Arguments
         node (str): Object to unbind
-        delete_history (bool): Delete history after unbind
+        delete_history (bool): Delete all of its history too, for a curve
+            that the rig owns
     '''
     if not cmds.objExists(node):
         return
     # Full paths: short shape names are ambiguous when the scene has two
     # nodes of the same name
-    shapes = cmds.listRelatives(node, s=1, ni=1, f=1) or []
-    if not shapes:
+    if not cmds.listRelatives(node, s=1, ni=1, f=1):
         logger.warning(f"No shapes found for '{node}'")
         return
 
-    for shape in shapes:
-        skinclusters = cmds.listConnections(shape, d=0, t='skinCluster') or []
-        for skincluster in skinclusters:
-            poses = cmds.listConnections(f'{skincluster}.bindPose',
-                                         s=True, d=False) or []
-            try:
-                cmds.skinCluster(node, e=1, ub=1)
-            except Exception as err:
-                logger.warning(f"Failed to unbind '{skincluster}' from '{node}': {err}")
-            _delete_orphan_bindposes(poses)
+    for skincluster in mesh_skinclusters(node):
+        poses = cmds.listConnections(f'{skincluster}.bindPose',
+                                     s=True, d=False) or []
+        try:
+            cmds.skinCluster(skincluster, e=1, ub=1)
+        except Exception as err:
+            logger.warning(f"Failed to unbind '{skincluster}' from '{node}': {err}")
+        _delete_orphan_bindposes(poses)
 
     if delete_history:
         cmds.delete(node, ch=1)
-

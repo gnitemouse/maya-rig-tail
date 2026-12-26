@@ -372,11 +372,14 @@ def test_build_leaves_driven_keys(force=False):
             check(name, driven)
         rt_constants.FORCE_REBUILD = True
         _build()
-        # A full teardown makes the base control again, with free dials
-        gone = dials.pop()
-        check('full teardown', other + dials)
-        c('full teardown: the driven key of a deleted control goes too',
-          not cmds.ls(driven[gone][1]))
+        check('full teardown', driven)
+        # Keep Keys off deletes them from the dials of a tail, but the ALL
+        # TAILS dials and the Inherit flags belong to the cog
+        rt_constants.KEEP_KEYS = False
+        _build()
+        check('Keep Keys off', other + dials[1:3])
+        c('Keep Keys off: the driven keys of the mode and the base dial go',
+          not cmds.ls([driven[p][1] for p in (dials[0], dials[3])]))
     return c.ok()
 
 
@@ -384,7 +387,7 @@ def test_build_leaves_driven_channels(force=False):
     '''
     A build that keeps the controls leaves a visibility or a switch alone
     when it is locked, or driven by anything but keys. It says so, and
-    finishes.
+    finishes. The toggles on the root it never writes.
     '''
     c = Checks('A BUILD LEAVES DRIVEN CHANNELS ALONE')
     rt_fixture.guard_unsaved(force)
@@ -409,7 +412,7 @@ def test_build_leaves_driven_channels(force=False):
             got = {p: cmds.getAttr(p) for p in plugs}
             c(f'{name}: every channel holds its value', got == values,
               f'{values} {got}')
-            silent = [p for p in plugs if not any(
+            silent = [p for p in plugs if p != 'root_ctrl.controls' and not any(
                 p in line and 'leaving it unchanged' in line for line in log.lines)]
             c(f'{name}: a warning names each one', not silent, str(silent))
             c(f'{name}: the rig is whole', all(
@@ -421,8 +424,12 @@ def test_build_leaves_driven_channels(force=False):
         for plug in plugs[:3]:
             cmds.setAttr(plug, 0)
         _build()
-        c('free channels are still set',
-          all(cmds.getAttr(p) == 1 for p in plugs[:3]))
+        c('hidden controls and toggles stay hidden',
+          not any(cmds.getAttr(p) for p in plugs[:3]))
+        rt_constants.KEEP_KEYS = False
+        _build()
+        c('with Keep Keys off the controls are shown, and the toggle stays',
+          [cmds.getAttr(p) for p in plugs[:3]] == [1, 1, 0])
         cmds.setAttr('BN_A_tail_03_jnt.visibility', 0, lock=True)
         rt_cleanup.remove_rig()
         c('Remove Rig still shows a joint whose visibility was locked',

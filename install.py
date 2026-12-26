@@ -260,6 +260,7 @@ import rig_tail_ctrlall as rt_ctrlall
 import rig_tail_curve as rt_curve
 import rig_tail_fk as rt_fk
 import rig_tail_joint as rt_joint
+import rig_tail_keep as rt_keep
 import rig_tail_layout as rt_layout
 import rig_tail_math as rt_math
 import rig_tail_matrix as rt_matrix
