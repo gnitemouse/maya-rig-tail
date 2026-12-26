@@ -1214,6 +1214,9 @@ their controls is selected, they act on the whole picked tails.
 - A channel that is locked, or driven by anything but ordinary keys, such as a
   driven key or an animation layer, is left alone, with a warning. The other
   channels are still changed.
+- Mirror and Flip are refused, and change nothing, if the two sides aren't mirror
+  images of each other at rest. A control that is turned and locked, or driven,
+  doesn't count against them.
 - If the rotation of an IK control is connected or locked, Mirror and Flip may
   not be able to mirror the end up-vector control, which follows it. They leave
   its position and rotation alone, with a warning.

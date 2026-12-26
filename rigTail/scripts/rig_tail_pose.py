@@ -100,9 +100,11 @@ THINGS TO WATCH FOR
     rig.
 
     Measure the signs at rest. A posed parent turns the frames of its
-    children. _rest_matrix only sees DAG parents: a control whose group is
-    constrained to a control with a connected rotation can't be measured.
-    Its translate and rotate are left alone, with a warning.
+    children. _rest_matrix only sees DAG parents: a control whose group
+    follows a control with a connected rotation through a constraint or a
+    space can't be measured. Its translate and rotate are left alone, with
+    a warning. Any other pair that isn't symmetrical refuses the mirror,
+    whatever else on the tails is locked (_follows_stuck).
 
     Dials are copied as they are because the build gives them their sign,
     under the behaviors 'mirror' and 'symmetric'. Under 'parallel' the same
@@ -421,9 +423,8 @@ def _measure_signs(pairs, tails):
     because a control it follows can't be put at rest.
 
     Raises
-        ValueError: with every control at rest, an axis that is not its
-            partner's reflection, either way round; or a pair in different
-            rotate orders
+        ValueError: an axis that is not its partner's reflection at rest,
+            either way round; or a pair in different rotate orders
     '''
     rigs = []
     for rig, partner in tails:
@@ -456,7 +457,7 @@ def _measure_signs(pairs, tails):
                 reflected = om.MVector(-a[k].x, a[k].y, a[k].z)
                 cos = b[k] * reflected
                 if abs(abs(cos) - 1.0) > MIRROR_TOLERANCE:
-                    if stuck:
+                    if _follows_stuck(src, stuck) or _follows_stuck(dst, stuck):
                         s = None
                         break
                     raise ValueError(
@@ -495,6 +496,34 @@ def _rest_matrix(node, stuck):
         m *= om.MMatrix(cmds.getAttr(f'{path}.offsetParentMatrix'))
         path = path.rpartition('|')[0]
     return m
+
+
+def _follows_stuck(node, stuck):
+    '''
+    Whether a control in stuck (long names) turns node, or a parent of it,
+    through a constraint or a space, where _rest_matrix can't take its
+    rotation out. It doesn't when the two sit under it together: it turns
+    both, so nothing between them changes.
+    '''
+    def under(path, ctrl):
+        return path == ctrl or path.startswith(ctrl + '|')
+
+    path = cmds.ls(node, long=True)[0] if stuck else ''
+    while path:
+        feeds = cmds.listRelatives(path, type='constraint', fullPath=True) or []
+        # The matrix of the space the control is in (rig_tail_space)
+        for choice in cmds.listConnections(f'{path}.offsetParentMatrix', s=True,
+                                           d=False, type='choice') or []:
+            space = cmds.getAttr(f'{choice}.selector')
+            feeds += cmds.listConnections(f'{choice}.input[{space}]', s=True,
+                                          d=False) or []
+        followed = cmds.listConnections(feeds, s=True, d=False,
+                                        type='transform') if feeds else []
+        if any(under(f, c) != under(path, c)
+               for f in cmds.ls(followed or [], long=True) for c in stuck):
+            return True
+        path = path.rpartition('|')[0]
+    return False
 
 
 def _axes(node, space, stuck):

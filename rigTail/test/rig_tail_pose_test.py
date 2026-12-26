@@ -35,6 +35,7 @@ Functions:
     test_inherited_dials: writing to an inherited dial switches to Base
     test_driven: a driven channel is left alone and the rest is done
     test_driven_dials: the same for a dial the tail inherits
+    test_mirror_posed_base: a turned base control that can't be put at rest
     test_mirror_refused: a center tail, or both sides at once
     test_mirror_undo: one undo, and no keys left behind
     test_referenced: a pair in a referenced rig
@@ -681,6 +682,75 @@ def test_driven_dials(force=False):
     return c.result()
 
 
+def _lock_rotate(ctrl):
+    for axis in 'XYZ':
+        cmds.setAttr(f'{ctrl}.rotate{axis}', lock=True)
+
+
+def _constrain_rotate(ctrl):
+    loc = rt_matchpose_test._locator()
+    cmds.delete(cmds.parentConstraint(ctrl, loc))
+    cmds.orientConstraint(loc, ctrl)
+
+
+def test_mirror_posed_base(force=False):
+    '''
+    The base control turned, and its rotation locked, connected,
+    constrained, on a layer or on a driven key, so it can't be put at rest
+    to measure. Mirror does what it does with the rotation free, and puts
+    every channel back. A pair that isn't symmetrical is still refused, and
+    nothing on it changes.
+    '''
+    c = _Checks('MIRROR WITH A POSED BASE')
+    kinds = dict(DRIVEN, **{'a lock': _lock_rotate, 'a constraint': _constrain_rotate})
+
+    def posed(drive=None, askew=False):
+        left, right = _pair(True)
+        for i, rig in enumerate((left, right)):
+            rig.set_mode('SplineIK')
+            pose_tail(rig, 90 + i)
+        if askew:
+            grp = cmds.listRelatives(right.spline_ctrls[4], p=True)[0]
+            cmds.setAttr(f'{grp}.rotateY', lock=False)
+            cmds.setAttr(f'{grp}.rotateY', 15)
+        if drive:
+            drive(left.basectrl)
+        rt_fixture.evaluate()
+        return left, right
+
+    calls = {'one control': lambda l: rt_pose.mirror([l.spline_ctrls[4]]),
+             'the whole tail': rt_pose.mirror}
+    with rt_fixture.isolated_constants():
+        for call, fn in calls.items():
+            left, right = posed()
+            fn(left)
+            want = _snapshot(left.controls() + right.controls())
+            for name, drive in kinds.items():
+                label = f'{call}, {name}'
+                left, right = posed(drive)
+                ctrls = left.controls() + right.controls()
+                drivers = _drivers(left.basectrl)
+                _out, err, warnings = _warned(fn, left)
+                rt_fixture.evaluate()
+                off = _changed(want, _snapshot(ctrls))
+                c.check(f'{label}: the same as with it free',
+                        err is None and not off and not warnings,
+                        f'{err} {off[:3]} {warnings}')
+                c.check(f'{label}: it keeps its driver',
+                        _drivers(left.basectrl) == drivers)
+        for name, drive in dict(kinds, free=None).items():
+            left, right = posed(drive, askew=True)
+            before = _snapshot(left.controls() + right.controls())
+            _out, err, _warnings = _warned(rt_pose.mirror, left)
+            rt_fixture.evaluate()
+            c.check(f'not symmetrical, {name}: refused',
+                    'is not a mirror image' in str(err), str(err))
+            moved = _changed(before, _snapshot(left.controls() + right.controls()))
+            c.check(f'not symmetrical, {name}: nothing changes', not moved,
+                    str(moved[:3]))
+    return c.result()
+
+
 def _same_frames(a, b):
     return all(ma.isEquivalent(mb, POS_TOL) for ma, mb in zip(a, b))
 
@@ -849,6 +919,7 @@ def run_all(force=False):
         'inherited dials': test_inherited_dials(True),
         'driven': test_driven(True),
         'driven dials': test_driven_dials(True),
+        'mirror with a posed base': test_mirror_posed_base(True),
         'mirror refused': test_mirror_refused(True),
         'mirror undo': test_mirror_undo(True),
         'referenced': test_referenced(True),
