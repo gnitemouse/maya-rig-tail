@@ -18,6 +18,7 @@ USING IT
 Functions:
     run_all: every test, with a summary
     test_option_toggles: turn Stretchy, effects and Main Controller off and on
+    test_space_place: Space comes right below the IKFK Switch
     test_roster_order: reorder, exclude, remove and add a tail
     test_roster_helpers: the functions that place a rig part in the list
     orders: the attribute order of every control
@@ -187,6 +188,84 @@ def test_option_toggles(force=False):
     return c.ok()
 
 
+# SPACE ================================================================
+
+def _space_misplaced(rigs):
+    '''The space controls where Space isn't right below the IKFK Switch.'''
+    out = []
+    for rig in rigs.values():
+        for ctrl in rig.space_ctrls:
+            attrs = cmds.listAttr(ctrl, ud=True)
+            i = attrs.index('space')
+            if attrs[i - 2:i] != [rt_constants.IKFK_DIVIDER[0],
+                                  rt_constants.IKFK_SWITCH[0]]:
+                out.append(f'{ctrl}: {attrs}')
+    return out
+
+
+def _space_to_bottom(ctrl):
+    '''Make Space again as the last attribute, where older builds put it.'''
+    import rig_tail_layout as rt_layout
+    spec = rt_layout._snapshot(ctrl, 'space')
+    rt_layout._remove(ctrl, 'space')
+    rt_layout._make(ctrl, spec)
+    rt_layout._restore(ctrl, spec)
+
+
+def test_space_place(force=False):
+    '''
+    Space is right below the IKFK Switch on every control that has it, on
+    a new rig and on an older one, where it was last, after a rebuild. The
+    rebuild keeps its value, its keys and what it drives.
+    '''
+    c = Checks('ATTRIBUTE ORDER: SPACE')
+    with rt_fixture.isolated_constants():
+        for main in (False, True):
+            label = f"Main Controller {'on' if main else 'off'}"
+            options = dict(effects=('stretchy', 'wave'), main_controller=main)
+            with RelayLog() as log:
+                rigs = rt_fixture.build_fixture(PARTS, force=True, **options)
+            c(f'{label}: every tail has its four space controls',
+              all(len(r.space_ctrls) == 4 for r in rigs.values()))
+            wrong = _space_misplaced(rigs)
+            c(f'{label}: a new rig lists Space below the IKFK Switch',
+              not wrong, '; '.join(wrong[:2]))
+            c(f'{label}: a new rig needs nothing laid down again',
+              log.calls == [[]], str(log.calls))
+            fresh = orders()
+
+            base, tip = rigs['L_tail'].basectrl, rigs['L_tail'].ik_ctrls[-1]
+            world = cmds.attributeQuery('space', n=tip, listEnum=True)[0].split(':').index('World')
+            cmds.setAttr(f'{tip}.space', world)
+            for t, v in ((1, 0), (10, 1)):
+                cmds.setKeyframe(base, attribute='space', t=t, v=v, ott='step')
+            for rig in rigs.values():
+                for ctrl in rig.space_ctrls:
+                    _space_to_bottom(ctrl)
+            c(f'{label}: the older order is in place before the rebuild',
+              len(_space_misplaced(rigs)) == 8)
+            posed = pose_at(rigs['L_tail'], 10)
+
+            rigs = rt_fixture.build_fixture(PARTS, new_scene=False, **options)
+            diff = order_diff(fresh, orders())
+            c(f'{label}: a rebuild gives an older rig the order of a new one',
+              not diff, '; '.join(diff[:4]))
+            c(f'{label}: a chosen space is kept',
+              cmds.getAttr(f'{tip}.space') == world)
+            c(f'{label}: a keyed space keeps its keys',
+              cmds.keyframe(f'{base}.space', q=True, vc=True) == [0.0, 1.0])
+            c(f'{label}: Space still drives its switch',
+              all(cmds.isConnected(f'{ctrl}.space', f'{ctrl}_space_choice.selector')
+                  for r in rigs.values() for ctrl in r.space_ctrls))
+            same, d = _same_pose(posed, pose_at(rigs['L_tail'], 10))
+            c(f'{label}: the tail keeps its pose', same, str(d))
+            with RelayLog() as log:
+                rt_fixture.build_fixture(PARTS, new_scene=False, **options)
+            c(f'{label}: a second rebuild lays nothing down',
+              log.calls == [[]], str(log.calls))
+    return c.ok()
+
+
 # ROSTER ORDER =========================================================
 
 def _switches():
@@ -328,6 +407,7 @@ def run_all(force=False):
     '''Run every test and print a summary.'''
     results = [test_roster_helpers(),
                test_option_toggles(force=force),
+               test_space_place(force=True),
                test_roster_order(force=True)]
     ok = all(results)
     print('\nLAYOUT SUITE:', 'PASS' if ok else 'FAIL')

@@ -33,9 +33,11 @@ HOW A SWITCH IS BUILT
        only the base control, and the last IK and Float controls are found
        from NUM_CTRL_IK.
 
-    2. _build_switch adds the Space attribute to the control, and a choice
-       node that the attribute selects from. The choice node has one input
-       matrix for each space.
+    2. add_space_attribute adds the Space attribute. rig_tail_connect calls
+       it right after it adds the IKFK Switch, because Maya lists
+       attributes in the order they were made. Later, _build_switch adds a
+       choice node that the attribute selects from. The choice node has one
+       input matrix for each space.
 
     3. The choice node drives the offsetParentMatrix of the control's
        group. That changes what the group follows and leaves its own
@@ -104,6 +106,7 @@ THINGS TO WATCH FOR
 
 Functions:
     Build:
+        add_space_attribute: add Space to a control that can switch
         build_spaces: give a rig part's space controls their switches
         built_space_controls: the controls that have one, for the manifest
     Runtime:
@@ -122,8 +125,8 @@ import rig_tail_matchpose as rt_matchpose
 import rig_tail_meta as rt_meta
 
 SPACE_ATTR = 'space'
-BUILD_FUNCTIONS = ('build_spaces', 'built_space_controls', '_space_specs',
-                   '_build_switch', '_space_node_name')
+BUILD_FUNCTIONS = ('add_space_attribute', 'build_spaces', 'built_space_controls',
+                   '_space_specs', '_build_switch', '_space_node_name')
 
 
 # BUILD ================================================================
@@ -133,6 +136,29 @@ def built_space_controls(rigname, ik):
     return [ctrl for ctrl, _spaces in _space_specs(rigname, ik)
             if cmds.objExists(ctrl)
             and cmds.attributeQuery(SPACE_ATTR, n=ctrl, ex=True)]
+
+
+def add_space_attribute(rigname, ctrl):
+    '''
+    Add the Space attribute to a control of a rig part, if it is one that
+    can switch. An attribute that is already there keeps its list and its
+    value: _build_switch brings those up to date, once the controls are
+    in their final hierarchy.
+
+    Call it where Space belongs in the channel box, below the IKFK Switch.
+
+    Arguments
+        rigname (str): Rig part name
+        ctrl (str): Control to add the attribute to
+    '''
+    import rig_tail_maya as rt_maya
+
+    # ik=True lists every control that can switch. An FK-only build makes
+    # only the base control, and never calls this for the others
+    spaces = dict(_space_specs(rigname, True)).get(ctrl)
+    if spaces:
+        rt_maya.ensure_attr(ctrl, SPACE_ATTR, at='enum', k=True,
+                            enumName=':'.join(name for name, _node in spaces))
 
 
 def build_spaces(rigname, fk, ik):
@@ -146,6 +172,14 @@ def build_spaces(rigname, fk, ik):
         fk (bool): FK was built
         ik (bool): IK was built
     '''
+    import rig_tail_constants as rt_constants
+    from logger_config import logger_setup
+
+    for node in rt_constants.SPACES_EXTRA:
+        if not cmds.objExists(node):
+            logger_setup(__name__).warning(
+                f"{rigname}: SPACES_EXTRA node '{node}' is not in the scene; "
+                f'left out of the space switches')
     for ctrl, spaces in _space_specs(rigname, ik):
         if cmds.objExists(ctrl):
             _build_switch(ctrl, spaces)
@@ -158,19 +192,13 @@ def _space_specs(rigname, ik):
     '''
     import rig_tail_constants as rt_constants
     import rig_tail_naming as rt_naming
-    from logger_config import logger_setup
 
     cog = rt_naming.fstr('', rt_constants.COG_CTRL)
     root = rt_naming.fstr('', rt_constants.ROOT_CTRL)
     base = rt_naming.fstr(rigname, rt_constants.BASECTRL)
-    extra = []
-    for node in rt_constants.SPACES_EXTRA:
-        if cmds.objExists(node):
-            extra.append((node.split('|')[-1].split(':')[-1], node))
-        else:
-            logger_setup(__name__).warning(
-                f"{rigname}: SPACES_EXTRA node '{node}' is not in the scene; "
-                f'left out of the space switches')
+    # build_spaces warns about a node that isn't in the scene
+    extra = [(node.split('|')[-1].split(':')[-1], node)
+             for node in rt_constants.SPACES_EXTRA if cmds.objExists(node)]
     out = [(base, [('Cog', cog), ('Root', root), ('World', None)] + extra)]
     if ik:
         top = rt_naming.fstr(rigname, rt_constants.SPLINE_TOP, rt_constants.TYPE_IK)
@@ -202,23 +230,15 @@ def _build_switch(ctrl, spaces):
     grp = cmds.listRelatives(ctrl, p=True)[0]
     plug = f'{ctrl}.{SPACE_ATTR}'
 
-    # The enum first, so the chosen space survives a change of the list
-    chosen = names[0]
-    if cmds.attributeQuery(SPACE_ATTR, n=ctrl, ex=True):
-        old = cmds.attributeQuery(SPACE_ATTR, n=ctrl, listEnum=True)[0].split(':')
-        index = int(cmds.getAttr(plug))
-        chosen = old[index] if index < len(old) else names[0]
-        if old != names:
-            cmds.addAttr(plug, e=True, enumName=':'.join(names))
-    else:
-        cmds.addAttr(ctrl, ln=SPACE_ATTR, at='enum', enumName=':'.join(names),
-                     k=True)
+    # The enum first, so the chosen space survives a change of the list.
+    # add_space_attribute has made it, at its place in the channel box
+    old = cmds.attributeQuery(SPACE_ATTR, n=ctrl, listEnum=True)[0].split(':')
+    index = int(cmds.getAttr(plug))
+    chosen = old[index] if index < len(old) else names[0]
+    if old != names:
+        cmds.addAttr(plug, e=True, enumName=':'.join(names))
     if not cmds.listConnections(plug, s=True, d=False):
         cmds.setAttr(plug, names.index(chosen) if chosen in names else 0)
-    # Its place in the channel box (see rig_tail_layout); deferred, as the
-    # animator's side of this module never builds
-    import rig_tail_layout as rt_layout
-    rt_layout.declare(ctrl, SPACE_ATTR)
 
     choice = f'{ctrl}_space_choice'
     rest = f'{ctrl}_space_rest_multMatrix'

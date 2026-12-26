@@ -1065,7 +1065,7 @@ the tip of a tail in place while the body moves, or to hold a whole tail still.
 | Place | What to use |
 |---|---|
 | [Tail Picker](#tail-picker) | The **Spaces** panel. It has a menu for each space control of the first picked tail |
-| Channel box | **Space**, on the control. This changes the space but doesn't hold the control in place |
+| Channel box | **Space**, on the control, below **IKFK Switch**. This changes the space but doesn't hold the control in place |
 | Script | `rig_tail_space.switch_space()` |
 
 **What you can do**

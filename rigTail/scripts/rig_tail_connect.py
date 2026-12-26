@@ -459,13 +459,15 @@ def connect_basectrl(rigname, fk, ik):
 
     rt_maya.parent_to(basectrl_grp, cog_ctrl)
 
-    # Channel box order: ALL TAILS / Inherit (dashboard only), IKFK,
-    # STRETCH, TWIST, ANIMATION, JNT SCALE
+    # Channel box order: ALL TAILS / Inherit (dashboard only), IKFK (the
+    # switch, then Space), STRETCH, TWIST, ANIMATION, JNT SCALE
     # (STRETCH attributes always come before TWIST attributes)
     if rt_ctrlall.active():
         rt_ctrlall.add_override_to_control(rigname, basectrl)
     if ik:
         add_ikfk_attributes_to_basectrl(rigname, basectrl)
+    # Outside the ik check: the base control can switch space without IK too
+    rt_space.add_space_attribute(rigname, basectrl)
     rt_stretch.add_stretch_attributes_to_basectrl(rigname, basectrl)
     if ik or fk:
         add_twist_attributes_to_basectrl(rigname, basectrl, fk, ik)
@@ -784,13 +786,15 @@ def add_attributes_ikfk_switch(control, fk, ik):
 def add_switch_proxies_to_control(rigname, control):
     '''
     The two proxies every control of a tail carries: whose dials are live
-    (Inherit) and which mode it is in (IKFK Switch).
+    (Inherit) and which mode it is in (IKFK Switch). Space goes below them,
+    on the controls that can switch space.
 
     Separate from the dial proxies, because the up-vector controls take
     only these. The STRETCH and TWIST dials would mean nothing on them.
 
-    Channel box order: ALL TAILS / Inherit, then IKFK. The flag comes first
-    because it decides whether the dials under it are live.
+    Channel box order: ALL TAILS / Inherit, then IKFK with the switch and
+    Space. The flag comes first because it decides whether the dials under
+    it are live.
 
     Arguments
         rigname (str): Name of rig component
@@ -808,6 +812,7 @@ def add_switch_proxies_to_control(rigname, control):
         rt_maya.add_attribute_enum(control, rt_constants.IKFK_DIVIDER[0], rt_constants.IKFK_DIVIDER[1], rt_constants.IKFK_DIVIDER[2])
         rt_maya.add_attribute_enum(control, rt_constants.IKFK_SWITCH[0], rt_constants.IKFK_SWITCH[1],
                            pxy=f'{cog_ctrl}.{ikfk_switch}')
+    rt_space.add_space_attribute(rigname, control)
 
 def add_proxy_attributes_to_controls(rigname, control, typ):
     '''Add the dial proxies.'''
