@@ -174,7 +174,7 @@ Setup is optional and never runs during a build.
 - Two chains with the same rig part name are left alone, and the window reports
   the run as incomplete. See [Stray joints](#stray-joints).
 - A chain with a locked rotate or jointOrient on any joint isn't oriented,
-  mirrored onto or rolled. The warning names the joint. The other chains are
+  mirrored onto or rolled. The warning says which joint. The other chains are
   still done.
 - Dry Run doesn't apply to Roll Chain or Show Joint Local Axes, which act at
   once.
@@ -345,7 +345,7 @@ animated, except **Key**, which keys them all.
 
 - The window acts on picked tails only. A selected control of another tail is
   ignored.
-- **Root** or **Cog** is greyed out if the scene doesn't have that control. Its
+- **Root** or **Cog** is grayed out if the scene doesn't have that control. Its
   tooltip says why. After you put the control back, click **Refresh**.
 - If only the root or cog is selected, the Pose buttons act on the whole picked
   tails. Key the root and cog in Maya.
@@ -368,13 +368,14 @@ session.
 |---|---|
 | Shelf | **TailReload** |
 
-It opens no window. It leaves commented examples of the chain, setup, build and
-test calls in the Script Editor.
+It opens no window. Its shelf command also has commented examples of the
+chain, setup, build and test calls, to copy into the Script Editor.
 
 **Limits**
 
-- Settings that you changed in a window and didn't save go back to the loaded
-  config.
+- The settings go back to the default config file, or to the values in
+  `rig_tail_constants.py` if there is none. A config that you loaded from
+  another file has to be loaded again.
 
 The other shelf buttons load the modules again too, except
 `rig_tail_constants`, so your settings stay. See
@@ -407,7 +408,7 @@ build, and every tool uses that list.
 
 | Name | What it does |
 |---|---|
-| Any name | Finds the BN chain whose joints carry it. `tail` finds `BN_tail_00_jnt`, and not `BN_L_tail_00_jnt` |
+| Any name | Finds the BN chain whose joints have it in their names. `tail` finds `BN_tail_00_jnt`, and not `BN_L_tail_00_jnt` |
 | `L_` and `R_` in front of the same name | Makes the two tails a pair, for mirroring in Setup and in posing |
 
 A name can have letters, digits and underscores, and can't start with a digit.
@@ -442,7 +443,7 @@ way. **Remove Rig** does take it.
 
 | Setting | Where | Effect |
 |---|---|---|
-| `RIGPARTS_EXCLUDE` | The tick boxes in **Edit Rig Parts** | Names the excluded tails |
+| `RIGPARTS_EXCLUDE` | The tick boxes in **Edit Rig Parts** | Lists the excluded tails |
 
 ### Order
 
@@ -501,7 +502,7 @@ make moves to the top level of the scene first.
 
 | Function | What it does |
 |---|---|
-| `remove_rig(parts=None)` | Removes the named rig parts and takes them off the list. Without `parts`, does what **Remove Rig** does |
+| `remove_rig(parts=None)` | Removes the rig parts in `parts` and takes them off the list. Without `parts`, does what **Remove Rig** does |
 | `removal_scope(parts=None)` | Returns which parts a removal takes and which it leaves |
 
 To learn how a removal works or to change it, read the guide at the top of
@@ -833,8 +834,8 @@ only the dial changes the length.
 **Limits**
 
 - The length stays between 0.1 and 2 times the rest length.
-- Without **Stretchy**, a tail keeps its length and doesn't reach a control that
-  is too far away.
+- Without **Stretchy**, a tail keeps its length and stops short of a control
+  that is too far away.
 
 **Settings**
 
@@ -889,9 +890,9 @@ Adds a curl, a wave or noise on top of the pose, in any mode.
 |---|---|
 | **Curl X**, **Curl Y**, **Curl Z** | Rolls the tail up around that axis. The value sets the total bend, whatever the number of joints |
 | **Curl Falloff** | Where the bend goes. Higher moves it toward the tip |
-| **Wave X**, **Wave Y**, **Wave Z** | The strength of a wave that travels along the tail |
+| **Wave X**, **Wave Y**, **Wave Z** | The strength of a wave that moves along the tail |
 | **Wave Frequency** | How many waves fit along the tail |
-| **Wave Speed** | How fast the wave travels. At 0 it stands still |
+| **Wave Speed** | How fast the wave moves. At 0 it stays still |
 | **Wave Falloff** | Where the wave is strongest. Higher moves it toward the tip |
 | **Noise** | The strength of small random movements |
 | **Noise Frequency**, **Noise Speed** | How fast they change |
@@ -1352,8 +1353,8 @@ works is in the guide at the top of its file.
 ### Module map
 
 The tools are in `rigTail/scripts/`, and the tests are in `rigTail/test/`.
-Every module is imported under the alias below, which is also the one that
-**TailReload** sets up.
+Every module is imported under the alias below. The shelf buttons,
+**TailReload** included, use the same aliases.
 
 **Tools**
 
@@ -1409,7 +1410,7 @@ Every module is imported under the alias below, which is also the one that
 
 ### Rig hierarchy
 
-The nodes of a built rig, with the setting that names each one. `{ROOT}` is
+The nodes of a built rig, with the setting each name comes from. `{ROOT}` is
 **Root Name** in Tail Builder, and `{rigname}` is the name of the tail. `NN`
 counts joints or controls, and `nn` counts variable FK controls.
 
@@ -1506,7 +1507,8 @@ edit to `rig_tail_constants.py` needs **TailReload**.
 | 2027 | 3.13.9 | 6.8.3 | PySide6, shiboken6 |
 
 - Import Qt from `rig_tail_qt`, never from PySide. It provides `QtWidgets`,
-  `QtCore`, `QtGui` and `wrapInstance`, and `QT_BINDING` names the binding.
+  `QtCore`, `QtGui` and `wrapInstance`. `QT_BINDING` says which binding is in
+  use.
 - Some node types have a new name in Maya 2027. Create nodes with
   `rt_maya.create_node`, which picks the right one. To list nodes by type, use
   `rt_cleanup.resolve_node_types`.
@@ -1546,22 +1548,24 @@ rigTail\test\run_suite.ps1 -Version 2027 -Tests compile,picker -Out $env:TEMP\ri
 
 **Run one module**
 
-Every module has `run_all()`. A module that makes its own scene can run in an
-open Maya session or without the window:
+Every module has `run_all()`. Run the commands below from the repo's top
+folder. A module that makes its own scene can run in an open Maya session, or
+without the window like this:
 
 ```powershell
 $env:MAYA_SKIP_USERSETUP_PY = '1'
 & "C:\Program Files\Autodesk\Maya2025\bin\mayapy.exe" -c "import sys; sys.path[:0] = ['rigTail/scripts', 'rigTail/test']; import maya.standalone; maya.standalone.initialize(); import rig_tail_meta_test as t; t.run_all()"
 ```
 
-`rig_tail_picker_test` and `rig_tail_ui_sync_test` open windows, so without the
-Maya window they need `main()` instead. It starts Qt before Maya:
+`rig_tail_picker_test`, `rig_tail_ui_sync_test` and `rig_tail_undo_test` open
+windows, so without the Maya window they need `main()` instead. It starts Qt
+before Maya:
 
 ```powershell
 & "C:\Program Files\Autodesk\Maya2025\bin\mayapy.exe" -c "import sys; sys.path[:0] = ['rigTail/scripts', 'rigTail/test']; import rig_tail_picker_test as t; t.main()"
 ```
 
-The spacing tests run in any Python, from the repo's top folder:
+The spacing tests run in any Python:
 
 ```bash
 python -c "import sys; sys.path[:0] = ['rigTail/scripts', 'rigTail/test']; import rig_tail_chain_test as t; t.run_math()"
@@ -1588,9 +1592,11 @@ mh.finish(c)                      # prints the summary, exits 0 or 1
 
 **Limits**
 
-- The tests that need a skeleton change it. Reload the scene afterwards.
-- In an open Maya session, a test that makes its own scene stops if yours has
-  unsaved changes. `force=True` replaces it anyway.
+- The tests that need a skeleton change it. Open the scene again afterwards.
+- In an open Maya session, most tests that make their own scene stop if yours
+  has unsaved changes, and `run_all(force=True)` replaces it anyway.
+  `rig_tail_ui_sync_test` and `rig_tail_undo_test` replace it without asking,
+  so save first.
 
 `rig_tail_chain_test.test_containment` fails if another tool's module imports a
 `rig_tail_chain*` module, so that Joint Chain Builder can be left out of an

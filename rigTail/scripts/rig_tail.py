@@ -124,13 +124,14 @@ import rig_tail_restpose as rt_rest
 # rather than twice) and safer (no reload order to keep in step with the
 # dependency graph).
 #
-# Which modules a launcher drops is the difference between them. Setup and
-# Build drop only their own, so rig_tail_constants stays loaded and the
-# settings edited in the window, the loaded config path and the joint and
-# rest caches, which are all module globals there, last across relaunches.
-# Reload drops everything for a clean start, constants included, which runs
-# load_config() again and returns those settings to their configured
-# values.
+# Which modules a launcher drops is the difference between them. The
+# Chain, Setup, Build and Picker buttons drop every rig_tail module except
+# rig_tail_constants. The settings edited in the window, the loaded config
+# path and the joint and rest caches are module globals there, so they last
+# across relaunches. Reload drops everything for a clean start, constants
+# included. Importing constants again runs load_config() on the default
+# config file, so the settings go back to that file, or to the module
+# defaults if there is none.
 # To pick up an edited naming template without losing the rest:
 #     import importlib; importlib.reload(rt_constants)
 

@@ -65,12 +65,14 @@ rt.rig_tail_multiple(root='creature', fk=True, ik=True)
 ## Joint Chain Builder
 
 Joint Chain Builder (Chain) creates BN joint chains between two objects and
-re-spaces existing chains at any joint count. Use it before Setup, when a chain
-doesn't exist yet, has the wrong joint count, or needs a taper.
+re-spaces existing chains, at the same or a new joint count. Use it before
+Setup, when a chain doesn't exist yet, has the wrong joint count, or needs a
+taper.
 
 Launch it from the **ChainBuild** shelf button or with
 `rig_tail_chain_build_ui.show_ui()`. Select a joint of each chain and click
 **Select**, set **Joint Count** and **Spacing**, then click **Build Joints**.
+For a new chain, select the two objects that mark its ends instead.
 
 - Spacing can keep a chain's current pattern, make the segments even, or taper
   them from one end to the other.
@@ -144,9 +146,9 @@ documentation.
 Tail Reload (Reload) loads the tools again without a window. Use it after you
 install an update or edit `rig_tail_constants.py` while Maya is open.
 
-Click the **TailReload** shelf button. Settings that you haven't saved go back to
-the loaded config. After an edit to any other file, opening a tool from the
-shelf is enough.
+Click the **TailReload** shelf button. The settings go back to the default
+config file, so load another config again if you were using one. After an edit
+to any other file, opening a tool from the shelf is enough.
 
 ## Configuration
 
