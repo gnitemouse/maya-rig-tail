@@ -294,7 +294,11 @@ def can_match(rig, mode, source=None):
     if rig.rest_fit is None:
         return False, False, ('the manifest has no rest frames to fit FK '
                               'with; rebuild the rig')
-    return True, False, 'FK is fitted: a five-point curve cannot hold every FK pose'
+    # The fit is onto the IK curve, which has a point for each cluster. Count
+    # them on the rig: NUM_CTRL_IK may have changed since it was built, and
+    # a referenced rig was built with someone else's settings
+    return True, False, (f'FK is fitted: a {len(rig.clusters)}-point curve '
+                         'cannot hold every FK pose')
 
 
 def match_and_switch(rig, mode, key=None, fit_layout=False):

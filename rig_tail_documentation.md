@@ -1605,10 +1605,8 @@ mh.finish(c)                      # prints the summary, exits 0 or 1
 **Limits**
 
 - The tests that need a skeleton change it. Open the scene again afterwards.
-- In an open Maya session, most tests that make their own scene stop if yours
-  has unsaved changes, and `run_all(force=True)` replaces it anyway.
-  `rig_tail_ui_sync_test` and `rig_tail_undo_test` replace it without asking,
-  so save first.
+- In an open Maya session, a test that makes its own scene stops if yours has
+  unsaved changes. `force=True` replaces it anyway.
 
 `rig_tail_chain_test.test_containment` fails if another tool's module imports a
 `rig_tail_chain*` module, so that Joint Chain Builder can be left out of an

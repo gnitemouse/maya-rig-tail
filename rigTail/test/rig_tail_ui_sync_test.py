@@ -20,6 +20,8 @@ USING IT
         rigTail/test/run_suite.ps1 -Version 2024 -Tests ui_sync -Out <folder>
 
     Every test puts the settings back and closes its windows.
+    test_rigparts_editor opens a new scene. If the open scene in Maya has
+    unsaved changes, it stops, unless you pass force=True.
 
 Functions:
     run_all: every test, with a summary
@@ -273,7 +275,7 @@ def test_rigparts_refresh(verbose=True):
     return t.result()
 
 
-def test_rigparts_editor(verbose=True):
+def test_rigparts_editor(verbose=True, force=False):
     '''
     The Rig Parts editor: one list in roster order, unticked parts excluded
     in place, Add beside its neighbors, Remove of a built part asks.
@@ -309,6 +311,9 @@ def test_rigparts_editor(verbose=True):
             item.setSelected(True)
         ed.add_item()
 
+    # Stop before the new scene below would throw away unsaved work
+    import rig_tail_test_fixture as rt_fixture
+    rt_fixture.guard_unsaved(force)
     with _Session() as s:
         cmds.file(new=True, force=True)
         builder, _setup = _windows()
@@ -465,11 +470,23 @@ def test_hidden_relaunch(verbose=True):
     return t.result()
 
 
-def run_all(verbose=True):
-    '''Run every test; True when all pass.'''
+def run_all(verbose=True, force=False):
+    '''
+    Run every test; True when all pass.
+
+    Arguments
+        verbose (bool): Passed to each test, which ignores it
+        force (bool): Discard unsaved changes in the open scene. Off, a
+            Maya session with unsaved changes stops before any test runs
+    '''
+    import rig_tail_test_fixture as rt_fixture
+    # Checked once here, before any test, so the run doesn't stop halfway
+    rt_fixture.guard_unsaved(force)
     results = [test(verbose) for test in (
         test_load_reaches_other, test_save_collects_both,
-        test_rigparts_refresh, test_rigparts_editor, test_ik_only_load,
+        test_rigparts_refresh,
+        lambda v: test_rigparts_editor(v, force=True),
+        test_ik_only_load,
         test_relaunch,
         test_hidden_relaunch)]
     print('\nUI SYNC:', 'ALL PASS' if all(results) else 'FAILURES')

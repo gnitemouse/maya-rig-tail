@@ -16,6 +16,9 @@ USING IT
     Counting undo steps isn't enough. A build can be one step and its undo
     can still stop partway.
 
+    If the open scene in Maya has unsaved changes, a test stops, unless you
+    pass force=True.
+
 Functions:
     run_all: every test, with a summary
     main: start Maya without its window, and run every test
@@ -131,12 +134,20 @@ def _scene(s, parts=PARTS, skinned=False):
     s.c.ROOT = rt_fixture.FIXTURE_ROOT
 
 
-def _session():
-    '''A window session whose question boxes click Yes.'''
+def _session(force=False):
+    '''
+    A window session whose question boxes click Yes.
+
+    Arguments
+        force (bool): Discard unsaved changes in the open scene, which the
+            test is about to replace
+    '''
     s = rt_ui_sync_test._Session()
 
     class Session(object):
         def __enter__(self):
+            import rig_tail_test_fixture as rt_fixture
+            rt_fixture.guard_unsaved(force)
             s.__enter__()
             box = s.qt.QMessageBox
             box.warning = staticmethod(lambda *a, **k: box.Yes)
@@ -149,7 +160,7 @@ def _session():
     return Session()
 
 
-def test_chain():
+def test_chain(force=False):
     '''
     Build Joints on several chains, one of them unknown. A click that
     builds nothing adds no undo.
@@ -157,7 +168,7 @@ def test_chain():
     t = rt_ui_sync_test._Checks('ONE UNDO: JOINT CHAIN BUILDER')
     import maya.cmds as cmds
     import rig_tail_chain_build_ui as rt_chain_build_ui
-    with _session() as s:
+    with _session(force) as s:
         _scene(s)
         window = rt_chain_build_ui.JointChainBuilderUI()
         window.show()
@@ -180,11 +191,11 @@ def test_chain():
     return t.result()
 
 
-def test_setup():
+def test_setup(force=False):
     '''Run Setup with the skin kept and unbound, and Roll Chain on two chains.'''
     t = rt_ui_sync_test._Checks('ONE UNDO: TAIL SETUP')
     import rig_tail_setup_ui as rt_setup_ui
-    with _session() as s:
+    with _session(force) as s:
         s.c.ORIENT_JOINTS = s.c.MIRROR_ORIENT = s.c.MIRROR_JOINTS = True
         s.c.MIRROR_DRYRUN, s.c.BIND_GEOMETRY = False, True
         for label, keep in (('weights kept', True), ('unbound', False)):
@@ -204,7 +215,7 @@ def test_setup():
     return t.result()
 
 
-def test_build():
+def test_build(force=False):
     '''
     Build from the skeleton, then rebuild, Force Rebuild and Remove Rig on a
     keyed rig. The rebuild reuses the controls, so their dials' defaults
@@ -213,7 +224,7 @@ def test_build():
     t = rt_ui_sync_test._Checks('ONE UNDO: TAIL BUILDER')
     import maya.cmds as cmds
     import rig_tail_build_ui as rt_build_ui
-    with _session() as s:
+    with _session(force) as s:
         s.c.BUILD_FK = s.c.BUILD_IK = s.c.INDIV_FK = s.c.MAIN_CONTROLLER = True
         s.c.BIND_GEOMETRY = s.c.KEEP_WEIGHTS = True
         s.c.EFFECTS = dict.fromkeys(s.c.EFFECTS, True)
@@ -235,9 +246,19 @@ def test_build():
     return t.result()
 
 
-def run_all():
-    '''Run every test; True when all pass.'''
-    results = [test() for test in (test_chain, test_setup, test_build)]
+def run_all(force=False):
+    '''
+    Run every test; True when all pass.
+
+    Arguments
+        force (bool): Discard unsaved changes in the open scene. Off, a
+            Maya session with unsaved changes stops before any test runs
+    '''
+    import rig_tail_test_fixture as rt_fixture
+    # Checked once here, before any test, so the run doesn't stop halfway
+    rt_fixture.guard_unsaved(force)
+    results = [test(force=True) for test in (test_chain, test_setup,
+                                             test_build)]
     print('\nUNDO:', 'ALL PASS' if all(results) else 'FAILURES')
     return all(results)
 

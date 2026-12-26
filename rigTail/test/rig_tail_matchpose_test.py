@@ -48,6 +48,9 @@ WHAT ELSE IS TESTED
     tail never switches another (test_shared_switch). Two characters can
     each have a tail of the same name (test_repeated_names).
 
+    The reason can_match gives for a fitted match counts the curve points on
+    the rig itself (test_fit_reason).
+
     A mode switch that can't be set refuses the match before anything
     changes (test_stuck_switch). Any other channel that can't be set is left
     out, and the rest of the match goes on (test_driven_channels). So does
@@ -1128,6 +1131,25 @@ def test_refused(rig):
     ])
 
 
+def test_fit_reason(counts=(5, 7)):
+    '''
+    The reason can_match gives for a fitted match out of FK has the rig's
+    own number of curve points. NUM_CTRL_IK sets it at the build, and the
+    reason still has it after the setting changes.
+    '''
+    import rig_tail_constants as rt_constants
+    matcher = _matcher()
+    checks = []
+    for n in counts:
+        rig = rt_fixture.build_fixture(('C_tail',), indiv_fk=False,
+                                       num_ctrl_ik=n, force=True)['C_tail']
+        # A setting changed after the build mustn't change what the rig has
+        rt_constants.NUM_CTRL_IK = n + 2
+        reason = matcher.can_match(rig, 'ik', source='fk')[2]
+        checks.append((f'built with {n} IK controls: {n}-point curve',
+                       f'{n}-point curve' in reason, reason))
+    return _report('FIT REASON', checks)
+
 def test_shared_switch(seed=3):
     '''
     Under the Main Controller, two tails inheriting from the cog still
@@ -1582,6 +1604,8 @@ def run_all(force=False, global_scales=(1.0, 2.0)):
             results['keys'] = test_keys(rig)
             results['refused'] = test_refused(rig)
             results['fk length'] = test_fk_length(rig)
+            # Builds its own rigs, so it comes after the tests that use rig
+            results['fit reason'] = test_fit_reason()
             results['motion before'] = test_motion_before()
             results['next mode'] = test_next_mode()
             results['motion before, referenced'] = test_motion_before_reference()

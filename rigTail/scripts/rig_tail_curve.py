@@ -515,6 +515,11 @@ def connect_driver_to_solver_curve(rigname, driver_curve, solver_curve, typ,
 
 # SPLINE ===============================================================
 
+# The fewest joints the spline handle is made for. The check and its
+# message both read it, so the two can't disagree
+SPLINE_MIN_JOINTS = 3
+
+
 def create_spline_handle(rigname, joints, curve, typ=rt_constants.TYPE_IK):
     '''
     Create a spline IK handle reading the given solver curve.
@@ -528,15 +533,18 @@ def create_spline_handle(rigname, joints, curve, typ=rt_constants.TYPE_IK):
 
     Arguments
         rigname (str): Name of rig component
-        joints (list): List of joints for IK chain (minimum 3)
+        joints (list): List of joints for IK chain (at least
+            SPLINE_MIN_JOINTS)
         curve (str): IK solver curve name
         typ (str): Rig type identifier (TYPE_IK)
 
     Return
-        spline_list (list): [ikhandle, effector, curve] after renaming
+        spline_list (list): [ikhandle, effector, curve] after renaming, or
+            None when there are fewer than SPLINE_MIN_JOINTS joints
     '''
-    if len(joints) < 3:
-        logger.error(f"Must have more than 3 joints '{joints}'")
+    if len(joints) < SPLINE_MIN_JOINTS:
+        logger.error(f'Needs at least {SPLINE_MIN_JOINTS} joints, got '
+                     f"{len(joints)}: '{joints}'")
         return None
 
     # Remove the earlier handle and effector by name, so a rebuild over an
