@@ -25,6 +25,7 @@ Functions:
     test_follow: a control follows its space and nothing else
     test_switch_holds: switch_space keeps the control and the joints
     test_undo_and_keys: one undo step, and the keys it sets
+    test_driven: controls that are locked or driven by something but keys
     test_targets: the controls that switch_space acts on
     test_extra_space: a node in SPACES_EXTRA, added by a rebuild
     test_rebuild_keeps: a rebuild keeps the space a control is in
@@ -354,6 +355,195 @@ def test_undo_and_keys(force=False, seed=2):
     return c.result()
 
 
+def _locator(value=0.0):
+    '''A locator with a drv attribute, for driving a control.'''
+    loc = cmds.spaceLocator()[0]
+    cmds.addAttr(loc, ln='drv', at='double', k=True, dv=value)
+    return loc
+
+
+def _connect(ctrl, attr):
+    '''A direct connection to the compound, at the value it already has.'''
+    loc = _locator()
+    cmds.setAttr(f'{loc}.{attr}', *cmds.getAttr(f'{ctrl}.{attr}')[0])
+    cmds.connectAttr(f'{loc}.{attr}', f'{ctrl}.{attr}')
+
+
+def _drive_key(ctrl):
+    loc = _locator()
+    for driver, index in ((0, 0), (1, 1)):
+        cmds.setDrivenKeyframe(f'{ctrl}.space', cd=f'{loc}.drv', dv=driver, v=index)
+    return f'{loc}.drv'
+
+
+def _drive_layer(ctrl, attrs):
+    cmds.setKeyframe(ctrl, t=1)
+    cmds.animLayer('driven_layer', attribute=[f'{ctrl}.{a}' for a in attrs])
+    cmds.setKeyframe(ctrl, at=attrs, t=1, animLayer='driven_layer')
+
+
+CHANNELS = [t + a for t in ('translate', 'rotate') for a in 'XYZ']
+
+# {what is in the way: how to set it up}. The Float tip, or the IK tip where
+# the rotation is needed, since a Float control's is locked
+DRIVES = {
+    'a connection': lambda c: cmds.connectAttr(f'{_locator()}.drv', f'{c}.space'),
+    'an expression': lambda c: cmds.expression(s=f'{c}.space = {_locator()}.drv;'),
+    'a driven key': _drive_key,
+    'a layer': lambda c: _drive_layer(c, ['space'] + CHANNELS),
+    'a layer on translate': lambda c: _drive_layer(c, CHANNELS[:3]),
+    'a lock': lambda c: cmds.setAttr(f'{c}.space', lock=True),
+    'a point constraint': lambda c: cmds.pointConstraint(_locator(), c, mo=True),
+    'a connected translate': lambda c: _connect(c, 'translate'),
+    'a connected rotateX': lambda c: cmds.connectAttr(f'{_locator()}.drv', f'{c}.rotateX'),
+}
+ON_IK_TIP = ('a layer', 'a connected rotateX')
+
+
+def _state(rig):
+    '''Every space and channel a switch can write.'''
+    nodes = rig.space_ctrls + rig.upvec_ctrls
+    return [cmds.getAttr(f'{n}.{a}') for n in nodes for a in CHANNELS] \
+        + [cmds.getAttr(f'{n}.space') for n in rig.space_ctrls]
+
+
+def _same(a, b):
+    return all(abs(x - y) < 1e-9 for x, y in zip(a, b))
+
+
+def _switch(rt_space, *args):
+    '''(result, error, warnings) of a switch_space call.'''
+    warnings = []
+
+    def output(text, kind, _data):
+        if kind == om.MCommandMessage.kWarning:
+            warnings.append(text)
+
+    callback = om.MCommandMessage.addCommandOutputCallback(output)
+    try:
+        return rt_space.switch_space(*args), None, warnings
+    except (ValueError, RuntimeError) as err:
+        return None, err, warnings
+    finally:
+        om.MMessage.removeCallback(callback)
+
+
+def _driven_rig():
+    '''A tail in Float mode with the cog posed, so that a space matters.'''
+    rig = _single(True)
+    cmds.undoInfo(state=True)
+    rig.set_mode('Float')
+    cmds.currentTime(1)
+    cmds.xform(rig.cog, t=(1, 2, -1), ro=(20, 10, 5))
+    return rig
+
+
+def test_driven(force=False):
+    '''
+    A control that is locked, or driven by something but keys, keeps its
+    space and its place. The rest of the tail switches, and a warning names
+    the control. If no control can switch, nothing is changed.
+    '''
+    c = _Checks('DRIVEN')
+    rt_space = _space()
+    if not _missing(c):
+        return c.result()
+    rt_fixture.guard_unsaved(force)
+    with rt_fixture.isolated_constants():
+        for name, drive in DRIVES.items():
+            rig = _driven_rig()
+            tip = _ctrls(rig)['ik_tip' if name in ON_IK_TIP else 'tip']
+            default = rt_space.spaces(tip)[0]
+            others = [x for x in rig.space_ctrls if x != tip]
+            driver = drive(tip)
+            rt_fixture.evaluate()
+            worlds = {x: _world(x) for x in rig.space_ctrls}
+            state = _state(rig)
+
+            def kept(when):
+                c.check(f'{name}, {when}: the control keeps its space',
+                        rt_space.current_space(tip) == default, rt_space.current_space(tip))
+                c.check(f'{name}, {when}: the others are in World',
+                        all(rt_space.current_space(x) == 'World' for x in others))
+                for x in rig.space_ctrls:
+                    err = _error(worlds[x], _world(x))
+                    c.check(f'{name}, {when}: {x} stays', _held(err, _turns(x)), _fmt(err))
+
+            out, err, warnings = _switch(rt_space, 'World', rig)
+            c.check(f'{name}: no error', err is None, str(err))
+            c.check(f'{name}: the others are returned', sorted(out or {}) == sorted(others))
+            c.check(f'{name}: a warning names the control',
+                    len(warnings) == 1 and tip in warnings[0], str(warnings))
+            kept('switched')
+            cmds.undo()
+            c.check(f'{name}: one undo restores everything', _same(state, _state(rig)))
+
+            _switch(rt_space, 'World', rig)
+            rt_fixture.evaluate()
+            kept('after a time change')
+            if name == 'a driven key':
+                cmds.setAttr(driver, 1)
+                c.check(f'{name}: still follows its driver',
+                        rt_space.current_space(tip) == 'Cog', rt_space.current_space(tip))
+                cmds.setAttr(driver, 0)
+                kept('after the driver moved')
+            now = {x: _world(x) for x in others}
+            cmds.xform(rig.cog, t=(5, 2, -1))
+            rt_fixture.evaluate()
+            c.check(f'{name}: the cog moves no control in World',
+                    all(_held(_error(now[x], _world(x))) for x in others))
+
+            # On its own the control is refused, with nothing written
+            state = _state(rig)
+            out, err, _warnings = _switch(rt_space, 'World', tip, True)
+            c.check(f'{name}: refused alone', isinstance(err, ValueError) and tip in str(err),
+                    str(err))
+            c.check(f'{name}: and nothing is written', _same(state, _state(rig)))
+
+        # An up-vector control follows the end controls and isn't a space control
+        for attr, posed in (('translate', False), ('translate', True), ('rotate', False)):
+            name = f'up-vector controls{" posed and" if posed else ""} connected on {attr}'
+            rig = _driven_rig()
+            for upvec in rig.upvec_ctrls:
+                if posed:
+                    cmds.setAttr(f'{upvec}.translate', 0.5, 0.7, -0.4)
+                _connect(upvec, attr)
+            rt_fixture.evaluate()
+            worlds = {x: _world(x) for x in rig.space_ctrls}
+            joints = rt_fixture.bn_matrices(rig)
+            out, err, warnings = _switch(rt_space, 'World', rig)
+            c.check(f'{name}: no error', err is None, str(err))
+            c.check(f'{name}: every control switches',
+                    all(rt_space.current_space(x) == 'World' for x in rig.space_ctrls))
+            c.check(f'{name}: and stays',
+                    all(_held(_error(worlds[x], _world(x)), _turns(x)) for x in worlds))
+            if attr == 'translate' and not posed:
+                err = _joints_err(rig, joints)
+                c.check(f'{name}: the joints stay', _held(err), _fmt(err))
+                c.check(f'{name}: no warning', not warnings, str(warnings))
+            else:
+                c.check(f'{name}: one warning names the control',
+                        len(warnings) == 1 and rig.upvec_ctrls[-1] in warnings[0],
+                        str(warnings))
+
+        # Keys don't block a switch, and key=True leaves a blocked control unkeyed
+        rig = _driven_rig()
+        tip, base = rig.float_ctrls[-1], rig.basectrl
+        cmds.setKeyframe(tip, at='space', t=(1, 10))
+        cmds.setAttr(f'{base}.space', lock=True)
+        out, err, warnings = _switch(rt_space, 'World', rig, True)
+        c.check('a keyed Space switches', rt_space.current_space(tip) == 'World', str(err))
+        c.check('and is keyed on this frame only',
+                cmds.keyframe(tip, at='space', q=True, vc=True)
+                == [rt_space.spaces(tip).index('World'), 0],
+                str(cmds.keyframe(tip, at='space', q=True, vc=True)))
+        c.check('key=True keys the controls that switched',
+                all(cmds.keyframe(x, at=a, q=True, kc=True)
+                    for x in rig.space_ctrls if x != base for a in ('space', 'translateX')))
+        c.check('and not the locked one', not cmds.keyframe(base, q=True, kc=True))
+    return c.result()
+
+
 def test_targets(force=False):
     '''
     switch_space acts on the space controls a target names: a selected
@@ -529,6 +719,9 @@ def test_referenced(force=False):
                 _error(world, _world(hero.basectrl))['pos'] < POS_TOL)
         c.check('the other reference is untouched',
                 rt_space.current_space(crowd.basectrl) == 'Cog')
+        rt_space.switch_space('Root', hero)
+        c.check('every control of a referenced tail switches',
+                all(rt_space.current_space(x) == 'Root' for x in hero.space_ctrls))
         cmds.file(new=True, force=True)
     try:
         os.remove(path)
@@ -589,6 +782,7 @@ def run_all(force=False):
         'follow': test_follow(True),
         'switch holds': test_switch_holds(True),
         'undo and keys': test_undo_and_keys(True),
+        'driven': test_driven(True),
         'targets': test_targets(True),
         'extra space': test_extra_space(True),
         'rebuild keeps': test_rebuild_keeps(True),

@@ -60,18 +60,24 @@ HOW A SWITCH RUNS
 
     1. It checks that every control has the space. If one doesn't, it
        raises ValueError before it changes anything.
-    2. It stores each control's world matrix.
-    3. It changes the Space attribute, then writes the control's own
+    2. It leaves out the controls that it couldn't switch and keep in
+       place. _blocked finds them: something other than keys drives the
+       Space, translate or rotate, or the Space or translate is locked. A
+       warning names each one. If no control is left, it raises ValueError
+       before it changes anything.
+    3. It stores each control's world matrix.
+    4. It changes the Space attribute, then writes the control's own
        channels to put it back at the stored matrix. Parents go before
        their children.
-    4. It puts the tail's up-vector controls back too, because they follow
-       the controls at the ends of the tail.
-    5. It sets keys, following the key argument.
+    5. It puts the tail's up-vector controls back too, because they follow
+       the controls at the ends of the tail. If only its translate is
+       locked or driven, it gets its rotation back. The warning names one
+       that isn't back in place.
+    6. It sets keys, following the key argument.
 
-    rig_tail_matchpose does the writing and the keying, so locked and
-    driven channels are treated as they are in a pose match. A Float
-    control's rotation is locked. It keeps its position but turns with its
-    new space, which doesn't change the curve.
+    rig_tail_matchpose does the writing and the keying. A Float control's
+    rotation is locked. It keeps its position but turns with its new space,
+    which doesn't change the curve.
 
 ADDING TO IT
 
@@ -375,10 +381,32 @@ def _space_index(ctrl, space):
     raise ValueError(f'rigTail space: {ctrl} has no space {space!r} in {names}')
 
 
+def _blocked(ctrl, attrs=(SPACE_ATTR, 'translate', 'rotate')):
+    '''
+    Why a control can't be switched and kept in place: one line for each
+    attribute in the way, or an empty list. Keys on the time slider are
+    fine. A driven key isn't, because the driver sets the value again later.
+    '''
+    out = []
+    for attr in attrs:
+        # A connection to translate isn't listed on translateX, or the reverse
+        axes = [''] if attr == SPACE_ATTR else ['', 'X', 'Y', 'Z']
+        plugs = [f'{ctrl}.{attr}{axis}' for axis in axes]
+        drivers = [src for src in cmds.listConnections(plugs, s=True, d=False, scn=True) or []
+                   if not cmds.nodeType(src).startswith('animCurveT')]
+        if drivers:
+            out.append(f'{ctrl}.{attr} is driven by {drivers[0]}')
+        # A Float control's rotation is always locked
+        elif attr != 'rotate' and any(cmds.getAttr(p, lock=True) for p in plugs):
+            out.append(f'{ctrl}.{attr} is locked')
+    return out
+
+
 def switch_space(space, target=None, key=None):
     '''
-    Switch the space controls a target names into a space, holding each
-    where it stands. One undo step.
+    Switch the space controls in target to a space, without moving them. A
+    control that can't be switched and kept in place is left as it is, with
+    a warning. One undo step.
 
     Arguments
         space (str or int): The space, by name (any case) or index
@@ -390,8 +418,8 @@ def switch_space(space, target=None, key=None):
         dict: {control: (old space, new space)} for every control switched
 
     Raises
-        ValueError: a control named that has no such space; nothing is
-            written then
+        ValueError: a control in target doesn't have that space, or none of
+            them can be switched. Nothing is changed then
     '''
     ctrls = space_controls(target)
     if not ctrls:
@@ -402,6 +430,13 @@ def switch_space(space, target=None, key=None):
     moving = [c for c in ctrls if int(cmds.getAttr(f'{c}.{SPACE_ATTR}')) != wanted[c]]
     if not moving:
         return {}
+    # Checked before anything is written, so that an error can't leave a tail
+    # half switched
+    reasons = {c: _blocked(c) for c in moving}
+    moving = [c for c in moving if not reasons[c]]
+    blocked = [why for lines in reasons.values() for why in lines]
+    if not moving:
+        raise ValueError(f"rigTail space: nothing switched: {'; '.join(blocked)}")
     # Parents before children: a nested control's matrix is read before its
     # parent moves, and written after
     moving.sort(key=lambda c: cmds.ls(c, long=True)[0].count('|'))
@@ -414,7 +449,7 @@ def switch_space(space, target=None, key=None):
             if upvec not in held and upvec not in moving:
                 held.append(upvec)
 
-    written, skipped = {}, []
+    written, skipped, left = {}, [], []
     with rt_matchpose.undo_chunk('rigTail space switch'), rt_matchpose.cached():
         worlds = {c: _world(c) for c in moving + held}
         for ctrl in moving:
@@ -422,8 +457,27 @@ def switch_space(space, target=None, key=None):
             rt_matchpose.set_world(ctrl, worlds[ctrl], written, skipped)
         for upvec in held:
             if not _world(upvec).isEquivalent(worlds[upvec], 1e-9):
-                rt_matchpose.set_world(upvec, worlds[upvec], written, skipped)
+                why = _blocked(upvec, ('translate', 'rotate'))
+                if not why:
+                    rt_matchpose.set_world(upvec, worlds[upvec], written, skipped)
+                    continue
+                # A switch mostly turns it, so its rotation alone can be enough
+                if not _blocked(upvec, ('rotate',)):
+                    turn = rt_matchpose._local_euler(
+                        upvec, worlds[upvec], cmds.getAttr(f'{upvec}.rotate')[0])
+                    for attr, value in zip(rt_matchpose.ROTATE, turn):
+                        rt_matchpose._set(f'{upvec}.{attr}', value, written, skipped,
+                                          optional=True)
+                if not _world(upvec).isEquivalent(worlds[upvec], 1e-6):
+                    left.extend(why)
         rt_matchpose.key_written(written, key)
+    notes = []
+    if blocked:
+        notes.append(f"left in their space: {'; '.join(blocked)}")
+    if left:
+        notes.append(f"up-vector controls not put back: {'; '.join(left)}")
+    if notes:
+        cmds.warning(f"rigTail space: {'. '.join(notes)}")
     if skipped:
         cmds.warning('rigTail space: left driven channels alone: '
                      + ', '.join(sorted(set(skipped))[:8]))

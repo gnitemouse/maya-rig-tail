@@ -1121,7 +1121,10 @@ default is Base. Objects from `SPACES_EXTRA` come after World in every list.
 - The stretch dial still moves a tip control that is in World.
 - [Matching a pose](#matching-a-pose) can move a control that is in World. The
   control stays in that space.
-- A channel driven by something else is left alone, with a warning.
+- A control stays in its space, with a warning, if its **Space**, translate or
+  rotate is driven by anything but ordinary keys, such as a constraint, a driven
+  key or an animation layer, or if its **Space** or translate is locked. The other
+  controls still switch.
 
 **Settings**
 
@@ -1139,7 +1142,7 @@ each control is in, and a full teardown resets it to the default.
 
 | Function | What it does |
 |---|---|
-| `switch_space(space, target=None, key=None)` | Switches the space controls in `target` to `space`, a name or an index. Raises `ValueError`, and changes nothing, if one of them doesn't have that space |
+| `switch_space(space, target=None, key=None)` | Switches the space controls in `target` to `space`, a name or an index. Raises `ValueError`, and changes nothing, if one of them doesn't have that space or if none of them can be switched |
 | `space_controls(target=None)` | Returns the space controls in `target` |
 | `spaces(ctrl)` | Returns the names of the control's spaces, default first |
 | `current_space(ctrl)` | Returns the name of the space the control is in, or `None` if it can't switch |
