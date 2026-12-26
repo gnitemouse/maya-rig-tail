@@ -1041,8 +1041,11 @@ animated.
 - Into FK, the match may have to change the stretch dial to get the right
   length. If the dial comes from the cog and other tails need another value,
   the tail's **Inherit** is set to Base, so that the others don't move.
-- A channel that is locked or driven by something else is left alone, with a
-  warning.
+- If the tail's **IKFK Switch** is locked, or driven by anything but ordinary
+  keys, such as a driven key or an animation layer, the match says so and changes
+  nothing.
+- Any other channel that is locked, or driven by anything but ordinary keys, is
+  left alone, with a warning. The tail can then end up away from its pose.
 - A rig that was built by an older version may need one rebuild before it can
   match out of FK. The match says so and changes nothing.
 
@@ -1050,8 +1053,8 @@ animated.
 
 | Function | What it does |
 |---|---|
-| `match_and_switch(rig, mode, key=None, fit_layout=False)` | Matches one tail and switches it. `rig` is any node of the tail, or a `RigPart` |
-| `match_selected(mode, key=None, fit_layout=False)` | Does the same for every tail with a selected node |
+| `match_and_switch(rig, mode, key=None, fit_layout=False)` | Matches one tail and switches it. `rig` is any node of the tail, or a `RigPart`. Raises `ValueError`, and changes nothing, if the switch is locked or driven by anything but ordinary keys |
+| `match_selected(mode, key=None, fit_layout=False)` | Does the same for every tail with a selected node. If one of them can't be matched, none is switched |
 | `can_match(rig, mode, source=None)` | Returns whether a match is possible, whether it is exact, and the reason if not |
 
 - `mode` is a mode's name or index.

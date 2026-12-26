@@ -34,7 +34,8 @@ HOW A MATCH RUNS
     1. It finds the tails that share the switch. Every tail has its own, so
        this is one tail, except on an old rig (see THINGS TO WATCH FOR).
        can_match checks each one, and an unsupported direction raises
-       NotImplementedError before anything changes.
+       NotImplementedError. A switch that is locked, or driven by anything
+       but keys, raises ValueError. Nothing has changed yet in either case.
     2. _capture reads the pose: the BN joints, the cluster pivots and the
        up-vector controls.
     3. For a switch into FK, _fit_lengths sets the stretch dial so that the
@@ -146,7 +147,8 @@ THINGS TO WATCH FOR
     controls would drift to large opposite rotations.
 
     Locked channels, and channels driven by anything but keys, are left
-    alone and named in a warning.
+    alone and named in a warning. A driven key counts as driven, because
+    its driver sets the value again later.
 
     A rig built before v1.1 under the Main Controller, and not rebuilt
     since, switches its tails with ALL IKFK on the cog. Every tail that
@@ -264,26 +266,11 @@ def match_and_switch(rig, mode, key=None, fit_layout=False):
 
     Raises
         NotImplementedError: a direction can_match does not support
-        ValueError: no such mode, or an FK-only rig with no switch
+        ValueError: no such mode, an FK-only rig with no switch, or a switch
+            that is locked or driven by anything but keys. Nothing is
+            changed in any of these cases
     '''
-    if isinstance(rig, str):
-        found = rt_meta.rig_from_node(rig)
-        if found is None:
-            raise ValueError(f'{rig} belongs to no rig tail')
-        rig = found
-    target = rig.mode_index(mode)
-    plug = rig.mode_plug()
-    if plug is None:
-        raise ValueError(f'{rig.rigname}: FK-only rig has no mode switch')
-
-    rigs = _rigs_on_plug(rig, plug)
-    source = {r: r.mode() for r in rigs}
-    for r in rigs:
-        ok, _exact, why = can_match(r, target, source[r])
-        if not ok:
-            raise NotImplementedError(
-                f'{r.rigname}: {r.modes[source[r]]} -> {r.modes[target]}: {why}')
-    moving = [r for r in rigs if source[r] != target]
+    plug, target, source, moving = _plan(rig, mode)
     if not moving:
         return {}
 
@@ -318,12 +305,48 @@ def match_and_switch(rig, mode, key=None, fit_layout=False):
     return {r.rigname: (r.modes[source[r]], r.modes[target]) for r in moving}
 
 
+def _plan(rig, mode):
+    '''
+    Check everything that can refuse a match, before anything is written.
+
+    Return
+        (str, int, dict, list): the switch, the index of the target mode,
+            {tail: its mode now} for the tails on that switch, and the
+            tails that change mode
+    '''
+    if isinstance(rig, str):
+        found = rt_meta.rig_from_node(rig)
+        if found is None:
+            raise ValueError(f'{rig} belongs to no rig tail')
+        rig = found
+    target = rig.mode_index(mode)
+    plug = rig.mode_plug()
+    if plug is None:
+        raise ValueError(f'{rig.rigname}: FK-only rig has no mode switch')
+
+    rigs = _rigs_on_plug(rig, plug)
+    source = {r: r.mode() for r in rigs}
+    for r in rigs:
+        ok, _exact, why = can_match(r, target, source[r])
+        if not ok:
+            raise NotImplementedError(
+                f'{r.rigname}: {r.modes[source[r]]} -> {r.modes[target]}: {why}')
+    moving = [r for r in rigs if source[r] != target]
+    if moving:
+        _check_switch(plug)
+    return plug, target, source, moving
+
+
 def match_selected(mode, key=None, fit_layout=False):
     '''
-    match_and_switch for every tail a selected node belongs to.
+    match_and_switch for every tail a selected node belongs to. If one of
+    them is refused, none is switched.
 
     Return
         dict: as match_and_switch, merged over the tails
+
+    Raises
+        As match_and_switch
     '''
     rigs = []
     for node in cmds.ls(sl=True) or []:
@@ -333,6 +356,8 @@ def match_selected(mode, key=None, fit_layout=False):
     if not rigs:
         cmds.warning('rigTail match: select a control of a rig tail')
         return {}
+    for rig in rigs:
+        _plan(rig, mode)
     done = {}
     for rig in rigs:
         if rig.rigname not in done:
@@ -1743,17 +1768,25 @@ def _dependency_order(ctrls):
 # WRITING ==============================================================
 
 def _animated(plug):
-    '''(driven, by an animCurve) for a plug's incoming connection.'''
-    src = cmds.listConnections(plug, s=True, d=False, scn=True) or []
-    return bool(src), bool(src) and cmds.nodeType(src[0]).startswith('animCurve')
+    '''
+    (driven, by keys on the time slider) for a channel. A driven key is
+    driven and not animated.
+    '''
+    # A connection to translate isn't listed on translateX
+    node, attr = plug.split('.', 1)
+    parent = cmds.attributeQuery(attr, n=node, listParent=True) or []
+    src = cmds.listConnections([plug] + [f'{node}.{p}' for p in parent],
+                               s=True, d=False, scn=True) or []
+    return bool(src), bool(src) and all(
+        cmds.nodeType(s).startswith('animCurveT') for s in src)
 
 
 def _set(plug, value, written, skipped, optional=False):
     '''
     Write one channel and remember its final value for _key. Locked or
     non-keyable channels are skipped quietly when optional (a Float
-    control's locked rotation); a channel driven by anything but an
-    animCurve is reported instead of overwritten.
+    control's locked rotation); a channel driven by anything but keys is
+    reported instead of overwritten.
     '''
     status = _cache['status'].get(plug) if _cache is not None else None
     if status is None:
@@ -1789,14 +1822,21 @@ def key_written(written, key):
             cmds.setKeyframe(node, attribute=attr, value=value)
 
 
-def write_switch(plug, index, key):
-    '''Set a switch, with a key if key is on or the switch is animated.'''
+def _check_switch(plug):
+    '''Raise ValueError if a switch is locked or driven by anything but keys.'''
+    if cmds.getAttr(plug, lock=True):
+        raise ValueError(f'{plug} is locked; cannot switch it')
     driven, animated = _animated(plug)
     if driven and not animated:
         src = cmds.listConnections(plug, s=True, d=False, scn=True)[0]
         raise ValueError(f'{plug} is driven by {src}; cannot switch it')
+
+
+def write_switch(plug, index, key):
+    '''Set a switch, with a key if key is on or the switch is animated.'''
+    _check_switch(plug)
     cmds.setAttr(plug, index)
-    if key or (key is None and animated):
+    if key or (key is None and _animated(plug)[1]):
         node, attr = plug.split('.', 1)
         cmds.setKeyframe(node, attribute=attr, value=index)
 

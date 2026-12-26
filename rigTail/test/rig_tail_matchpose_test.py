@@ -46,6 +46,10 @@ WHAT ELSE IS TESTED
     that uses it needs the same value (test_shared_length). Switching one
     tail never switches another (test_shared_switch).
 
+    A mode switch that can't be set refuses the match before anything
+    changes (test_stuck_switch). Any other channel that can't be set is left
+    out, and the rest of the match goes on (test_driven_channels).
+
     The modes don't agree exactly at rest. test_rest_agreement checks that
     the difference stays small (REST_POS, REST_ROT).
 
@@ -897,6 +901,225 @@ def test_shared_switch(seed=3):
     return _report('OWN SWITCHES', checks)
 
 
+def _locator():
+    '''A locator with a drv attribute, for driving a channel.'''
+    loc = cmds.spaceLocator()[0]
+    cmds.addAttr(loc, ln='drv', at='double', k=True)
+    return loc
+
+
+def _connect(ctrl, attr):
+    '''A direct connection to translate or rotate, at the value it has.'''
+    loc = _locator()
+    cmds.setAttr(f'{loc}.{attr}', *cmds.getAttr(f'{ctrl}.{attr}')[0])
+    cmds.connectAttr(f'{loc}.{attr}', f'{ctrl}.{attr}')
+
+
+def _drive_key(plug):
+    '''A driven key that holds the value plug has while the driver is at 0.'''
+    loc, value = _locator(), cmds.getAttr(plug)
+    for driver in (0, 1):
+        cmds.setDrivenKeyframe(plug, cd=f'{loc}.drv', dv=driver, v=value + driver)
+
+
+def _drive_layer(plug):
+    node, attr = plug.split('.')
+    cmds.setKeyframe(node, at=attr)
+    cmds.animLayer('driven_layer', attribute=[plug])
+    cmds.setKeyframe(node, at=attr, animLayer='driven_layer')
+
+
+def _drive_connection(plug):
+    loc = _locator()
+    cmds.setAttr(f'{loc}.drv', cmds.getAttr(plug))
+    cmds.connectAttr(f'{loc}.drv', plug)
+
+
+# {what is in the way of a switch: how to set it up}
+STUCK = {
+    'a layer': _drive_layer,
+    'a connection': _drive_connection,
+    'an expression': lambda p: cmds.expression(s=f'{p} = {cmds.getAttr(p)};'),
+    'a driven key': _drive_key,
+    'a lock': lambda p: cmds.setAttr(p, lock=True),
+}
+
+
+def _pose_rows(rig, mode):
+    '''The controls of one mode bent, enough for any other mode to have to move.'''
+    rig.set_mode(mode)
+    if mode == 'fk':
+        for ctrl in rig.varfk_ctrls:
+            cmds.setAttr(f'{ctrl}.rotateZ', 12)
+        return
+    for i, ctrl in enumerate({'float': rig.float_ctrls,
+                              'spline': rig.spline_ctrls[:5]}[mode]):
+        cmds.setAttr(f'{ctrl}.translateY', 0.4 * i)
+
+
+def _everything(rigs):
+    '''Every channel, dial, mode and key a match could change, and the joints.'''
+    values = {}
+    for rig in rigs:
+        for node in rig.controls() + [rig.cog]:
+            for attr in cmds.listAttr(node, k=True) or []:
+                values[f'{node}.{attr}'] = cmds.getAttr(f'{node}.{attr}')
+            values[f'{node} keys'] = cmds.keyframe(node, q=True, kc=True)
+        values[f'{rig.rigname} mode'] = rig.mode()
+        for i, m in enumerate(rt_fixture.bn_matrices(rig)):
+            values.update({f'{rig.rigname} joint {i} {k}': v for k, v in enumerate(m)})
+    return values
+
+
+def _changed(before, after):
+    return [k for k in before if abs(before[k] - after[k]) > 1e-9]
+
+
+def _refusal(call, *args):
+    '''The ValueError call raises as text, another error's type, or None.'''
+    try:
+        call(*args)
+    except ValueError as err:
+        return str(err)
+    except Exception as err:
+        return type(err).__name__
+    return None
+
+
+def test_stuck_switch():
+    '''
+    A mode switch that is locked, or driven by anything but keys, refuses
+    the match: ValueError names it, no channel, mode, key or joint changes,
+    and no undo step is left. It is the same for two tails on one switch
+    and for a selection where only one tail is stuck.
+    '''
+    matcher = _matcher()
+    cmds.undoInfo(state=True)
+    checks = []
+
+    def refused(label, rigs, plug, call, *args):
+        rt_fixture.evaluate()
+        before, step = _everything(rigs), cmds.undoInfo(q=True, undoName=True)
+        said = _refusal(call, *args)
+        same_step = cmds.undoInfo(q=True, undoName=True) == step
+        changed = _changed(before, _everything(rigs))
+        rt_fixture.evaluate()
+        changed += _changed(before, _everything(rigs))
+        checks.extend([
+            (f'{label}: refused, naming the switch', plug in str(said), str(said)),
+            (f'{label}: nothing changes', not changed, ', '.join(changed[:4])),
+            (f'{label}: no undo step', same_step, ''),
+        ])
+
+    for src, dst in (('float', 'spline'), ('fk', 'spline'), ('spline', 'fk')):
+        for name, drive in STUCK.items():
+            rig = rt_fixture.build_fixture(('C_tail',), force=True)['C_tail']
+            _pose_rows(rig, src)
+            drive(rig.mode_plug())
+            for key in (None, True):
+                refused(f'{src} -> {dst}, {name}, key={key}', [rig], rig.mode_plug(),
+                        matcher.match_and_switch, rig, dst, key)
+            checks.append((f'{src} -> {src}, {name}: nothing to do, not refused',
+                           matcher.match_and_switch(rig, src) == {}, ''))
+
+    # A rig built before v1.1: both tails take their mode from the cog's ALL IKFK
+    rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
+                                    force=True)
+    left, right = rigs['L_tail'], rigs['R_tail']
+    cog = left.cog
+    cmds.addAttr(cog, ln='all_ikfk', at='enum', k=True, enumName=':'.join(left.modes))
+    for rig in (left, right):
+        cmds.connectAttr(f'{cog}.all_ikfk', rig.mode_plug())
+        for attr in ('allAttr', 'resolvedAttr'):
+            cmds.setAttr(f'{rig.node}.{attr}', 'all_ikfk', type='string')
+    for rig in (left, right):
+        _pose_rows(rig, 'float')
+    plug = f'{cog}.all_ikfk'
+    checks.append(('the tails share a switch',
+                   left.mode_plug() == right.mode_plug() == plug, str(left.mode_plug())))
+    cmds.setAttr(plug, lock=True)
+    refused('shared switch, a lock', [left, right], plug,
+            matcher.match_and_switch, left, 'ik')
+    cmds.setAttr(plug, lock=False)
+    checks.append(('shared switch, unlocked: both tails switch',
+                   sorted(matcher.match_and_switch(left, 'ik')) == ['L_tail', 'R_tail'], ''))
+
+    rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), force=True)
+    left, right = rigs['L_tail'], rigs['R_tail']
+    for rig in (left, right):
+        _pose_rows(rig, 'float')
+    cmds.setAttr(right.mode_plug(), lock=True)
+    cmds.select(left.basectrl, right.basectrl)
+    refused('selection, the second tail locked', [left, right], right.mode_plug(),
+            matcher.match_selected, 'ik')
+    return _report('STUCK SWITCH', checks)
+
+
+def test_driven_channels():
+    '''
+    A control channel or dial that can't be set doesn't stop a match: it
+    keeps its value, a warning names it, and the tail still switches and
+    stays where the match left it.
+    '''
+    matcher = _matcher()
+    checks = []
+    # (from, to, Indiv FK, what is in the way, the control, attribute, setup)
+    cases = (
+        ('float', 'spline', True, 'a connected translate',
+         lambda r: r.spline_ctrls[4], 'translate', _connect),
+        ('float', 'spline', True, 'a connected rotate',
+         lambda r: r.spline_ctrls[4], 'rotate', _connect),
+        ('float', 'spline', True, 'a driven key',
+         lambda r: r.spline_ctrls[4], 'translateY', lambda c, a: _drive_key(f'{c}.{a}')),
+        ('fk', 'float', True, 'a connected translate',
+         lambda r: r.float_ctrls[-1], 'translate', _connect),
+        ('float', 'fk', True, 'a connected rotate',
+         lambda r: r.indivfk_ctrls[3], 'rotate', _connect),
+        ('float', 'fk', True, 'a driven key',
+         lambda r: r.indivfk_ctrls[3], 'rotateZ', lambda c, a: _drive_key(f'{c}.{a}')),
+        ('float', 'fk', False, 'a connected rotate',
+         lambda r: r.varfk_ctrls[1], 'rotate', _connect),
+        ('float', 'fk', True, 'a driven key on the stretch dial',
+         lambda r: r.basectrl, 'stretch', lambda c, a: _drive_key(f'{c}.{a}')),
+    )
+    warnings = []
+    warning = matcher.cmds.warning
+    matcher.cmds.warning = lambda msg, *a, **k: warnings.append(msg)
+    try:
+        for src, dst, indiv, name, pick, attr, drive in cases:
+            rig = rt_fixture.build_fixture(('C_tail',), indiv_fk=indiv, force=True)['C_tail']
+            _pose_rows(rig, src)
+            ctrl = pick(rig)
+            drive(ctrl, attr)
+            rt_fixture.evaluate()
+            value = cmds.getAttr(f'{ctrl}.{attr}')
+            del warnings[:]
+            label = f'{src} -> {dst}, {name} on {ctrl}'
+            said = _refusal(matcher.match_and_switch, rig, dst)
+            rt_fixture.evaluate()
+            landed = rt_fixture.bn_matrices(rig)
+            # A driver that moves and comes back sets its channel again
+            for loc in cmds.ls('locator*', type='transform'):
+                cmds.setAttr(f'{loc}.drv', 1)
+                rt_fixture.evaluate()
+                cmds.setAttr(f'{loc}.drv', 0)
+            rt_fixture.evaluate()
+            err = rt_fixture.compare_matrices(landed, rt_fixture.bn_matrices(rig))
+            checks += [
+                (f'{label}: no error', said is None, str(said)),
+                (f'{label}: the tail switches', rig.mode() == rig.mode_index(dst), ''),
+                (f'{label}: the channel keeps its value',
+                 cmds.getAttr(f'{ctrl}.{attr}') == value, ''),
+                (f'{label}: one warning names it',
+                 len(warnings) == 1 and f'{ctrl}.{attr}' in warnings[0], str(warnings)),
+                (f'{label}: the tail stays when the driver has moved', _within(err),
+                 _fmt(err)),
+            ]
+    finally:
+        matcher.cmds.warning = warning
+    return _report('DRIVEN CHANNELS', checks)
+
+
 def test_fk_length(rig, seed=4):
     '''
     Float into Indiv FK from a stretched and a squashed pose. FK lengthens
@@ -1026,6 +1249,8 @@ def run_all(force=False, global_scales=(1.0, 2.0)):
             results['refused'] = test_refused(rig)
             results['fk length'] = test_fk_length(rig)
             results['shared switch'] = test_shared_switch()
+            results['stuck switch'] = test_stuck_switch()
+            results['driven channels'] = test_driven_channels()
             results['shared length'] = test_shared_length()
             results['variable fk'] = test_variable_fk()
             results['long tail'] = test_long_tail()
