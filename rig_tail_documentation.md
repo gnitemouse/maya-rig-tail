@@ -1002,6 +1002,10 @@ The mesh has the rig part's name. The name can have `geo`, `mesh` or `geometry`
 added, and a number. For the rig part `L_tail`, examples are `L_tail`,
 `L_tail_geo` and `L_tail_01`.
 
+The build finds it in the `geometry` group or at the top level of the scene. At
+the top level, a mesh that is already skinned to other joints only is left
+alone.
+
 **Limits**
 
 - A joint that is added with no weight doesn't move the mesh until you paint it.
@@ -1445,8 +1449,12 @@ counts joints or controls, and `nn` counts variable FK controls.
   above except on the base control.
 - The `_sdk` groups of a joint are inside one another, one for each variable FK
   control.
-- A build moves meshes and joints from the top level of the scene into
-  `geometry` and `skeleton`. A chain that already has a parent stays under it.
+- From the top level of the scene, a build moves only what belongs to the tails
+  it builds: their BN chains into `skeleton`, and the meshes that are skinned to
+  those chains into `geometry`. A mesh that other joints drive too is moved, and so
+  is a mesh that the build is about to bind.
+- Everything else stays where it is: other joints, curves and meshes, and
+  referenced meshes. A chain that already has a parent stays under it.
 - A build with FK only puts the FK chain under `skeleton`, and makes no
   `FK_skeleton` or `IK_skeleton`.
 
@@ -1616,7 +1624,7 @@ such as `GRP`, `CTRL` and `JNT`.
 
 | For | Functions |
 |---|---|
-| Finding nodes | `obj_exists`, `existing`, `unique_path`, `leaf`, `is_end_joint`, `is_marked_stray`, `is_control`, `is_geometry`, `list_hierarchy`, `get_geometry_from_scene`, `get_joints_from_scene`, `get_controls_from_scene`, `get_constraint` |
+| Finding nodes | `obj_exists`, `existing`, `unique_path`, `leaf`, `is_end_joint`, `is_marked_stray`, `is_geometry`, `list_hierarchy`, `get_geometry_from_scene`, `get_constraint` |
 | Creating and deleting nodes | `create_node`, `current_node_type`, `create_group`, `create_condition`, `create_condition_multi`, `create_curveinfo`, `get_num_cv`, `sdk`, `swap_shapes`, `remove`, `remove_nodes`, `shared_node_names` |
 | Parenting and placing | `parent_to`, `is_parent`, `match_transform`, `opm`, `reset_opm`, `reset_transforms` |
 | Connections | `ensure_connect`, `break_connection`, `disconnect_all`, `disconnect_nodes`, `curveinfo_consumers` |

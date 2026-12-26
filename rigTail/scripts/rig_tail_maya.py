@@ -74,12 +74,9 @@ Functions:
         leaf: the short name at the end of a path
         is_end_joint: whether a joint is an '_ee_' joint
         is_marked_stray: whether Tail Setup marked a joint as stray
-        is_control: whether a node is a curve control
         is_geometry: whether a node is a mesh
         list_hierarchy: every transform under a node
-        get_geometry_from_scene: the meshes of the scene
-        get_joints_from_scene: its top joints
-        get_controls_from_scene: its top curves
+        get_geometry_from_scene: the meshes at the top level of the scene
         get_constraint: the constraints on a node
     Creating and deleting nodes:
         create_node: a node, unless its name is taken
@@ -636,60 +633,6 @@ def get_geometry_from_scene():
         if is_geometry(obj):
             geometry.append(obj)
     return geometry
-
-
-def get_joints_from_scene():
-    """
-    Collect ungrouped joints from scene (top-level joints).
-
-    Return:
-        list: List of joint names
-    """
-    joints = []
-    objects = cmds.ls(assemblies=True)
-    for obj in objects:
-        if cmds.objectType(obj, i='joint'):
-            joints.append(obj)
-    return joints
-
-
-def get_controls_from_scene():
-    """
-    Collect ungrouped controls from scene (top-level curves not used by skinCluster).
-
-    Return:
-        list: List of control names
-    """
-    controls = []
-    objects = cmds.ls(assemblies=True)
-    for obj in objects:
-        if is_control(obj):
-            controls.append(obj)
-    return controls
-
-
-def is_control(node):
-    """
-    Check if node is a control (nurbsCurve not used by skinCluster).
-
-    Arguments:
-        node (str): Node to check
-
-    Return:
-        bool: True if node is curve control
-    """
-    if cmds.objectType(node, i='nurbsCurve'):
-        if not cmds.listConnections(node, d=False, t='skinCluster'):
-            return True
-    elif cmds.objectType(node, i='transform'):
-        # Full paths: short shape names are ambiguous when the scene
-        # contains duplicate node names
-        shapes = cmds.listRelatives(node, s=True, f=True) or []
-        for shp in shapes:
-            if cmds.objectType(shp, i='nurbsCurve'):
-                if not cmds.listConnections(shp, d=False, t='skinCluster'):
-                    return True
-    return False
 
 
 def is_geometry(node):
@@ -2005,6 +1948,10 @@ def geometry_transforms(root=None):
     '''
     Mesh transforms under the geometry group (or any given root).
 
+    Without a root, referenced meshes at the top level of the scene count
+    too. A build leaves them there (rig_tail_cleanup.setup_rig), and one that
+    has a rig part's name is still bound.
+
     One typed listRelatives for the whole subtree, which is faster than
     asking is_geometry about each transform. A build calls this several
     times for each rig part.
@@ -2019,14 +1966,18 @@ def geometry_transforms(root=None):
     Return:
         list: full paths of mesh transforms (empty when there is no root).
     '''
-    root = root or rt_naming.fstr('', rt_constants.GEOMETRY_GRP)
-    if not cmds.objExists(root):
+    group = root or rt_naming.fstr('', rt_constants.GEOMETRY_GRP)
+    if not cmds.objExists(group):
         return []
     # Full paths: descendant short names are frequently ambiguous under a
     # geometry group (L_fin|body and R_fin|body both come back as 'body'),
     # and an ambiguous name binds the skinCluster to the wrong mesh
-    shapes = cmds.listRelatives(root, typ='mesh', ad=1, f=1) or []
-    return list(dict.fromkeys(s.rsplit('|', 1)[0] for s in shapes))
+    shapes = cmds.listRelatives(group, typ='mesh', ad=1, f=1) or []
+    geos = [s.rsplit('|', 1)[0] for s in shapes]
+    if not root:
+        geos += [g for g in cmds.ls(assemblies=True, long=True)
+                 if cmds.referenceQuery(g, isNodeReferenced=True) and is_geometry(g)]
+    return list(dict.fromkeys(geos))
 
 
 def find_geometry_for_rigname(rigname):

@@ -23,6 +23,8 @@ Functions:
         visibility and switch alone, and finishes
     test_cog_leaves_foreign_attributes: a build and a removal delete the
         cog's Rig Tail attributes by name, and none that look like them
+    test_build_moves_its_own: a build moves its chains and their meshes, and
+        nothing else at the top level of the scene
     test_remove_part: remove named parts, with others left and as the last
     test_remove_rig_scope: Remove Rig takes parts that aren't in RIGPARTS,
         leaves excluded ones, and doesn't count parts that were never built
@@ -37,6 +39,8 @@ Functions:
 '''
 
 import logging
+import os
+import tempfile
 
 import maya.cmds as cmds
 
@@ -490,6 +494,93 @@ def test_cog_leaves_foreign_attributes(force=False):
     return c.ok()
 
 
+def test_build_moves_its_own(force=False):
+    '''
+    A build moves the chains it builds, the meshes that are skinned to them
+    and the ones it is about to bind. Everything else at the top level stays:
+    other joints, curves and meshes, the chain of a tail that isn't built,
+    and referenced nodes. A second build moves nothing.
+    '''
+    c = Checks('WHAT A BUILD MOVES')
+    rt_fixture.guard_unsaved(force)
+    folder = tempfile.mkdtemp()
+    path = os.path.join(folder, 'rig_tail_moves_fixture.ma').replace('\\', '/')
+    cmds.file(new=True, force=True)
+    cmds.polyCube(n='A_tail_02_geo')
+    cmds.polyCube(n='hat')
+    cmds.createNode('joint', n='hat_jnt')
+    cmds.circle(n='hat_ctrl')
+    cmds.file(rename=path)
+    cmds.file(save=True, type='mayaAscii', force=True)
+
+    def parent(node):
+        return (cmds.listRelatives(node, p=True) or [None])[0]
+
+    def cube(name, *joints):
+        cmds.polyCube(n=name)
+        if joints:
+            cmds.skinCluster(joints, name, toSelectedBones=True)
+
+    for bind in (True, False):
+        how = f'Bind Geometry {"on" if bind else "off"}'
+        with rt_fixture.isolated_constants():
+            cmds.file(new=True, force=True)
+            for part in ('A_tail', 'B_tail', 'C_tail'):
+                rt_fixture._make_chain(part, 12)
+            cmds.select(cl=True)
+            for name in ('spine_01_jnt', 'spine_02_jnt'):
+                cmds.joint(n=name)
+            # A tail under another joint: neither of them moves
+            cmds.select(cl=True)
+            cmds.joint(n='hip_jnt')
+            cmds.parent('BN_C_tail_00_jnt', 'hip_jnt')
+            cmds.circle(n='arm_ctrl')
+            cmds.group(cmds.polyCube(n='A_tail_03_geo')[0], n='props')
+            cube('prop')
+            cube('body', 'spine_01_jnt', 'spine_02_jnt')
+            # Named like a part, but skinned to other joints
+            cube('A_tail_04_geo', 'spine_01_jnt', 'spine_02_jnt')
+            cube('B_tail_geo', 'BN_B_tail_00_jnt', 'BN_B_tail_01_jnt')
+            cube('A_tail_geo')
+            cube('skin', 'BN_A_tail_00_jnt', 'BN_A_tail_01_jnt')
+            cube('coat', 'spine_02_jnt', 'BN_A_tail_00_jnt')
+            cmds.file(path, reference=True, mergeNamespacesOnClash=True, namespace=':')
+            want = {n: parent(n) for n in cmds.ls(type=('joint', 'transform'))}
+            want.update(BN_A_tail_00_jnt='skeleton', skin='geometry', coat='geometry')
+            if bind:
+                want['A_tail_geo'] = 'geometry'
+
+            def moved():
+                return {n: (p, parent(n)) for n, p in want.items() if parent(n) != p}
+
+            rt_fixture.build_fixture(('A_tail', 'C_tail'), new_scene=False,
+                                     bind_geometry=bind)
+            c(f'{how}: only its own nodes move', not moved(), str(moved()))
+            for mesh in ('A_tail_geo', 'A_tail_02_geo'):
+                c(f'{how}: {mesh} is {"" if bind else "not "}bound',
+                  bool(rt_maya.find_skincluster(mesh)) == bind)
+            # An object that was put in a group stays there
+            for node, group in (('prop', 'geometry'), ('spine_01_jnt', 'skeleton'),
+                                ('arm_ctrl', 'controls')):
+                want[node] = cmds.parent(node, group) and group
+            _build()
+            c(f'{how}: a second build moves nothing', not moved(), str(moved()))
+            # One of its own controls that was moved out goes back in
+            ctrl = rt_meta.find_rig('A_tail', '').float_ctrls[0]
+            cmds.parent(ctrl, world=True)
+            _build()
+            ctrl = rt_meta.find_rig('A_tail', '').float_ctrls[0]
+            c(f'{how}: a control of its own does not stay outside', parent(ctrl) is not None)
+            c(f'{how}: and nothing else moves', not moved(), str(moved()))
+            rt_cleanup.remove_rig()
+            left = [n for n in want if not cmds.objExists(n)]
+            c(f'{how}: a removal deletes none of them', not left, str(left))
+    cmds.file(new=True, force=True)
+    os.remove(path)
+    os.rmdir(folder)
+    return c.ok()
+
+
 def test_remove_part(force=False):
     '''Remove named parts, with others left and as the last.'''
     c = Checks('REMOVE NAMED PARTS')
@@ -777,7 +868,8 @@ def run_all(force=False):
     results = {t.__name__: t(force=True) for t in (
         test_build_leaves_standing, test_build_leaves_driven_keys,
         test_build_leaves_driven_channels,
-        test_cog_leaves_foreign_attributes, test_remove_part,
+        test_cog_leaves_foreign_attributes, test_build_moves_its_own,
+        test_remove_part,
         test_remove_rig_scope, test_no_leftovers, test_fresh_session,
         test_overlapping_names, test_rescue, test_other_rigging)}
     print('\n=== REMOVAL TEST SUMMARY ===')

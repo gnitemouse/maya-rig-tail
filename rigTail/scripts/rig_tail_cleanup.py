@@ -82,6 +82,10 @@ THINGS TO WATCH FOR
     When matching names, include the underscore after the rig part name.
     'tail_' keeps a teardown of 'tail' away from 'tail2'.
 
+    Move only what belongs to the parts being built. The scene can hold the
+    rest of the character, and other rigging can depend on where it is
+    (_own_top_level).
+
     Rigs from older builds can have shared nodes, which break when the rig
     is referenced twice. The flag can't be removed, so remove_shared_nodes
     deletes the nodes and the part gets a full teardown.
@@ -985,10 +989,10 @@ def _rescue_from_root(root_grp, parts, joint_ids=()):
     root, so deleting the rig root group cannot take them with it.
 
     Everything directly under the geometry and skeleton groups is moved,
-    not only the cached BN chains, since setup_rig also parents meshes and
-    joints of other parts of the character there. Then everything else
-    directly under the root that the build did not make, and last any kept
-    chain that is elsewhere in the hierarchy.
+    not only the cached BN chains. On a rig from an older build they can
+    also hold meshes and joints of the rest of the character. Then
+    everything else directly under the root that the build did not make, and
+    last any kept chain that is elsewhere in the hierarchy.
 
     Children are addressed by full path (see unique_path). A node that could
     not be moved is returned to the caller, which keeps the root group.
@@ -1655,10 +1659,59 @@ def cleanup_dangling_curveinfo():
 
 # SETUP ================================================================
 
+def _own_top_level():
+    '''
+    What this build moves from the top level of the scene into the rig's
+    groups. Everything else there belongs to the rest of the character, and
+    moving it could break it.
+
+    Return
+        tuple: (meshes, controls, joints), as full paths
+
+        - Meshes skinned to a chain that is being built, also when other
+          joints drive them too. With BIND_GEOMETRY on, also a mesh without a
+          skinCluster that has the name of one of the parts, because
+          bind_geometry is about to bind it. Not a referenced one.
+        - Controls that a manifest records, so those of any built part
+        - The chains being built, with their FK and IK copies
+    '''
+    top = cmds.ls(assemblies=True, long=True)
+    parts = [p for p in rt_cache.active_parts() if rt_constants.JOINTS_BN.get(p)]
+
+    skinned = set()
+    for part in parts:
+        for skin in rt_maya.skinclusters_for_joints(rt_constants.JOINTS_BN[part]):
+            shapes = cmds.skinCluster(skin, q=True, geometry=True) or []
+            skinned.update(cmds.listRelatives(shapes, parent=True, fullPath=True) or [])
+
+    def is_ours(mesh):
+        if mesh in skinned:
+            return True
+        return (rt_maya.bind_enabled() and not rt_maya.find_skincluster(mesh)
+                and any(rt_maya.geometry_matches_rigname(p, mesh) for p in parts))
+
+    def is_recorded(ctrl):
+        if not cmds.listRelatives(ctrl, shapes=True, type='nurbsCurve', fullPath=True):
+            return False
+        manifests = cmds.listConnections(f'{ctrl}.message', s=False, d=True,
+                                         type='network') or []
+        return any(cmds.attributeQuery(rt_meta.MARKER, n=m, ex=True) for m in manifests)
+
+    local = [n for n in top if not cmds.referenceQuery(n, isNodeReferenced=True)]
+    meshes = [n for n in local if rt_maya.is_geometry(n) and is_ours(n)]
+    controls = [n for n in local if is_recorded(n)]
+    starts = [chains[p][0] for p in parts
+              for chains in (rt_constants.JOINTS_BN, rt_constants.JOINTS_FK,
+                             rt_constants.JOINTS_IK) if chains.get(p)]
+    starts = set(cmds.ls(starts, long=True))
+    return meshes, controls, [n for n in top if n in starts]
+
+
 def setup_rig(fk, ik):
     '''
     Create the rig hierarchy groups and the root and cog controls, and
-    connect them.
+    connect them. What belongs to the parts being built is moved into the
+    groups from the top level of the scene (_own_top_level).
 
     Runs after cleanup and before any rig part is built, so every later
     phase can assume the hierarchy is there to parent into. Legacy IK
@@ -1704,12 +1757,12 @@ def setup_rig(fk, ik):
                   fk_skeleton_grp, ik_skeleton_grp,
                   rig_systems_grp, clusters_grp]
     rt_control.create_root_cog()
+    meshes, controls, joints = _own_top_level()
 
     # Create structure groups
     for group in groups:
         rt_maya.create_group(group, parent=root_grp)
         if group == geometry_grp:
-            meshes = rt_maya.get_geometry_from_scene()
             for geo in meshes:
                 # Refuse to create duplicate sibling names: Maya would
                 # auto-rename the incoming node, and the clashing shape
@@ -1723,11 +1776,9 @@ def setup_rig(fk, ik):
                     continue
                 rt_maya.parent_to(geo, geometry_grp)
         elif group == control_grp:
-            controls = rt_maya.get_controls_from_scene()
             for ctrl in controls:
                 rt_maya.parent_to(ctrl, control_grp)
         elif group == skeleton_grp:
-            joints = rt_maya.get_joints_from_scene()
             for joint in joints:
                 rt_maya.parent_to(joint, skeleton_grp)
         else:

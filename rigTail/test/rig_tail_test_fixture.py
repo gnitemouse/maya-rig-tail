@@ -116,7 +116,7 @@ def _make_chain(rigname, n):
 def build_fixture(parts=('C_tail',), joints=12, indiv_fk=True,
                   num_ctrl_ik=5, num_ctrl_fk=3, main_controller=False,
                   effects=('stretchy',), spaces_extra=(), force=False,
-                  new_scene=True, force_rebuild=False):
+                  new_scene=True, force_rebuild=False, bind_geometry=False):
     '''
     Open a new scene, make one synthetic BN chain per part and build them.
 
@@ -136,6 +136,7 @@ def build_fixture(parts=('C_tail',), joints=12, indiv_fk=True,
         new_scene (bool): False to rebuild in the open scene instead
         force_rebuild (bool): FORCE_REBUILD, the Tail Builder's Force
             Rebuild: tear every part down rather than reuse it
+        bind_geometry (bool): BIND_GEOMETRY
 
     Return
         dict: {rigname: rig_tail_meta.RigPart}
@@ -153,7 +154,7 @@ def build_fixture(parts=('C_tail',), joints=12, indiv_fk=True,
     rt_constants.RIGPARTS_EXCLUDE = []
     rt_constants.INDIV_FK = indiv_fk
     rt_constants.MAIN_CONTROLLER = main_controller
-    rt_constants.BIND_GEOMETRY = False
+    rt_constants.BIND_GEOMETRY = bind_geometry
     rt_constants.FORCE_REBUILD = force_rebuild
     rt_constants.NUM_CTRL_IK = num_ctrl_ik
     rt_constants.NUM_CTRL_FK = num_ctrl_fk
