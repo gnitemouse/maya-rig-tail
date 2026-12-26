@@ -19,7 +19,7 @@ USING IT
     The control stays where it is and stops following the rig. To go back,
     look up its spaces and switch to the first one, which is the default:
 
-        ctrl = 'C_tail_base_ctrl'
+        ctrl = 'C_tail_base_ctrl'           # the base control of C_tail
         rt_space.spaces(ctrl)               # such as ['Cog', 'Root', 'World']
         rt_space.switch_space('Cog', ctrl)
 
@@ -31,18 +31,21 @@ HOW A SWITCH IS BUILT
     1. _space_specs lists the controls to give a switch, and the spaces of
        each one. The list depends on what is built: without IK there is
        only the base control, and the last IK and Float controls are found
-       from NUM_CTRL_IK.
+       from NUM_CTRL_IK. Objects in SPACES_EXTRA come after World. One
+       that isn't in the scene is left out, and build_spaces warns.
 
     2. add_space_attribute adds the Space attribute. rig_tail_connect calls
-       it right after it adds the IKFK Switch, because Maya lists
-       attributes in the order they were made. Later, _build_switch adds a
-       choice node that the attribute selects from. The choice node has one
-       input matrix for each space.
+       it right after it adds the IKFK Switch, where there is one, because
+       Maya lists attributes in the order they were made. Later, once the
+       controls are in their final hierarchy, build_spaces calls
+       _build_switch, which adds a choice node that the attribute selects
+       from. The choice node has one input matrix for each space.
 
     3. The choice node drives the offsetParentMatrix of the control's
-       group. That changes what the group follows and leaves its own
-       channels free, which the stretch needs: it spreads the IK controls
-       along the tail through those channels.
+       group. That changes what the group follows and leaves the group's
+       own channels free. The stretch needs them: it writes to the
+       translate of the IK, SplineIK and Float groups to spread their
+       controls along the tail.
 
     4. The default space only places the group, so a control in its default
        space behaves as if it had no switch. Every other space is
@@ -54,25 +57,31 @@ HOW A SWITCH IS BUILT
        measured during the build, so that every space gives the same
        position at rest.
 
+    5. On a rebuild, _build_switch reuses the nodes it finds, and deletes
+       the multMatrix of a space that has left the list.
+
 HOW A SWITCH RUNS
 
     switch_space does this for the controls in its target:
 
     1. It checks that every control has the space. If one doesn't, it
-       raises ValueError before it changes anything.
+       raises ValueError before it changes anything. A control already in
+       that space is left out.
     2. It leaves out the controls that it couldn't switch and keep in
        place. _blocked finds them: something other than keys drives the
        Space, translate or rotate, or the Space or translate is locked. A
-       warning names each one. If no control is left, it raises ValueError
+       warning lists each one. If no control is left, it raises ValueError
        before it changes anything.
-    3. It stores each control's world matrix.
+    3. It stores the world matrix of each control, and of the tail's
+       up-vector controls.
     4. It changes the Space attribute, then writes the control's own
-       channels to put it back at the stored matrix. Parents go before
-       their children.
-    5. It puts the tail's up-vector controls back too, because they follow
-       the controls at the ends of the tail. If only its translate is
-       locked or driven, it gets its rotation back. The warning names one
-       that isn't back in place.
+       channels to put it back at the stored matrix. Parents go first,
+       because a control's channels are solved from its parent's matrix.
+    5. It puts back each up-vector control that moved. Their groups follow
+       the controls at the ends of the tail, so a switch moves them too.
+       If only an up-vector control's translate is locked or driven, it
+       gets its rotation back. The warning lists one that isn't back in
+       place.
     6. It sets keys, following the key argument, and holds the old motion
        with a key on the frame before.
 
@@ -88,8 +97,12 @@ ADDING TO IT
 
     A space on a new control: add the control and its spaces to
     _space_specs, default first. The manifest and the Tail Picker pick it
-    up from there. Give it a label in the picker's _space_label, and add it
-    to the table that rig_tail_space_test checks.
+    up from there. Give it a label in the picker's _space_label, or the
+    picker shows the control's name. Then follow ADDING TO IT in
+    rig_tail_space_test.
+
+    A new build function: add its name to BUILD_FUNCTIONS, so that
+    test_reader_containment lets it import the build modules.
 
 THINGS TO WATCH FOR
 
@@ -108,9 +121,9 @@ THINGS TO WATCH FOR
     The functions listed under Runtime run in an animator's scene, where
     the build modules may not be loaded and the rig may be referenced. They
     import only Maya, the standard library, rig_tail_meta and
-    rig_tail_matchpose, and
-    rig_tail_space_test.test_reader_containment checks that. The functions
-    under Build import the build modules when they are called.
+    rig_tail_matchpose. rig_tail_space_test.test_reader_containment checks
+    that. The functions in BUILD_FUNCTIONS import the build modules when
+    they are called.
 
 Functions:
     Build:
@@ -140,7 +153,7 @@ BUILD_FUNCTIONS = ('add_space_attribute', 'build_spaces', 'built_space_controls'
 # BUILD ================================================================
 
 def built_space_controls(rigname, ik):
-    '''The controls of a rig part that carry a space switch, base first.'''
+    '''The controls of a rig part that have a space switch, base first.'''
     return [ctrl for ctrl, _spaces in _space_specs(rigname, ik)
             if cmds.objExists(ctrl)
             and cmds.attributeQuery(SPACE_ATTR, n=ctrl, ex=True)]
@@ -172,12 +185,12 @@ def add_space_attribute(rigname, ctrl):
 def build_spaces(rigname, fk, ik):
     '''
     Give one rig part's space controls their switches: see HOW A SWITCH
-    IS BUILT. Runs in the connect phase, once the controls stand in their
+    IS BUILT. Runs in the connect phase, once the controls sit in their
     final hierarchy and before anything poses them.
 
     Arguments
         rigname (str): Rig part name
-        fk (bool): FK was built
+        fk (bool): FK was built. Not used here
         ik (bool): IK was built
     '''
     import rig_tail_constants as rt_constants
@@ -219,8 +232,9 @@ def _space_specs(rigname, ik):
                                  rt_constants.TYPE_IK)
         rest = [('Base', base), ('Cog', cog), ('Root', root), ('World', None)] + extra
         out.append((top, [('Spline', mid_rot)] + rest))
-        # The IK row nests, so its tip hangs from the control before it. A
-        # row of one hangs from the base control, like the Float tip.
+        # The IK row nests, so its tip follows the control before it by
+        # default. A row of one has none, so its tip starts at Base, like
+        # the Float tip.
         before = [('IK', rt_naming.fstr(rigname, rt_constants.SPLINE_IK_CTRL,
                                         rt_constants.TYPE_IK, last - 1))]
         out.append((ik_tip, (before if last > 1 else []) + rest))
@@ -252,7 +266,8 @@ def _build_switch(ctrl, spaces):
     rest = f'{ctrl}_space_rest_multMatrix'
     opm = f'{grp}.offsetParentMatrix'
     # The group's placement, which the build bakes into its
-    # offsetParentMatrix: every space carries it
+    # offsetParentMatrix, starts every space. Once the choice node drives
+    # that plug, it holds the chosen space, so read the rest multMatrix
     if cmds.objExists(choice) and cmds.objExists(rest) \
             and cmds.isConnected(f'{choice}.output', opm):
         placed = om.MMatrix(cmds.getAttr(f'{rest}.matrixIn[0]'))
@@ -313,16 +328,17 @@ def _build_switch(ctrl, spaces):
 
 def space_controls(target=None):
     '''
-    The space controls a target names, each once.
+    The space controls in a target, each once.
 
     Arguments
         target: None for the selection; a RigPart, a node, or a list of
-            them. A space control names itself and any other control
-            nothing; a RigPart, or a node of a tail that is no control (a
-            joint, the manifest), names every space control of that tail.
+            them. A space control counts as itself, and any other control
+            as nothing. A RigPart, or a node of a tail that isn't a control
+            (a joint, the manifest), counts as every space control of that
+            tail.
 
     Return
-        list: control names, in the order named
+        list: control names, in the order of target
     '''
     if target is None:
         items = cmds.ls(sl=True) or []
@@ -352,7 +368,7 @@ def space_controls(target=None):
 
 
 def spaces(ctrl):
-    '''A space control's spaces, by name, the default first.'''
+    '''A space control's spaces, by name, the default first; [] without a switch.'''
     if not cmds.attributeQuery(SPACE_ATTR, n=ctrl, ex=True):
         return []
     return cmds.attributeQuery(SPACE_ATTR, n=ctrl, listEnum=True)[0].split(':')
@@ -372,6 +388,7 @@ def _world(node):
 
 
 def _space_index(ctrl, space):
+    '''A space's index on ctrl, from its name (any case) or its index.'''
     names = spaces(ctrl)
     if isinstance(space, int) and not isinstance(space, bool):
         if 0 <= space < len(names):
@@ -414,7 +431,8 @@ def switch_space(space, target=None, key=None):
         space (str or int): The space, by name (any case) or index
         target: as space_controls(); None for the selection
         key (bool or None): None keys what is already animated, True every
-            channel written and the switch, False nothing
+            channel written and the switch, False nothing. Each key holds
+            the old value on the frame before
 
     Return
         dict: {control: (old space, new space)} for every control switched
@@ -439,8 +457,8 @@ def switch_space(space, target=None, key=None):
     blocked = [why for lines in reasons.values() for why in lines]
     if not moving:
         raise ValueError(f"rigTail space: nothing switched: {'; '.join(blocked)}")
-    # Parents before children: a nested control's matrix is read before its
-    # parent moves, and written after
+    # Parents before children: set_world solves a control's channels from
+    # its parent's matrix, so the parent must already be back in place
     moving.sort(key=lambda c: cmds.ls(c, long=True)[0].count('|'))
     done = {c: (current_space(c), spaces(c)[wanted[c]]) for c in moving}
 

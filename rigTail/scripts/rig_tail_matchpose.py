@@ -394,7 +394,7 @@ def match_selected(mode, key=None, fit_layout=False):
 
     Return
         dict: as match_and_switch, merged over the tails. When two characters
-            have a tail of the same name, the keys carry the namespace
+            have a tail of the same name, the keys include the namespace
             (rig_tail_meta.rig_label)
 
     Raises
@@ -490,8 +490,8 @@ def _pose_ik_family(rig, cap, dst, written, skipped):
         for i in indices:
             mean += om.MVector(cap['pivots'][i])
         positions[ctrl] = mean / len(indices)
-        # A control's rotation never reaches its own cluster, so it is
-        # free in the target: take the one the animator was looking at
+        # A control's rotation never moves its own cluster, so it is free
+        # in the target: take the one the animator was looking at
         source = cap['drivers'][indices[0]].get(src)
         rotations[ctrl] = _world(source) if source else None
     _place(placements, positions, rotations, written, skipped)
@@ -518,9 +518,9 @@ def _fit_from_fk(rig, cap, dst, written, skipped):
     order = list(placements)
     ctrls = rig.nodes({'spline': 'splineCtrls', 'ik': 'ikCtrls',
                        'float': 'floatCtrls'}[dst])
-    # A control's rotation never reaches its own cluster (see
-    # _pose_ik_family), so each keeps its rest orientation carried onto
-    # the pose throughout
+    # A control's rotation never moves its own cluster (see
+    # _pose_ik_family), so each keeps its rest orientation, moved onto
+    # the pose, throughout
     rotations = {}
     for c, (j, m) in zip(ctrls, fit[dst]):
         m = list(m)
@@ -528,7 +528,7 @@ def _fit_from_fk(rig, cap, dst, written, skipped):
             m[k] *= scale
         rotations[c] = om.MMatrix(m) * frames[j]
 
-    # The rest pose, and its answer
+    # Start at the rest pose, where zero on every channel is the answer
     moving = order + [c for c in rig.upvec_ctrls if c not in order]
     for ctrl in moving:
         for attr in TRANSLATE + ROTATE:
@@ -576,8 +576,8 @@ def _fit_from_fk(rig, cap, dst, written, skipped):
     previous = rest
     path = _chain_path(rest, frames, FIT_FROM_FK_STAGES)
     for stage, target in enumerate(path):
-        # The last answer carried along with the tail: each control and
-        # up-vector kept where it was relative to its joint
+        # Move the last answer along with the tail: each control and
+        # up-vector stays where it was relative to its joint
         positions = []
         for i, j in enumerate(joint_of):
             p = om.MPoint(*x[3 * i:3 * i + 3]) * previous[j].inverse() * target[j]
@@ -1068,7 +1068,7 @@ class _VariableFk:
         return out
 
     def _agrees(self):
-        '''Whether the model reproduces the rig as it stands.'''
+        '''Whether the model reproduces the rig's current pose.'''
         have = self.frames()
         want = [_world(b) for b in self._bn]
         bone = max(_distance(a, b) for a, b in zip(want, want[1:])) or 1.0
@@ -1462,7 +1462,7 @@ def _local_error(joints, frames, read=None):
     Each joint's orientation relative to its parent joint, against the
     target's, as rotation vectors in radians; the first joint is taken in
     world space. Zero exactly when the chain has the target's shape,
-    wherever its root stands. read, when given, returns the joints' world
+    wherever its root is. read, when given, returns the joints' world
     matrices in place of the rig.
     '''
     def locals_of(world):
@@ -1552,9 +1552,9 @@ def _turned(world, vector):
 def _levenberg_marquardt(residual, x, steps, iterations=FIT_ITERATIONS, reach=None):
     '''
     Minimise |residual(x)|^2 with a forward-difference Jacobian, one step
-    size per unknown. Small and dense (21 unknowns for five controls and
-    two up-vectors), so it is solved directly here rather than pulling in
-    numpy, which an animator's Maya may not ship.
+    size per unknown. The system is small and dense (a few unknowns for
+    each control and up-vector), so it is solved directly here rather than
+    pulling in numpy, which an animator's Maya may not ship.
 
     reach, one per unknown, caps how far a single iteration may move it;
     a longer step is shortened as a whole, keeping its direction. Far from
@@ -1643,7 +1643,7 @@ def _pose_fk(rig, cap, written, skipped):
         sdk_world = _world(sdk)
         rel = joint_world * sdk_world.inverse()
 
-        # The BN joint's orientation where the FK joint stands: FK cannot
+        # The BN joint's orientation at the FK joint's position: FK cannot
         # move a joint, only turn the chain above it
         want = om.MTransformationMatrix(_unscaled(bn))
         want.setTranslation(om.MTransformationMatrix(joint_world)
@@ -1781,7 +1781,7 @@ def set_world(ctrl, world, written, skipped):
     else:
         current = cmds.getAttr(f'{ctrl}.rotate')[0]
     rot = _local_euler(ctrl, world, current)
-    # Translate is what reaches the curve, so a channel that cannot take it
+    # Translate is what moves the curve, so a channel that cannot take it
     # is reported; rotation is optional, since Float locks it
     for attr, value in zip(TRANSLATE, (t.x, t.y, t.z)):
         _set(f'{ctrl}.{attr}', value, written, skipped)
@@ -1793,9 +1793,10 @@ def _dependency_order(ctrls):
     '''
     Each control after every other one it follows: its DAG ancestors, and
     the targets its group's constraint is weighted to now (the SplineIK
-    mid follows bot and top). Only the active targets count, since a space
-    switch constrains a group to every space it offers and follows one.
-    Ties keep parents first.
+    mid follows bot and top). A target whose weight is zero doesn't count,
+    because the group doesn't follow it. Ties keep parents first. A space
+    switch adds nothing here: it drives the group's offsetParentMatrix
+    through a choice node, not a constraint.
     '''
     paths = {c: cmds.ls(c, long=True)[0] for c in ctrls}
     uuids = {cmds.ls(c, uuid=True)[0]: c for c in ctrls}
@@ -1848,7 +1849,7 @@ def _set(plug, value, written, skipped, optional=False):
     if status == 'driven':
         skipped.append(plug)
         return
-    # The last value written stands for the channel's: nothing else sets it
+    # The last value written is the channel's value: nothing else sets it
     # while a match runs
     if plug in written:
         was, current = written[plug]
