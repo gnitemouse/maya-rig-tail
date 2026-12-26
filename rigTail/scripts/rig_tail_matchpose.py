@@ -164,7 +164,7 @@ THINGS TO WATCH FOR
     drifts along it until the twist flips.
 
     Fit the running sums of the variable FK rotations, not the values of
-    the controls. A control turns every joint after it, and neighbouring
+    the controls. A control turns every joint after it, and neighboring
     controls would drift to large opposite rotations.
 
     Locked channels, and channels driven by anything but keys, are left
@@ -1551,7 +1551,7 @@ def _turned(world, vector):
 
 def _levenberg_marquardt(residual, x, steps, iterations=FIT_ITERATIONS, reach=None):
     '''
-    Minimise |residual(x)|^2 with a forward-difference Jacobian, one step
+    Minimize |residual(x)|^2 with a forward-difference Jacobian, one step
     size per unknown. The system is small and dense (a few unknowns for
     each control and up-vector), so it is solved directly here rather than
     pulling in numpy, which an animator's Maya may not ship.

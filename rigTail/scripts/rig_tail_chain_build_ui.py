@@ -9,26 +9,33 @@ rig_tail_documentation.md.
 
 USING IT
 
-        import rig_tail_chain_build_ui
-        rig_tail_chain_build_ui.show_ui()
+        import rig_tail_chain_build_ui as rt_chain_ui
+        rt_chain_ui.show_ui()
 
 HOW THE WINDOW WORKS
 
     1. Select reads the viewport selection and lists the chains it finds.
        It also remembers the root of each chain and which joint was picked.
-    2. Build Joints reads every field, then calls rig_tail_chain_build for
-       each chain. One undo reverses the click.
+       With no joint selected, two or more objects switch the window to a
+       new chain between the first two.
+    2. Build Joints reads every field, then calls rig_tail_chain_build:
+       rebuild for each listed chain, or build_new for a new chain. One
+       undo reverses the click.
     3. _resolve_root turns a name in the list back into a chain. Names can
        be typed too.
 
-    The window has no config file and saves no settings, so it takes no
-    part in keeping the Tail Builder and Tail Setup windows in step.
+    Bake Joint Chain and Rename Chain work on the listed chains the same
+    way. Rename Chain takes only the first.
+
+    The window keeps no config and saves no settings. Each click reads the
+    fields and passes them in, so nothing here has to stay in step with
+    the Tail Builder and Tail Setup windows.
 
 THINGS TO WATCH FOR
 
-    The window has its own create_group_box and style_button. The other
-    windows can't share code with this one, because it can be left out of an
-    install.
+    The window has its own create_group_box and style_button instead of
+    importing the Tail Setup window's, because an install can leave out
+    either tool. Keep their colors the same as rig_tail_setup_ui by hand.
 
 Functions:
     show_ui: open the window, closing the one that is open
@@ -79,9 +86,9 @@ class JointChainBuilderUI(QtWidgets.QDialog):
 
     MODES = ['Keep', 'Uniform', 'Power', 'Ratio']
 
-    # Spacing Value only means anything in the two parametric modes, and
-    # each keeps its own value and range: 1.7 is a fine exponent and an
-    # impossible ratio, so switching must not carry it across.
+    # Only Power and Ratio take a Spacing Value, and each keeps its own
+    # value and range. A value can't follow a switch between them: 1.7 is
+    # a fine exponent but outside the ratio range.
     PARAM_MODES = {
         'power': (rt_chain_spacing.K_DEFAULT, rt_chain_spacing.K_RANGE, 0.05),
         'ratio': (rt_chain_spacing.R_DEFAULT, rt_chain_spacing.R_RANGE, 0.01),
@@ -98,7 +105,7 @@ class JointChainBuilderUI(QtWidgets.QDialog):
         self._param_mode = None
         # Rig name -> chain root, as a full DAG path, filled by Select. The
         # box lists rig names because they read well; a path is stored
-        # because two chains may answer to one name and the pick says which.
+        # because two chains may share one name and the pick says which.
         self._roots = {}
         # Typed names that turned out to match more than one joint, so an
         # action can say 'select the chain' rather than 'no chain found'.
@@ -199,9 +206,9 @@ class JointChainBuilderUI(QtWidgets.QDialog):
             self._source_group.addButton(rad)
 
         # Build from -----------------------------------------------------
-        # Which end of a rebuild's chain the count and spacing apply from.
-        # Last in Source: it qualifies the pair above rather than being a
-        # third choice alongside them.
+        # Which joint a rebuild's count and spacing start from. Last in
+        # Source: it qualifies the pair above rather than being a third
+        # choice alongside them.
         self.rad_from_base = QtWidgets.QRadioButton('Build from base joint')
         self.rad_from_selected = QtWidgets.QRadioButton('Build from selected joint')
         self.rad_from_base.setChecked(True)
@@ -310,11 +317,11 @@ class JointChainBuilderUI(QtWidgets.QDialog):
         spc_layout.addLayout(param_row)
         spc_layout.addSpacing(8)
 
-        # Default to Power, not Keep. Keep needs an existing spacing pattern,
-        # so it is the one mode that does nothing useful on a fresh chain,
-        # and _sync_mode switches away from it. Set once the Spacing Value
-        # field exists: the selection runs _sync_mode, which ranges the
-        # field and fills in K_DEFAULT.
+        # Default to Power, not Keep. Keep is the one mode that needs an
+        # existing spacing pattern, so it does nothing useful on a new
+        # chain, and _sync_mode moves a new chain off it. Set here, once the
+        # Spacing Value field exists, because the change runs _sync_mode,
+        # which ranges the field and fills in K_DEFAULT.
         self.cmb_mode.setCurrentIndex(self.MODES.index('Power'))
 
         # Invert
@@ -488,7 +495,7 @@ class JointChainBuilderUI(QtWidgets.QDialog):
         return names
 
     def _sync_source_mode(self, *args):
-        '''Enable the controls each source mode actually uses.
+        '''Enable the controls each source mode uses.
 
         *args soaks up the bool that QRadioButton.toggled sends.
         '''
@@ -585,8 +592,8 @@ class JointChainBuilderUI(QtWidgets.QDialog):
         '''The joint a rebuild of this entry starts from.
 
         The chain's base joint, or the joint Select recorded when 'Build from
-        selected joint' is on. A typed name has no recorded joint: it names
-        a chain, not a joint of it, so it falls back to the base.
+        selected joint' is on. A typed name has no recorded joint: it refers
+        to a chain, not to one of its joints, so it falls back to the base.
         '''
         root = self._resolve_root(name)
         if not root or not self.rad_from_selected.isChecked():
@@ -600,7 +607,7 @@ class JointChainBuilderUI(QtWidgets.QDialog):
 
         Three lookups, without scanning the scene:
             1. a rig name Select put there, whose root is still in the scene
-            2. a rig name, whose root the naming template names
+            2. a rig name, whose root joint name the naming template gives
             3. the name of any joint in the chain, taken literally
 
         Select comes first because it records a DAG path, which can tell two
@@ -622,8 +629,9 @@ class JointChainBuilderUI(QtWidgets.QDialog):
         '''The chain root for a joint NAME, or None when the name does not
         pick out exactly one joint.
 
-        cmds.objExists cannot be the test: it answers True for a name two
-        joints share, which is the case that must not resolve silently.
+        cmds.objExists cannot be the test: it returns True for a name two
+        joints share, which is the case that must not resolve silently. A
+        shared name goes into _ambiguous, so the caller can say why.
         '''
         matches = cmds.ls(name, long=True, type='joint') or []
         if len(matches) == 1:
@@ -664,7 +672,10 @@ class JointChainBuilderUI(QtWidgets.QDialog):
     # ACTIONS ===========================================================
 
     def select_from_viewport(self):
-        '''List the chain of every selected joint, one entry per chain.'''
+        '''
+        List the chain of every selected joint, one entry per chain. With no
+        joint selected, set up a new chain between two selected objects.
+        '''
         try:
             specs = rt_chain.resolve_selection()
         except Exception as exc:
@@ -678,7 +689,8 @@ class JointChainBuilderUI(QtWidgets.QDialog):
 
         new_specs = [s for s in specs if s.is_new]
         if new_specs:
-            # Two plain transforms: those mark the ends of a new chain.
+            # No joint, and two or more transforms: they mark the ends of a
+            # new chain
             spec = new_specs[0]
             self.rad_new.setChecked(True)
             self.txt_chain.clear()
@@ -718,10 +730,13 @@ class JointChainBuilderUI(QtWidgets.QDialog):
             (f' ({skipped} skipped, duplicate name)' if skipped else '') + '.')
 
     def reset_original(self):
-        '''Re-baseline the session original cache for the listed chain(s).
+        '''
+        Bake Joint Chain: make the listed chains' current shape the one the
+        next Build Joints measures from.
 
-        Clears only those chains, not every cached chain: forgetting an
-        unrelated tail's original would silently cost it a lossless rebuild.
+        It clears the session original cache for those chains only, not for
+        every cached chain. Forgetting another tail's original would cost it
+        a lossless rebuild, without a warning.
         '''
         names = self._chain_names()
         if not names:
@@ -749,7 +764,7 @@ class JointChainBuilderUI(QtWidgets.QDialog):
             '.')
 
     def rename_chain(self):
-        '''Move one listed chain onto a different rig part name.
+        '''Rename Chain: move one listed chain onto a different rig part name.
 
         One at a time on purpose: the new name is typed, and a list of
         chains has no second name to give them. Takes the first entry in the

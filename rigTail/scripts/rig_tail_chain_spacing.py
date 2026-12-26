@@ -1,4 +1,4 @@
-"""
+'''
 # rig_tail_chain_spacing.py
 author: Daisy Jane @gnitemouse
 
@@ -47,7 +47,7 @@ THINGS TO WATCH FOR
     keep that from adding up.
 
 Functions:
-    resample: new joint positions from old ones. The whole pipeline
+    resample: new joint positions from old ones, the whole pipeline
     distribute: the places along the chain, from 0 to 1, for a profile
     catmull_rom_knots: knot parameters for the centripetal curve
     catmull_rom_eval: a point on the curve at a knot parameter
@@ -56,7 +56,7 @@ Functions:
     pchip_tangents: Fritsch-Carlson monotone tangents, for Keep
     pchip_eval: values of the monotone curve, for Keep
     snap_to_source: the old joint each new place lands on, if any
-"""
+'''
 
 import math
 
@@ -64,7 +64,7 @@ import math
 # MODULE CONSTANTS ======================================================
 
 ARC_SAMPLES = 16      # sub-samples per span when building the arclength table
-SNAP_TOL = 1e-4       # normalised-arclength window for snap-to-existing
+SNAP_TOL = 1e-4       # normalized-arclength window for snap-to-existing
 EPS = 1e-9
 ALPHA = 0.5           # centripetal Catmull-Rom
 K_RANGE = (0.2, 5.0)  # power exponent clamping
@@ -113,7 +113,7 @@ def _midpoint(a, b):
 # CENTRIPETAL CATMULL-ROM ==============================================
 
 def catmull_rom_knots(points):
-    """
+    '''
     Knot parameters for a centripetal Catmull-Rom curve.
 
     Arguments
@@ -121,7 +121,7 @@ def catmull_rom_knots(points):
 
     Return
         list: knot parameters t_0 .. t_{N-1}, t_0 = 0
-    """
+    '''
     n = len(points)
     knots = [0.0]
     for i in range(1, n):
@@ -131,7 +131,7 @@ def catmull_rom_knots(points):
 
 
 def catmull_rom_eval(points, knots, t):
-    """
+    '''
     Evaluate a centripetal Catmull-Rom curve at parameter t.
 
     Uses Barry-Goldman recursive form (three lerp levels).
@@ -144,7 +144,7 @@ def catmull_rom_eval(points, knots, t):
 
     Return
         list: [x, y, z] position on the curve
-    """
+    '''
     n = len(points)
     if n == 2:
         u = (t - knots[0]) / (knots[1] - knots[0]) if knots[1] > knots[0] else 0.0
@@ -190,7 +190,7 @@ def catmull_rom_eval(points, knots, t):
 # ARCLENGTH TABLE ======================================================
 
 def arclength_table(points):
-    """
+    '''
     Build a cumulative arclength table from a Catmull-Rom curve.
 
     Samples ARC_SAMPLES sub-points per span.
@@ -202,7 +202,7 @@ def arclength_table(points):
         (list, float): (cumulative_arclengths, total_length)
             cumulative_arclengths has (N-1) * ARC_SAMPLES + 1 entries,
             starting at 0 and ending at total_length.
-    """
+    '''
     knots = catmull_rom_knots(points)
     n = len(points)
     total = (n - 1) * ARC_SAMPLES
@@ -222,8 +222,8 @@ def arclength_table(points):
 
 
 def eval_at_arclength(points, knots, table, total, u):
-    """
-    Evaluate the Catmull-Rom curve at a normalised arclength u in [0, 1].
+    '''
+    Evaluate the Catmull-Rom curve at a normalized arclength u in [0, 1].
 
     Inverts the arclength table by binary search plus linear interpolation.
 
@@ -232,11 +232,11 @@ def eval_at_arclength(points, knots, table, total, u):
         knots (list): knot parameters from catmull_rom_knots
         table (list): cumulative arclengths from arclength_table
         total (float): total arclength from arclength_table
-        u (float): normalised arclength in [0, 1]
+        u (float): normalized arclength in [0, 1]
 
     Return
         list: [x, y, z] position on the curve
-    """
+    '''
     if total < EPS:
         return list(points[0])
     target = u * total
@@ -272,8 +272,8 @@ def eval_at_arclength(points, knots, table, total, u):
 # DISTRIBUTION ==========================================================
 
 def distribute(mode, n, param=None, invert=False, source=None):
-    """
-    Generate n normalised positions along [0, 1] using a spacing profile.
+    '''
+    Generate n normalized positions along [0, 1] using a spacing profile.
 
     Modes:
         uniform: u = t
@@ -290,11 +290,11 @@ def distribute(mode, n, param=None, invert=False, source=None):
         n (int): Number of positions to generate (n >= 2)
         param (float): Exponent k (power) or ratio r (ratio)
         invert (bool): Mirror the distribution (base <-> tip)
-        source (list of float): Normalised source positions for 'keep'
+        source (list of float): Normalized source positions for 'keep'
 
     Return
-        list: n normalised positions in [0, 1], strictly increasing
-    """
+        list: n normalized positions in [0, 1], strictly increasing
+    '''
     if n < 2:
         return [0.0, 1.0] if n == 1 else []
 
@@ -348,7 +348,7 @@ def distribute(mode, n, param=None, invert=False, source=None):
 # PCHIP (Fritsch-Carlson monotone cubic Hermite) ========================
 
 def pchip_tangents(x, y):
-    """
+    '''
     Fritsch-Carlson monotone tangents for a piecewise cubic Hermite
     interpolant.
 
@@ -358,7 +358,7 @@ def pchip_tangents(x, y):
 
     Return
         list: slopes at each knot
-    """
+    '''
     n = len(x)
     if n < 2:
         return [0.0]
@@ -391,7 +391,7 @@ def pchip_tangents(x, y):
 
 
 def pchip_eval(x, y, m, xq):
-    """
+    '''
     Evaluate a PCHIP interpolant at query points.
 
     Arguments
@@ -402,7 +402,7 @@ def pchip_eval(x, y, m, xq):
 
     Return
         list: interpolated values at xq
-    """
+    '''
     n = len(x)
     result = []
     for q in xq:
@@ -423,7 +423,7 @@ def pchip_eval(x, y, m, xq):
             result.append(y[i])
             continue
 
-        s = (q - x[i]) / h  # normalised in [0, 1]
+        s = (q - x[i]) / h  # normalized in [0, 1]
 
         # Hermite basis functions
         h00 = 2.0 * s ** 3 - 3.0 * s ** 2 + 1.0
@@ -439,7 +439,7 @@ def pchip_eval(x, y, m, xq):
 # SNAP TO EXISTING ======================================================
 
 def snap_to_source(u_list, s_hat, tol=SNAP_TOL):
-    """
+    '''
     For each target u_j, if it lands within tol of an existing s_hat value,
     return the source index so the caller writes the original position.
 
@@ -450,14 +450,14 @@ def snap_to_source(u_list, s_hat, tol=SNAP_TOL):
           same source (that would create a zero-length segment).
 
     Arguments
-        u_list (list of float): target normalised positions in [0, 1]
-        s_hat (list of float): source normalised positions in [0, 1]
+        u_list (list of float): target normalized positions in [0, 1]
+        s_hat (list of float): source normalized positions in [0, 1]
         tol (float): snap window
 
     Return
         list of int or None: source index for each target, or None for
             unsnapped positions
-    """
+    '''
     n = len(u_list)
     m = len(s_hat)
     if n == 0 or m == 0:
@@ -484,7 +484,7 @@ def snap_to_source(u_list, s_hat, tol=SNAP_TOL):
 # TOP-LEVEL ENTRY POINT =================================================
 
 def resample(source_points, n, mode, param=None, invert=False, snap=True):
-    """
+    '''
     Full resampling pipeline: shape reconstruction from source positions
     followed by redistribution.
 
@@ -502,7 +502,7 @@ def resample(source_points, n, mode, param=None, invert=False, snap=True):
     Return
         (list of [x, y, z], list of int or None): (target positions,
             snapped_indices)
-    """
+    '''
     N = len(source_points)
     # No short-circuit at n == N: re-spacing at an unchanged count is the
     # tool's main job. Keep is still exact there, because Catmull-Rom and

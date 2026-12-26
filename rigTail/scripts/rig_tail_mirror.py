@@ -102,8 +102,8 @@ logger = logger_setup(__name__)
 # Off drives every part's own axes raw, which mirrors on one axis only.
 MIRROR_SLIDERS = True
 
-# Stand the mirrored side's controls in a frame that poses the pair as
-# mirror images, rather than one facing its own joints. Off for a rig whose
+# Give the mirrored side's controls a frame that poses the pair as mirror
+# images, rather than one facing its own joints. Off for a rig whose
 # controls are keyed per side and must not change meaning.
 MIRROR_CONTROLS = True
 
@@ -115,13 +115,13 @@ MIRROR_TOLERANCE = 0.5
 NO_MIRROR = {'X': 1.0, 'Y': 1.0, 'Z': 1.0}
 
 # rigname -> the cosines _axis_cosines measures, for the current build.
-# Safe to hold because _axis_rows reads the captured REST matrix, so the
-# answer does not depend on when in the build it is asked. Worth holding
-# because every control and every effect asks for it separately, at two
-# Maya commands per joint per side.
+# Safe to keep because _axis_rows reads the captured rest matrix, so the
+# result doesn't depend on when in the build it is read. Worth keeping
+# because every control and every effect reads it separately, at two Maya
+# commands per joint per side.
 _COSINE_CACHE = {}
 
-# 'mirror' is the default because it mirrors all three ROTATIONS, and every
+# 'mirror' is the default because it mirrors all three rotations, and every
 # gizmo and dial in this rig but offset is posed by rotation.
 BEHAVIORS = ('mirror', 'symmetric', 'parallel')
 BEHAVIOR_DEFAULT = 'mirror'
@@ -129,10 +129,10 @@ BEHAVIOR_DEFAULT = 'mirror'
 
 def rotation_signs(rigname):
     '''
-    Per-axis sign that makes a ROTATION about each of this part's local
-    axes agree with MIRROR_BEHAVIOR against its L/R partner.
+    The sign for each axis that makes a rotation about this part's local
+    axes follow MIRROR_BEHAVIOR against its L/R partner.
 
-    Only the target side of a pair is signed, the side that is NOT
+    Only the target side of a pair is signed, the side that isn't
     rt_constants.MIRROR_SOURCE_SIDE. A center part, an unpaired part and
     the source side all come back unsigned.
 
@@ -146,27 +146,28 @@ def rotation_signs(rigname):
 
 
 def clear_sign_cache():
-    """
-    Drop every memoized axis measurement, so the next read re-measures the
-    skeleton.
+    '''
+    Drop every stored axis measurement, so the next read measures the
+    skeleton again.
 
-    Called at the start of each cleanup, alongside the control cache: the
-    cache must never outlive the skeleton it was measured from, and Setup
-    can re-orient a chain between two builds of one session.
-    """
+    Called at the start of each cleanup, with the control cache: the cache
+    must never outlive the skeleton it was measured from, and Setup can
+    re-orient a chain between two builds of one session.
+    '''
     _COSINE_CACHE.clear()
 
 
 def _axis_cosines(rigname):
-    """
+    '''
     Mean cos between each of this part's local axes and the reflection of
     its L/R partner's matching axis, over the whole chain.
 
-    Memoized per rig part for the current build; clear_sign_cache drops it.
+    Stored per rig part for the current build; clear_sign_cache drops it.
 
-    Every answer here is built on this measurement: -1 is a '-' axis in the
-    header's table, +1 a '+' one. It is averaged over the chain because one
-    joint can be off, such as a hand-tweaked tip or an un-oriented base.
+    Every result in this module comes from this measurement: -1 is a '-'
+    axis in the header's table, +1 a '+' one. It is averaged over the chain
+    because one joint can be off, such as a tip turned by hand or a base
+    that wasn't oriented.
 
     Arguments
         rigname (str): Name of rig component
@@ -174,7 +175,7 @@ def _axis_cosines(rigname):
     Return
         dict or None: {'X','Y','Z'} mean cosines, or None when this part
             has no partner to be measured against
-    """
+    '''
     if rigname in _COSINE_CACHE:
         cached = _COSINE_CACHE[rigname]
         return dict(cached) if cached else None
@@ -184,7 +185,7 @@ def _axis_cosines(rigname):
 
 
 def _measure_axis_cosines(rigname):
-    """
+    '''
     The measurement behind _axis_cosines, run once per part per build.
 
     Arguments
@@ -192,7 +193,7 @@ def _measure_axis_cosines(rigname):
 
     Return
         dict or None: as _axis_cosines
-    """
+    '''
     partner = rt_naming.mirror_partner(rigname)
     if not partner:
         return None
@@ -200,9 +201,9 @@ def _measure_axis_cosines(rigname):
     src = rt_constants.JOINTS_BN.get(partner) or []
     tgt = rt_constants.JOINTS_BN.get(rigname) or []
     if not src or not tgt:
-        # Reachable only for a partner never detected this session. Worth
-        # saying out loud: this side builds unsigned while the partner keeps
-        # whatever its own build gave it, so the pair stops matching.
+        # Only for a partner never detected this session. Worth a warning:
+        # this side builds unsigned while the partner keeps whatever its own
+        # build gave it, so the pair stops matching.
         logger.warning(f'{rigname}: Mirror: no BN chain for {partner}, '
                        'leaving the dials unsigned - run Setup so both '
                        'sides of the pair are detected')
@@ -233,13 +234,13 @@ def _measure_axis_cosines(rigname):
 
 
 def _signs(rigname, rotation):
-    """
+    '''
     The sign rule behind rotation_signs and translation_signs.
 
     One body for both, so that they agree on 'nothing to mirror'. An
-    unpaired part, a center part and the source side come back UNSIGNED for
+    unpaired part, a center part and the source side come back unsigned for
     a translation as well as for a rotation. That is why neither may be
-    derived by negating the other.
+    worked out by negating the other.
 
     Arguments
         rigname (str): Name of rig component
@@ -248,7 +249,7 @@ def _signs(rigname, rotation):
 
     Return
         dict: {'X': sign, 'Y': sign, 'Z': sign}, each +1.0 or -1.0
-    """
+    '''
     if not MIRROR_SLIDERS:
         return dict(NO_MIRROR)
     cosines = _axis_cosines(rigname)
@@ -257,7 +258,7 @@ def _signs(rigname, rotation):
     partner = rt_naming.mirror_partner(rigname)
 
     # 'mirror' and 'symmetric' both ask for mirror images and differ only
-    # in which axes manage it unaided; 'parallel' asks for the opposite
+    # in which axes mirror without a sign; 'parallel' asks for the opposite
     want_mirror = behavior() != 'parallel'
     signs = dict(NO_MIRROR)
     for axis, cos in cosines.items():
@@ -280,12 +281,12 @@ def _signs(rigname, rotation):
 
 def translation_signs(rigname):
     '''
-    Per-axis sign for a TRANSLATION along each of this part's local axes.
+    The sign for a translation along each of this part's local axes.
 
-    A rotation about a local axis mirrors when that axis points AGAINST
+    A rotation about a local axis mirrors when that axis points against
     the reflection of its partner's; a translation along one mirrors when
-    it points ALONG it. A dial that slides a joint asks for these and never
-    for rotation_signs negated. The two agree on a mirrored part and differ
+    it points along it. A dial that slides a joint uses these, never
+    rotation_signs negated. The two agree on a mirrored part and differ
     on every part that has nothing to mirror.
 
     Arguments
@@ -299,8 +300,8 @@ def translation_signs(rigname):
 
 def control_signs(rigname):
     '''
-    Signs for a behavior-mirrored CONTROL, or None when there is no such
-    frame to build.
+    Signs for a control mirrored by behavior, or None when there is no
+    such frame to build.
 
     A control is posed by dragging a gizmo, so its axes must point where
     its motion goes. The joints turn about sign_k * J_k, and so must the
@@ -339,10 +340,10 @@ def control_signs(rigname):
 def mirrored_matrix(node, signs):
     '''
     A node's world matrix with each axis scaled by its sign: the frame of a
-    behavior-mirrored control, over the joint it belongs to.
+    control mirrored by behavior, over the joint it belongs to.
 
-    Position is untouched. Returned as the flat 16 floats cmds.xform takes,
-    so the caller writes it ABSOLUTELY. A rebuild then gives the same frame
+    Position is unchanged. Returned as the flat 16 floats cmds.xform takes,
+    so the caller writes it as an absolute value. A rebuild then gives the same frame
     instead of flipping it back, and a nested control doesn't add its
     parents' flips to its own.
 
@@ -363,15 +364,15 @@ def mirrored_matrix(node, signs):
 
 def spline_up_vector():
     '''
-    World up vector the spline control rows roll toward, lying IN the
+    World up vector the spline control rows roll toward, lying in the
     symmetry plane.
 
     It is a world axis and not the basectrl's Z. That one comes from the
-    JOINTS, and the control frames would then depend on MIRROR_BEHAVIOR.
+    joints, and the control frames would then depend on MIRROR_BEHAVIOR.
 
     The plane's own normal is refused. With it the up is negated, and with
     the aim reversed as well, all three axes are. No translation would
-    mirror then, which is the worst answer for a control posed by dragging.
+    mirror then, which is the worst result for a control posed by dragging.
     flip_control_aim returns False in that case.
 
     Return
@@ -397,12 +398,12 @@ def spline_up_vector():
 
 def flip_control_aim(rigname):
     '''
-    Whether this part's spline controls should aim BACKWARDS up their row.
+    Whether this part's spline controls should aim backward up their row.
 
     With an in-plane up vector, both sides' aim and up mirror, and the
     negation falls on the roll axis. One of the two axes an animator drags
-    ACROSS the tail would then not mirror. Reversing the aim moves the
-    negation there, so BOTH axes that bend the curve mirror and only the
+    across the tail would then not mirror. Reversing the aim moves the
+    negation there, so both axes that bend the curve mirror and only the
     slide along the tail doesn't.
 
     The caller negates the constraint's aim vector. Turning the frame
@@ -441,9 +442,9 @@ def behavior():
     '''
     The mirror convention the dials should land on.
 
-    Same validation and fallback as rig_tail_setup's own reader, kept here
-    rather than imported: that one is private to the Setup phase, and
-    rig_tail_setup.py is an optional install the build cannot depend on.
+    It checks and falls back as rig_tail_setup's own reader does, and is
+    kept here rather than imported: that one is private to Setup, and
+    rig_tail_setup.py is an optional install the build can't depend on.
 
     Return
         str: 'mirror', 'symmetric' or 'parallel'
@@ -459,16 +460,16 @@ def behavior():
 
 def aim_reversed(rigname):
     '''
-    Whether this part's joints aim back UP their own chain.
+    Whether this part's joints aim back up their own chain.
 
-    Measured off the skeleton, not read from MIRROR_BEHAVIOR: the setting
+    Measured from the skeleton, not read from MIRROR_BEHAVIOR: the setting
     describes what the next Mirror Orient will do, and a config and a
     skeleton can disagree. Anything that takes the aim to run from parent
     to child has to ask. The spline IK's advanced twist gets a negative
     forward axis, and a slide along the aim reverses.
 
-    Only the mirrored side of a pair can answer True; the source side is
-    the authored one and is never reversed.
+    Only the mirrored side of a pair can return True; the source side is
+    the one the artist made, and is never reversed.
 
     Arguments
         rigname (str): Name of rig component
@@ -494,17 +495,17 @@ def aim_reversed(rigname):
 def _axis_rows(node):
     '''
     A node's three local axes (X/Y/Z) as unit world vectors, from its
-    stored REST pose when it has one.
+    stored rest pose when it has one.
 
-    Rest, not live, because this is called DURING the build.
+    Rest, not live, because this is called during the build.
     rig_tail_matrix zeroes every BN joint partway through and rebuilds the
     network under it, so a live world matrix could be from the middle of
     that. The rest matrix is captured at build start, before anything
     moves.
 
-    Normalized so the cosines are comparable between joints: a joint
-    carrying scale (the squash network drives BN scaleY/Z) would otherwise
-    weigh more than its neighbours.
+    Normalized so the cosines are comparable between joints: a joint with
+    scale (the squash network drives BN scaleY/Z) would otherwise weigh
+    more than its neighbors.
     '''
     m = None
     if cmds.attributeQuery(rt_rest.REST_ATTR, node=node, exists=True):
