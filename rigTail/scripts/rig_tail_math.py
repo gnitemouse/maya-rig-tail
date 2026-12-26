@@ -59,7 +59,7 @@ def linspace(start, stop, n):
     """
     Generate n evenly spaced values from start to stop (inclusive).
 
-    Arguments:
+    Arguments
         start (float): Start value
         stop (float): End value
         n (int): Number of values to generate
@@ -79,10 +79,10 @@ def cumulative_lengths(points):
     """
     Running distance along a chain of points, starting at 0.
 
-    Arguments:
+    Arguments
         points (list): List of [x, y, z] positions
 
-    Return:
+    Return
         list: Same length as points; entry i is the distance from points[0]
             to points[i] measured along the chain
     """
@@ -101,10 +101,10 @@ def length_fractions(points):
     evenly spaced in space, unlike joint INDEX, which bunches toward the tip
     on a tapered chain.
 
-    Arguments:
+    Arguments
         points (list): List of [x, y, z] positions
 
-    Return:
+    Return
         list: Fractions 0..1, or all zeros for a zero-length chain
     """
     lengths = cumulative_lengths(points)
@@ -118,11 +118,11 @@ def nearest_index(values, target):
     """
     Index of the entry in values closest to target.
 
-    Arguments:
+    Arguments
         values (list): Sorted or unsorted numbers
         target (float): Value to match
 
-    Return:
+    Return
         int: Index of the closest entry, or 0 for an empty list
     """
     if not values:
@@ -147,11 +147,11 @@ def greville_fractions(num, degree=3):
     increase, or falloff_rotation would give one control's rotation to two
     separate stretches of tail.
 
-    Arguments:
+    Arguments
         num (int): Number of CVs
         degree (int): Curve degree, clamped against num
 
-    Return:
+    Return
         list: num fractions from 0.0 at the base to 1.0 at the tip
     """
     if num < 1:
@@ -170,11 +170,11 @@ def clamp_degree(num, degree=3):
     """
     Curve degree for num CVs, clamped the way create_curve clamps it.
 
-    Arguments:
+    Arguments
         num (int): Number of CVs
         degree (int): Requested degree
 
-    Return:
+    Return
         int: Usable degree, at least 1
     """
     return max(1, min(degree, num - 1))
@@ -188,11 +188,11 @@ def clamped_uniform_knots(num, degree=3):
     Maya's own .knots data omits the outermost knot at each end; this
     returns the mathematical vector, which is what an evaluator needs.
 
-    Arguments:
+    Arguments
         num (int): Number of CVs
         degree (int): Curve degree (clamped against num)
 
-    Return:
+    Return
         list: num+degree+1 knot values, 0 .. num-degree
     """
     d = clamp_degree(num, degree)
@@ -210,11 +210,11 @@ def transform_vector(vec, matrix):
     pointMatrixMult in vectorMultiply mode does the same, so it undoes a
     value baked here with the inverse matrix.
 
-    Arguments:
+    Arguments
         vec (list): [x, y, z] displacement
         matrix (list): 16 floats, row-major, as cmds.getAttr returns
 
-    Return:
+    Return
         list: [x, y, z] transformed displacement
     """
     return [sum(vec[k] * matrix[k*4 + c] for k in range(3)) for c in range(3)]
@@ -228,10 +228,10 @@ def invert_matrix(matrix):
     inverse when the matrix is a pure rotation. The frames this is used on
     carry the rig's global scale as well.
 
-    Arguments:
+    Arguments
         matrix (list): 16 floats, row-major, as cmds.getAttr returns
 
-    Return:
+    Return
         list: 16 floats, row-major
     """
     inv = om.MMatrix(matrix).inverse()
@@ -245,12 +245,12 @@ def bspline_point(cvs, u, degree=3):
     Doesn't read the scene, so it gives the rest shape of the IK driver
     curve while the rig is posed.
 
-    Arguments:
+    Arguments
         cvs (list): CV positions, each an [x, y, z]
         u (float): Parameter, clamped into the curve's range
         degree (int): Curve degree (clamped against the CV count)
 
-    Return:
+    Return
         list: [x, y, z] point on the curve
     """
     n = len(cvs)
@@ -284,12 +284,12 @@ def bspline_arclength_table(cvs, degree=3, samples=0):
     For B-splines only. A curve that passes through its points needs another
     table.
 
-    Arguments:
+    Arguments
         cvs (list): CV positions, each an [x, y, z]
         degree (int): Curve degree (clamped against the CV count)
         samples (int): Sample count; 0 picks 8 per CV, floor 200
 
-    Return:
+    Return
         (list, list): (points, cumulative) - cumulative[i] is the arclength
             from the start to points[i], so cumulative[-1] is the total
     """
@@ -321,12 +321,12 @@ def bspline_at_arclength(points, cumulative, target):
 
     Clamps to the curve's end when target runs past it.
 
-    Arguments:
+    Arguments
         points (list): Sampled positions from bspline_arclength_table
         cumulative (list): Matching cumulative arclengths
         target (float): Arclength to find
 
-    Return:
+    Return
         list: [x, y, z] position on the curve
     """
     if target <= 0 or len(points) < 2:
@@ -344,11 +344,11 @@ def get_axis_orientation(nodes, secondary_axis=False):
     """
     Guess axis orientation for a list of objects based on pivot world positions.
 
-    Arguments:
+    Arguments
         nodes (list): List of objects
         secondary_axis (bool): If True, return secondary axis; else return up axis
 
-    Return:
+    Return
         str: '+x', '+y', or '+z' representing the axis
     """
     node_pos = []
@@ -393,11 +393,11 @@ def get_local_orientation(nodes, tol=1e-5):
     back to a default axis then, which would orient the whole rig part
     wrongly without an error.
 
-    Arguments:
+    Arguments
         nodes (list): List of objects (minimum 2)
         tol (float): Minimum distance for a node to count as offset
 
-    Return:
+    Return
         str: '+x', '+y', '+z', '-x', '-y', or '-z', or None if the chain
             direction cannot be determined
     """
@@ -449,10 +449,10 @@ def get_local_pos(node):
     """
     Get node's local (object-space) position.
 
-    Arguments:
+    Arguments
         node (str): Node name
 
-    Return:
+    Return
         list: [x, y, z] local position
     """
     return cmds.xform(node, q=1, os=1, t=1)
@@ -462,10 +462,10 @@ def get_world_pos(node):
     """
     Get node's world position.
 
-    Arguments:
+    Arguments
         node (str): Node name
 
-    Return:
+    Return
         list: [x, y, z] world position
     """
     return cmds.xform(node, q=1, ws=1, t=1)
@@ -475,11 +475,11 @@ def get_local_vec_to_worldspace(node, vec=om.MVector.kXaxisVector):
     """
     Transform a local axis vector to worldspace.
 
-    Arguments:
+    Arguments
         node (str): Node name
         vec (MVector): Local vector to transform (default X-axis)
 
-    Return:
+    Return
         MVector: Normalized worldspace vector
     """
     matrix = om.MGlobal.getSelectionListByName(node).getDagPath(0).inclusiveMatrix()
@@ -491,11 +491,11 @@ def get_local_vec(start_node, end_node):
     """
     Get normalized direction vector from start to end node.
 
-    Arguments:
+    Arguments
         start_node (str): Start node name
         end_node (str): End node name
 
-    Return:
+    Return
         MVector: Normalized direction vector
     """
     start = om.MVector(get_world_pos(start_node))
@@ -508,11 +508,11 @@ def get_vec_length(start_node, end_node):
     """
     Get distance between two nodes.
 
-    Arguments:
+    Arguments
         start_node (str): Start node name
         end_node (str): End node name
 
-    Return:
+    Return
         float: Distance between nodes
     """
     start = om.MVector(get_world_pos(start_node))
@@ -525,11 +525,11 @@ def axis_vector_colinearity(node, vec):
     """
     Find which local axis of a node is most aligned with a world vector.
 
-    Arguments:
+    Arguments
         node (str): Node name
         vec (tuple/list): World vector to compare
 
-    Return:
+    Return
         str: 'x', 'y', or 'z'
     """
     vec = om.MVector(vec)

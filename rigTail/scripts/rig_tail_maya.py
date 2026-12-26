@@ -237,7 +237,7 @@ def build_timer(name='build'):
     Steps inside a phase are timed with the module-level timed(), which
     finds this timer on its own and reports on a second line.
 
-    Arguments:
+    Arguments
         name (str): Label for the run, normally the entry point's name
 
     Yield:
@@ -270,7 +270,7 @@ def timed(label):
     the total, so 'per part' costs are visible as such. Labels are free
     text; the convention is '<phase>.<step>'.
 
-    Arguments:
+    Arguments
         label (str): Step name, e.g. 'cleanup.unbind'
     """
     timer = _ACTIVE_TIMER
@@ -316,7 +316,7 @@ class _PhaseTimer:
         timed() steps (they overlap the phases, and each other where a step
         wraps another, so they are listed rather than summed).
 
-        Arguments:
+        Arguments
             top (int): How many steps to list, slowest first
         """
         total = time.perf_counter() - self.start
@@ -360,7 +360,7 @@ def ensure_plugins(plugins=('matrixNodes',)):
     node with no attributes -- so required plugins must be loaded
     before any nodes are created.
 
-    Arguments:
+    Arguments
         plugins (tuple): Plugin names to load
     """
     for plugin in plugins:
@@ -378,10 +378,10 @@ def obj_exists(node):
     """
     Check if Maya object exists.
 
-    Arguments:
+    Arguments
         node (str): Node name
 
-    Return:
+    Return
         bool: True if object exists
     """
     return cmds.objExists(node)
@@ -465,7 +465,7 @@ def remove(node):
     """
     Delete Maya object safely, handling connected nodes.
 
-    Arguments:
+    Arguments
         node (str): Node to delete
     """
     if cmds.objExists(node):
@@ -488,10 +488,10 @@ def curveinfo_consumers(nodes):
     this leaves a curveInfo with no input, which then prints 'No valid NURBS
     curve' on every evaluation for the rest of the session.
 
-    Arguments:
+    Arguments
         nodes (list): Nodes about to be deleted
 
-    Return:
+    Return
         list: curveInfo nodes that would be orphaned
     """
     nodes = [n for n in nodes if n]
@@ -515,10 +515,10 @@ def remove_nodes(nodes):
     list is disconnected. Constraints are left out of that pass, as in
     remove().
 
-    Arguments:
+    Arguments
         nodes (list): Nodes to delete
 
-    Return:
+    Return
         int: nodes deleted
     """
     nodes = existing(nodes)
@@ -544,10 +544,10 @@ def existing(nodes):
     cmds.ls resolves a whole list at once where objExists asks per node, and
     teardown filters lists of hundreds at a time.
 
-    Arguments:
+    Arguments
         nodes (list): Node names, possibly with duplicates or None
 
-    Return:
+    Return
         list: the existing ones, deduped
     """
     nodes = [n for n in dict.fromkeys(nodes) if n]
@@ -564,7 +564,7 @@ def parent_to(node, parent, a=False, r=False):
     """
     Parent node to given parent. Check first if already parent.
 
-    Arguments:
+    Arguments
         node (str): Node to parent
         parent (str): Parent node
         a (bool): Absolute mode
@@ -583,11 +583,11 @@ def is_parent(node, parent):
     """
     Check if node is already a child of parent.
 
-    Arguments:
+    Arguments
         node (str): Child node
         parent (str): Parent node
 
-    Return:
+    Return
         bool: True if already parented
     """
     node_parent = cmds.listRelatives(node, p=True, typ='transform') or []
@@ -602,11 +602,11 @@ def get_constraint(node, typ=None):
     """
     Get constraints on a node.
 
-    Arguments:
+    Arguments
         node (str): Node to query
         typ (str): Specific constraint type or None for any
 
-    Return:
+    Return
         list: List of constraint names
     """
     constraint_types = ['parentConstraint', 'pointConstraint', 'orientConstraint',
@@ -624,7 +624,7 @@ def get_geometry_from_scene():
     """
     Collect ungrouped geometry from scene (top-level mesh transforms).
 
-    Return:
+    Return
         list: List of mesh transform names
     """
     geometry = []
@@ -639,10 +639,10 @@ def is_geometry(node):
     """
     Check if node is or contains mesh geometry.
 
-    Arguments:
+    Arguments
         node (str): Node to check
 
-    Return:
+    Return
         bool: True if node is mesh or transform with mesh shape
     """
     if cmds.objectType(node, i='mesh'):
@@ -662,12 +662,12 @@ def list_hierarchy(root, end=None, predicate=None):
     """
     Iterative traversal of transform hierarchy.
 
-    Arguments:
+    Arguments
         root (str): Starting transform
         end (str): Optional stop node
         predicate (callable): Optional filter function
 
-    Return:
+    Return
         list: List of transforms matching criteria
     """
     result = []
@@ -693,7 +693,7 @@ def disconnect_all(node, source=True, destination=True, attrs=None):
     """
     Disconnect all connections from/to a node.
 
-    Arguments:
+    Arguments
         node (str): Node to disconnect
         source (bool): Disconnect incoming connections
         destination (bool): Disconnect outgoing connections
@@ -740,13 +740,13 @@ def disconnect_nodes(nodes, source=True, destination=True, verified=False):
 
     Faster than a call per node, since listConnections takes a whole list.
 
-    Arguments:
+    Arguments
         nodes (list): Nodes to disconnect
         source (bool): Disconnect incoming connections
         destination (bool): Disconnect outgoing connections
         verified (bool): The caller already dropped missing nodes
 
-    Return:
+    Return
         int: connections broken
     """
     nodes = list(nodes) if verified else existing(nodes)
@@ -785,7 +785,7 @@ def ensure_connect(src, dst):
     source 'node.worldMatrix' however it was connected, so a name test
     misses 'node.worldMatrix[0]' and connectAttr then warns.
 
-    Arguments:
+    Arguments
         src (str): Source plug (node.attribute)
         dst (str): Destination plug (node.attribute)
     """
@@ -798,7 +798,7 @@ def break_connection(plug):
     """
     Break plug connection.
 
-    Arguments:
+    Arguments
         plug (str): Attribute plug to disconnect
     """
     # set_channel_flags rather than setAttr: this runs per plug from
@@ -839,7 +839,7 @@ def opm(node):
     When the local matrix is already identity, as on a new group, only the
     channels are unlocked, which is much faster.
 
-    Arguments:
+    Arguments
         node (str): Node to bake transforms
     """
     local_matrix = om.MMatrix(cmds.xform(node, q=1, m=1, os=1))
@@ -865,7 +865,7 @@ def reset_opm(node, unlock=True):
     """
     Reset offset parent matrix to identity.
 
-    Arguments:
+    Arguments
         node (str): Node to reset
         unlock (bool): If True, unlock and break connections
     """
@@ -889,7 +889,7 @@ def reset_transforms(node, unlock=True, local_matrix=None, locked=None):
 
     The caller may pass in what it already read, to save the queries.
 
-    Arguments:
+    Arguments
         node (str): Node to reset
         unlock (bool): If True, unlock and break connections
         local_matrix (MMatrix): The node's local matrix if the caller
@@ -957,7 +957,7 @@ def match_transform(source, target, pos=False, rot=False, scl=False, moc=False, 
     That is slow, so it is skipped when there are no children or when source
     matches target already, as the SDK groups do after a light teardown.
 
-    Arguments:
+    Arguments
         source (str): Source node to modify
         target (str): Target node to match
         pos (bool): Match position
@@ -1024,13 +1024,13 @@ def has_non_default_locked_attributes(node, attrcheck=None, locked=None):
     """
     Check whether node has locked non-default attributes.
 
-    Arguments:
+    Arguments
         node (str): Node to check
         attrcheck (list): Specific attributes to check
         locked (list): The node's locked attributes if the caller already
             queried them (opm does), to save the repeat query
 
-    Return:
+    Return
         bool: True if locked non-default attributes exist
     """
     attrvalid = ['translate', 'rotate', 'scale', 'shear', 'jointOrient']
@@ -1082,7 +1082,7 @@ def set_channel_flags(node, attrs, k=None, cb=None, l=None,
     is written before the one being set: setting either clears the other
     without recording it, and undo would not bring that one back.
 
-    Arguments:
+    Arguments
         node (str): Node whose plugs to flag
         attrs (list): Attribute names, compound or leaf. One the node does
             not have is skipped
@@ -1092,7 +1092,7 @@ def set_channel_flags(node, attrs, k=None, cb=None, l=None,
         compound (bool): Also flag the compound plug itself, not only its
             per-axis children
 
-    Return:
+    Return
         bool: False when the node's name does not resolve to one node
     """
     sel = om.MSelectionList()
@@ -1152,7 +1152,7 @@ def set_visibility(node, value, k=1, cb=1, l=0, keep_locked=False):
     A visibility that something other than keys drives is logged and left
     alone. Setting it would fail, or slip back at the next evaluation.
 
-    Arguments:
+    Arguments
         node (str): Node to set visibility
         value (int): Visibility value (0 or 1)
         k (int): Keyable flag
@@ -1180,7 +1180,7 @@ def set_transform_visibility(node, k=1, cb=1, l=0):
     """
     Set translate, rotate show/hide or lock attribute.
 
-    Arguments:
+    Arguments
         node (str): Node to modify
         k (int): Keyable flag
         cb (int): Channel box flag
@@ -1195,7 +1195,7 @@ def set_curve_visibility(curve, visibility=1):
     """
     Set curve visibility nonkeyable, attributes nonkeyable.
 
-    Arguments:
+    Arguments
         curve (str): Curve transform
         visibility (int): Visibility value
     """
@@ -1208,7 +1208,7 @@ def set_group_visibility(group, visibility=1):
     """
     Set group visibility nonkeyable, hide attributes.
 
-    Arguments:
+    Arguments
         group (str): Group transform
         visibility (int): Visibility value
     """
@@ -1229,7 +1229,7 @@ def set_joint_channels(joint, keyable, visibility=None):
     non-keyable, so they can be read yet not accidentally keyed in
     animation. keyable=True restores them to keyable.
 
-    Arguments:
+    Arguments
         joint (str): Joint transform.
         keyable (bool): Keyable state to apply.
         visibility (int|None): When not None, also set the joint's
@@ -1260,7 +1260,7 @@ def finalize_joint_channels(keyable, visibility=None, joint_dicts=None):
     visibility=1 and joint_dicts=[JOINTS_BN], so that the skeleton can be
     worked on.
 
-    Arguments:
+    Arguments
         keyable (bool): Keyable state to apply to every joint.
         visibility (int|None): When not None, force every joint's
             visibility to this value.
@@ -1297,7 +1297,7 @@ def set_joint_color(joint, color):
     itself. Locked or connected override plugs are skipped rather than
     erroring.
 
-    Arguments:
+    Arguments
         joint (str): Joint node.
         color (str|int): COLOR_OVERRIDE name, or a raw override index.
     """
@@ -1327,7 +1327,7 @@ def color_skeletons(bn_color=None, ik_color=None, fk_color=None):
     it working in a session started before those constants existed
     (rig_tail_constants is never reloaded).
 
-    Arguments:
+    Arguments
         bn_color/ik_color/fk_color (str|int|None): override the defaults.
 
     Return
@@ -1362,11 +1362,11 @@ def swap_shapes(target, source):
     Full DAG paths are used throughout, and an ambiguous target or source is
     an error, since short shape names clash easily.
 
-    Arguments:
+    Arguments
         target (str): Transform receiving the shapes
         source (str): Transform whose shapes are moved onto target
 
-    Return:
+    Return
         list: Full paths of the target's shapes after the swap
     """
     target_paths = cmds.ls(target, long=True, type='transform') or []
@@ -1439,13 +1439,13 @@ def create_node(node_type, name, **kwargs):
     shared. Shared nodes of a referenced rig load into the scene's ROOT
     namespace, so a second reference would use the first one's nodes.
 
-    Arguments:
+    Arguments
         node_type (str): Maya node type, either spelling of a renamed one
             (NODE_TYPE_ALIASES)
         name (str): Node name
         **kwargs: Passed to cmds.createNode, e.g. p= for a DAG parent
 
-    Return:
+    Return
         str or None: The new node, or None when the name was taken
     """
     if cmds.objExists(name):
@@ -1463,7 +1463,7 @@ def shared_node_names():
     a full teardown instead. Maya's own defaults are shared as well; callers
     filter by name.
 
-    Return:
+    Return
         list: Node names
     """
     names = []
@@ -1480,11 +1480,11 @@ def create_group(group, parent=None):
     """
     Create transform group.
 
-    Arguments:
+    Arguments
         group (str): Group name
         parent (str): Optional parent
 
-    Return:
+    Return
         str: Group name
     """
     if not cmds.objExists(group):
@@ -1501,14 +1501,14 @@ def create_condition(node, firstTerm=None, secondTerm=0, op=0):
     """
     Create condition node.
 
-    Arguments:
+    Arguments
         node (str): Condition node name
         firstTerm (str): FirstTerm input connection
         secondTerm (float): SecondTerm value
         op (int): Operation (0=equal, 1=not equal, 2=greater, 3=greater or equal,
                   4=less, 5=less or equal)
 
-    Return:
+    Return
         str: Condition node name
     """
     create_node('condition', node)
@@ -1527,14 +1527,14 @@ def create_condition_multi(driveattr, drivenattrs, node=None, secondTerm=0, op=0
     """
     Create condition node with On/Off values to multiple nodes.
 
-    Arguments:
+    Arguments
         driveattr (str): FirstTerm driver attribute
         drivenattrs (list): List of driven attributes
         node (str): Optional condition node name
         secondTerm (float): SecondTerm value for On state
         op (int): Operation
 
-    Return:
+    Return
         str: Condition node name
     """
     driveattr_nn = driveattr.replace('.', '_')
@@ -1564,10 +1564,10 @@ def get_num_cv(curve):
     """
     Get curve CV information.
 
-    Arguments:
+    Arguments
         curve (str): Curve name
 
-    Return:
+    Return
         tuple: (num_cv, spans, degree)
     """
     spans = cmds.getAttr(f"{curve}.spans")
@@ -1584,12 +1584,12 @@ def create_curveinfo(rigname, curve, typ=''):
     """
     Create curveInfo node for curve length measurement.
 
-    Arguments:
+    Arguments
         rigname (str): Rig component name
         curve (str): Curve name
         typ (str): Type prefix
 
-    Return:
+    Return
         str: CurveInfo node name
     """
     curveinfo = rt_naming.fstr(rigname, rt_constants.CURVEINFO, typ)
@@ -1614,7 +1614,7 @@ def sdk(driver, driven, dv, v):
     """
     Create a Set Driven Key entry.
 
-    Arguments:
+    Arguments
         driver (str): Attribute driving the SDK
         driven (str): Attribute controlled by the SDK
         dv (int): Driver value
@@ -1641,12 +1641,12 @@ def attribute_is_reusable(node, attr, pxy=None):
     2. Type. An attribute of another type, such as a float ikfk switch from
        a hand-built rig, can't become an enum.
 
-    Arguments:
+    Arguments
         node (str): Node name
         attr (str): Attribute long name (must exist on node)
         pxy (str): Proxy source plug, when the attribute should be a proxy
 
-    Return:
+    Return
         bool: True if addAttr -e can express the wanted definition
     """
     if pxy:
@@ -1671,11 +1671,11 @@ def attribute_is_proxy(node, attr):
     Read through the API because addAttr exposes usedAsProxy on create
     only, so there is no command-level query for it.
 
-    Arguments:
+    Arguments
         node (str): Node name
         attr (str): Attribute long name (must exist on node)
 
-    Return:
+    Return
         bool: True if the attribute is flagged as a proxy
     """
     sel = om.MSelectionList()
@@ -1700,7 +1700,7 @@ def edit_attribute(plug, dv=None, **kwargs):
     send the dial there. It is written through the API, and only when it
     differs. Undo leaves it at the new value.
 
-    Arguments:
+    Arguments
         plug (str): node.attribute
         dv (float|int|None): Default value, None to leave alone
         **kwargs: Other addAttr flags to edit, which undo restores
@@ -1729,11 +1729,11 @@ def set_attr_value(plug, value):
     and left alone. Maya would take a value on a driven key or an animation
     layer, and drop it at the next evaluation.
 
-    Arguments:
+    Arguments
         plug (str): node.attribute
         value: Value to set
 
-    Return:
+    Return
         bool: True if the value was set
     """
     if not cmds.objExists(plug):
@@ -1756,11 +1756,11 @@ def remove_attribute(node, attr):
 
     Static attributes are never touched.
 
-    Arguments:
+    Arguments
         node (str): Node name
         attr (str): Attribute long name
 
-    Return:
+    Return
         bool: True if the attribute was deleted
     """
     plug = f'{node}.{attr}'
@@ -1783,7 +1783,7 @@ def add_attribute_enum(plug, ln, nn, en=None, dv=0, pxy=None):
     An attribute that already exists is updated in place where possible, and
     otherwise deleted and made again (see attribute_is_reusable).
 
-    Arguments:
+    Arguments
         plug (str): Node plug (e.g., control.attribute)
         ln (str): Attribute long name
         nn (str): Attribute nice name
@@ -1858,12 +1858,12 @@ def ensure_attr(node, ln, **kwargs):
     Add a dynamic attribute unless the node has it already, and declare it
     to the build's channel-box layout (see rig_tail_layout) either way.
 
-    Arguments:
+    Arguments
         node (str): Node name
         ln (str): Attribute long name
         **kwargs: addAttr flags for a new attribute
 
-    Return:
+    Return
         bool: True if the attribute was added
     """
     added = not cmds.attributeQuery(ln, n=node, ex=1)
@@ -1883,12 +1883,12 @@ def geometry_matches_rigname(rigname, geo, warn=False):
     a warning that it does not follow the naming convention. Names of
     other parts never match ('R_tail_geo' does not belong to 'tail').
 
-    Arguments:
+    Arguments
         rigname (str): Rig component name
         geo (str): Geometry transform name
         warn (bool): Warn when the name lacks a geo/mesh term
 
-    Return:
+    Return
         bool: True if geo belongs to the rig part
     '''
     if rt_naming.name_contains_rigname_terms(rigname, geo,
@@ -1916,7 +1916,7 @@ def bind_geometry(rigname):
 
     Does nothing when no geometry matches, or with BIND_GEOMETRY off.
 
-    Arguments:
+    Arguments
         rigname (str): Rig component name
     '''
     if not bind_enabled():
@@ -1960,10 +1960,10 @@ def geometry_transforms(root=None):
     their transform with the visible shape, so the result is deduped
     through dict.fromkeys, which preserves scene order.
 
-    Arguments:
+    Arguments
         root (str): Subtree to search, defaulting to the rig geometry group.
 
-    Return:
+    Return
         list: full paths of mesh transforms (empty when there is no root).
     '''
     group = root or rt_naming.fstr('', rt_constants.GEOMETRY_GRP)
@@ -1989,10 +1989,10 @@ def find_geometry_for_rigname(rigname):
     '<rigname>_NN'). Full DAG paths, since descendant short names are
     frequently ambiguous under a geometry group.
 
-    Arguments:
+    Arguments
         rigname (str): Rig component name.
 
-    Return:
+    Return
         list: full paths of matching geometry transforms (empty if none).
     '''
     return [g for g in geometry_transforms()
@@ -2010,10 +2010,10 @@ def report_missing_geometry(rignames):
     so its mesh can be renamed. No-op when there is no geometry group
     (nothing to bind against).
 
-    Arguments:
+    Arguments
         rignames (list): Rig parts to check.
 
-    Return:
+    Return
         list: rignames with no matching geometry.
     '''
     if not cmds.objExists(rt_naming.fstr('', rt_constants.GEOMETRY_GRP)):
@@ -2043,11 +2043,11 @@ def unbind_geometry(rigname, force=False):
         Setup does. The build's bind_geometry uses the cluster again.
       - BIND_GEOMETRY off: nothing would bind it again afterwards.
 
-    Arguments:
+    Arguments
         rigname (str): Rig component name
         force (bool): Unbind regardless of either setting
 
-    Return:
+    Return
         list: geometry deliberately left bound (empty when everything was
         unbound).
     '''
@@ -2087,7 +2087,7 @@ def _delete_orphan_bindposes(poses):
     Called after unbinding. Maya creates a bindPose per bind and never
     removes it, so rebuilds accumulate one orphan per rebind.
 
-    Arguments:
+    Arguments
         poses (list): Candidate dagPose node names
     '''
     for pose in poses:
@@ -2105,7 +2105,7 @@ def bind_enabled():
     '''
     Whether the build may bind (and unbind) geometry.
 
-    Return:
+    Return
         bool: rt_constants.BIND_GEOMETRY
     '''
     return bool(rt_constants.BIND_GEOMETRY)
@@ -2118,7 +2118,7 @@ def keep_weights():
     Only consulted when bind_enabled() is on: unbinding with no rebind to
     follow never happens.
 
-    Return:
+    Return
         bool: rt_constants.KEEP_WEIGHTS
     '''
     return bool(rt_constants.KEEP_WEIGHTS)
@@ -2128,10 +2128,10 @@ def find_skincluster(node):
     '''
     First skinCluster in a node's history.
 
-    Arguments:
+    Arguments
         node (str): Geometry transform or shape
 
-    Return:
+    Return
         str or None: skinCluster node name.
     '''
     if not cmds.objExists(node):
@@ -2153,10 +2153,10 @@ def skin_influence_indices(skincluster):
     removed has gaps in them. bindPreMatrix[i] has to be found through the
     matrix connections, never by counting the influence list.
 
-    Arguments:
+    Arguments
         skincluster (str): skinCluster node
 
-    Return:
+    Return
         dict: {short joint name: logical index}
     '''
     conns = cmds.listConnections(f'{skincluster}.matrix', s=True, d=False,
@@ -2180,11 +2180,11 @@ def add_missing_influences(skincluster, joints):
     Every existing weight stays as painted, and the new joints do nothing
     until they are painted in.
 
-    Arguments:
+    Arguments
         skincluster (str): skinCluster node
         joints (list): Joints that should influence the mesh
 
-    Return:
+    Return
         list: joints actually added
     '''
     existing = {_leaf(i) for i in
@@ -2223,10 +2223,10 @@ def joints_missing_from_skin(rigname):
     JOINTS_BN must be populated (detect_joints_bn) for this to see
     anything.
 
-    Arguments:
+    Arguments
         rigname (str): Rig component name
 
-    Return:
+    Return
         list: (mesh short name, [joint short names]) per affected mesh
     '''
     joints = rt_constants.JOINTS_BN.get(rigname) or []
@@ -2253,10 +2253,10 @@ def _chain_influence_joints(rigname):
     but Setup re-orients it too and it is frequently an influence, so a
     re-baseline that skipped it would leave the mesh's tip behind.
 
-    Arguments:
+    Arguments
         rigname (str): Rig component name
 
-    Return:
+    Return
         list: joints to re-baseline
     '''
     joints = list(rt_constants.JOINTS_BN.get(rigname) or [])
@@ -2282,11 +2282,11 @@ def _rest_drift(bind_pre, joint):
     time, so bindPreMatrix * worldMatrix is the identity while the joint
     sits where it was bound; its translation is the drift.
 
-    Arguments:
+    Arguments
         bind_pre (list): Stored bindPreMatrix (16 floats)
         joint (str): Influence joint
 
-    Return:
+    Return
         tuple: (position drift in scene units, max rotation-term delta)
     '''
     delta = om.MMatrix(bind_pre) * om.MMatrix(
@@ -2306,10 +2306,10 @@ def skinclusters_for_joints(joints):
     to re-baseline that one too, or the mesh would be deformed when the
     joints move.
 
-    Arguments:
+    Arguments
         joints (list): Joints to trace.
 
-    Return:
+    Return
         list: skinCluster nodes, in the order first met.
     '''
     found = []
@@ -2336,12 +2336,12 @@ def rebaseline_skin(rigname, tolerance=None):
     move and are left alone. Joints still within tolerance are skipped, so
     a run that changed nothing writes nothing.
 
-    Arguments:
+    Arguments
         rigname (str): Rig component name
         tolerance (float): Position drift treated as unchanged. Defaults
             to rt_constants.JOINT_POS_TOLERANCE.
 
-    Return:
+    Return
         int: influences re-baselined
     '''
     joints = _chain_influence_joints(rigname)
@@ -2395,7 +2395,7 @@ def _reset_bindpose(skincluster, joints):
     Only the joints that are in the pose are passed on. For any other joint
     Maya prints 'Joint X is not in the pose', which can't be caught.
 
-    Arguments:
+    Arguments
         skincluster (str): skinCluster node
         joints (list): Joints that moved
     '''
@@ -2432,13 +2432,13 @@ def bind_skincluster(joints, node, name, preserve=False):
     IK/FK driver curves are rig-owned, rebuilt with the rig, and must be
     bound to exactly their own joints.
 
-    Arguments:
+    Arguments
         joints (list): List of joints
         node (str): Object to bind
         name (str): Name for skinCluster
         preserve (bool): Keep an existing cluster with other influences
 
-    Return:
+    Return
         str: skinCluster node name
     '''
     if not cmds.objExists(node):
@@ -2489,7 +2489,7 @@ def unbind_skincluster(node, delete_history=True):
     '''
     Unbind skinClusters on given node and optionally delete history.
 
-    Arguments:
+    Arguments
         node (str): Object to unbind
         delete_history (bool): Delete history after unbind
     '''

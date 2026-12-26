@@ -455,7 +455,7 @@ def build_loop(rigname, basectrl):
     Create the one expression node that outputs loop_time in seconds,
     from time1.outTime.
 
-    Returns:
+    Return
         str: Output attr plug for loop time (e.g.'node.loop_time')
     '''
     logger.trace(f'{rigname}: Loop System (Modulo Time)')
@@ -507,7 +507,7 @@ def build_wave(rigname, basectrl, joints, loop_time=None, signs=None):
     step_curve and wrapped_time_expression, which is the one expression in
     this graph.
 
-    Arguments:
+    Arguments
         rigname (str): Name of rig component
         basectrl (str): Base control with wave attributes
         joints (list): List of BN joints (joint 00 will be skipped in matrix network)
@@ -680,7 +680,7 @@ def build_curl(rigname, basectrl, joints, signs=None):
     divisor cannot be zero. The clamp is one node per joint, with the three
     axes on its R/G/B channels.
 
-    Arguments:
+    Arguments
         rigname (str): Name of rig component
         basectrl (str): Base control with curl attributes
         joints (list): List of BN joints (joint 00 will be skipped)
@@ -800,7 +800,7 @@ def build_noise(rigname, basectrl, joints, loop_time=None, signs=None):
     into the code as literals. The harmonic rates depend only on time, so
     they are computed once at the top.
 
-    Arguments:
+    Arguments
         rigname (str): Name of rig component
         basectrl (str): Base control with noise attributes
         joints (list): List of BN joints (joint 00 will be skipped)

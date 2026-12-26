@@ -93,10 +93,10 @@ def _template_code(template):
     """
     Compiled f-string expression for a naming template.
 
-    Arguments:
+    Arguments
         template (str): Naming template with placeholders
 
-    Return:
+    Return
         code: Compiled 'eval' code object for the template
     """
     code = _TEMPLATE_CODE.get(template)
@@ -111,7 +111,7 @@ def fstr(rigname, template, TYPE='', NN='', nn='', TAG=''):
     """
     Evaluate fstring template for naming convention.
 
-    Arguments:
+    Arguments
         rigname (str): Name of rig component
         template (str): Naming template with placeholders
         TYPE (str): Type prefix (FK, IK, BN, FX)
@@ -119,7 +119,7 @@ def fstr(rigname, template, TYPE='', NN='', nn='', TAG=''):
         nn (int/str): Secondary index number
         TAG (str): Additional tag suffix
 
-    Return:
+    Return
         str: Evaluated name following naming convention
     """
     DFORMAT = rt_constants.DFORMAT
@@ -164,7 +164,7 @@ def get_rigname(node, template, lenient=False):
         template = '{TYPE}{rigname}_{NN:02d}{JNT}'
         get_rigname(jnt, template) = 'L_tail3'
 
-    Arguments:
+    Arguments
         node (str): Node name or DAG path to extract rigname from
         template (str): Naming template with {rigname} placeholder
         lenient (bool): Also accept a name that is the convention with its
@@ -178,7 +178,7 @@ def get_rigname(node, template, lenient=False):
         such as 'BN_L_leg_jnt' reads as rig part 'L_leg'. See
         compile_template_to_regex.
 
-    Return:
+    Return
         str or None: Extracted rigname, or None if not found
     """
     if '{rigname}' not in template:
@@ -202,10 +202,10 @@ def part_owner(rignames):
     'tail' and 'C_tail' given, 'FK_C_tail_00_sdk' is C_tail's. Pass every
     part the scene may hold, or a shorter name claims a longer one's nodes.
 
-    Arguments:
+    Arguments
         rignames (iterable): Rig part names
 
-    Return:
+    Return
         callable: owner(node) -> rig part name, or None
     """
     tokens = [(p, re.compile(rf'(?<![A-Za-z0-9]){re.escape(p)}(?![A-Za-z0-9])'))
@@ -230,7 +230,7 @@ def compile_template_to_regex(template, lenient=False):
     {rigname} is non-greedy, so 'BN_L_tail3_00_jnt' still reads as 'L_tail3'
     index 00, never 'L_tail3_00'.
 
-    Arguments:
+    Arguments
         template (str): Naming template with placeholders
         lenient (bool): Make the type-label placeholders (JNT, GRP, CTRL -
             anything resolving to a plain rt_constants string) optional,
@@ -241,7 +241,7 @@ def compile_template_to_regex(template, lenient=False):
             REQUIRED, so a hand-named 'tentacle_bone_01' still does not
             match.
 
-    Return:
+    Return
         re.Pattern: Compiled regex pattern
     """
     # Break into tokens: {placeholder} or literal text
@@ -311,10 +311,10 @@ def _relax_indices(parts):
     it does in _relax_labels: with '{TYPE}_{rigname}_{NN}_{JNT}', making
     only the '{NN}' optional leaves 'BN_L_leg_jnt' one '_' short.
 
-    Arguments:
+    Arguments
         parts (list): (kind, pattern) pairs from compile_template_to_regex
 
-    Return:
+    Return
         list: the same pairs with 'index' entries relaxed
     """
     return _relax(parts, 'index')
@@ -329,10 +329,10 @@ def _relax_labels(parts):
     '{TYPE}_{rigname}_{NN}_{JNT}', making only the '{JNT}' optional leaves a
     dangling '_' that 'BN_C_fintail_1' still fails to supply.
 
-    Arguments:
+    Arguments
         parts (list): (kind, pattern) pairs from compile_template_to_regex
 
-    Return:
+    Return
         list: the same pairs with 'label' entries relaxed
     """
     return _relax(parts, 'label')
@@ -343,11 +343,11 @@ def _relax(parts, want):
     Make every part of one kind optional, together with the separator that
     precedes it.
 
-    Arguments:
+    Arguments
         parts (list): (kind, pattern) pairs from compile_template_to_regex
         want (str): the kind to relax ('label' or 'index')
 
-    Return:
+    Return
         list: the same pairs with entries of that kind relaxed
     """
     out = []
@@ -370,10 +370,10 @@ def parse_placeholder(raw):
     """
     Parse placeholder content from template.
 
-    Arguments:
+    Arguments
         raw (str): Content inside { ... }
 
-    Return:
+    Return
         tuple: (leading_literal, name, trailing_literal)
     """
     # Strip formatting, e.g. NN_:02d → NN_
@@ -405,12 +405,12 @@ def get_index_from_name(node, first=False, underscore=True):
     A DAG path is reduced to its leaf first, so a joint without an index
     doesn't get one from a parent's name.
 
-    Arguments:
+    Arguments
         node (str): Node name or DAG path
         first (bool): If True, return first valid index; else return last
         underscore (bool): If True, index must be preceded by whitespace/underscore/dash
 
-    Return:
+    Return
         int or str or None: Index number, 'ee' for end effector, or None if not found
 
     Examples:
@@ -451,7 +451,7 @@ def replace_index_in_name(node, index, underscore=True):
     get_index_from_name's default. An existing 'ee' token is not an index
     and is never touched, so an end joint keeps its marker.
 
-    Arguments:
+    Arguments
         node (str): Node name or DAG path
         index (int or 'ee'): New index, formatted with rt_constants.DFORMAT.
             Pass 'ee' to write the end-joint marker in the index's place,
@@ -460,7 +460,7 @@ def replace_index_in_name(node, index, underscore=True):
         underscore (bool): If True, index must be preceded by
             whitespace/underscore/dash
 
-    Return:
+    Return
         str: The leaf name with its index rewritten, unchanged when it has
         no numeric index token to rewrite
 
@@ -491,10 +491,10 @@ def strip_group_suffix(name):
     name, e.g. 'tail_root_grp' -> 'tail_root'. Names that do not end
     with the group label are returned unchanged (whitespace-stripped).
 
-    Arguments:
+    Arguments
         name (str): Name to strip
 
-    Return:
+    Return
         str: Name without the trailing group label
     """
     name = name.strip()
@@ -510,11 +510,11 @@ def titlecase(text, underscore=True):
     """
     Convert text to title case.
 
-    Arguments:
+    Arguments
         text (str): Text to convert
         underscore (bool): If True, split on underscores; else split on whitespace
 
-    Return:
+    Return
         str: Title-cased text with spaces
     """
     if underscore:
@@ -538,10 +538,10 @@ def find_mirror_pairs(rigparts):
     Here and not in rig_tail_setup because the build needs it too
     (rig_tail_mirror), and an install can leave out rig_tail_setup.py.
 
-    Arguments:
+    Arguments
         rigparts (list): RIGPARTS names.
 
-    Return:
+    Return
         tuple: (pairs, paired_names).
             pairs (list): [(source_rigname, target_rigname), ...].
             paired_names (set): every rigname that belongs to a pair.
@@ -574,11 +574,11 @@ def mirror_partner(rigname, rigparts=None):
     source alone. A center part, an unpaired part and the source side all
     return None.
 
-    Arguments:
+    Arguments
         rigname (str): Name of rig component
         rigparts (list): Roster to pair over; None reads rt_constants.RIGPARTS
 
-    Return:
+    Return
         str or None: the source-side partner, or None
     """
     parts = rt_constants.RIGPARTS if rigparts is None else rigparts
@@ -594,11 +594,11 @@ def name_matches_rigname(rigname, name):
     numeric index tokens: rigname 'tail' matches 'tail', 'tail_01',
     but not 'R_tail', 'tail_geo', or 'detail'.
 
-    Arguments:
+    Arguments
         rigname (str): Rigname to match
         name (str): Name to check (a DAG path is reduced to its leaf)
 
-    Return:
+    Return
         bool: True if name matches
     """
     sep = r'[_\-\s]+'
@@ -618,12 +618,12 @@ def name_contains_rigname_terms(rigname, name, terms=r'mesh|geo|geometry'):
     'tail_geo', 'tail_01_geo', or 'geo_tail', but not 'R_tail_geo'
     (that mesh belongs to rig part 'R_tail').
 
-    Arguments:
+    Arguments
         rigname (str): Rigname to match
         name (str): Name to check (a DAG path is reduced to its leaf)
         terms (str): Regex pattern of terms to match
 
-    Return:
+    Return
         bool: True if name matches pattern
     """
     # Valid separators: underscore, dash, space
@@ -643,7 +643,7 @@ def rename_shapes(node, typ='ctrl', prefix='', suffix='Shape'):
     """
     Rename shape nodes to match their transform.
 
-    Arguments:
+    Arguments
         node (str): Transform node name
         typ (str): Type suffix in name (e.g., 'ctrl', 'crv')
         prefix (str): Optional prefix for shape name

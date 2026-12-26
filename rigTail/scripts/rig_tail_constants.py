@@ -426,7 +426,7 @@ def ikfk_default_index():
     update_ikfk_modes makes it the default of IKFK_SWITCH, which the
     per-tail switches on the cog are made from.
 
-    Return:
+    Return
         int: index into IKFK_MODES (0 when the list is empty).
     '''
     idx = ikfk_fk_mode_index()
@@ -450,7 +450,7 @@ def update_ikfk_modes(fk, ik):
     The default mode depends on the build options (ikfk_default_index), so
     it is set here and not read from the config.
 
-    Return:
+    Return
         bool: True if IKFK_MODES changed
     '''
     global IKFK_MODES, IKFK_SWITCH

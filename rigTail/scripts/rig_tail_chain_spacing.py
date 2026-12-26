@@ -116,10 +116,10 @@ def catmull_rom_knots(points):
     """
     Knot parameters for a centripetal Catmull-Rom curve.
 
-    Arguments:
+    Arguments
         points (list of [x, y, z]): N input positions, N >= 2
 
-    Return:
+    Return
         list: knot parameters t_0 .. t_{N-1}, t_0 = 0
     """
     n = len(points)
@@ -137,12 +137,12 @@ def catmull_rom_eval(points, knots, t):
     Uses Barry-Goldman recursive form (three lerp levels).
     N == 2 falls back to straight-line lerp.
 
-    Arguments:
+    Arguments
         points (list of [x, y, z]): N input positions
         knots (list): knot parameters from catmull_rom_knots
         t (float): parameter to evaluate at
 
-    Return:
+    Return
         list: [x, y, z] position on the curve
     """
     n = len(points)
@@ -195,10 +195,10 @@ def arclength_table(points):
 
     Samples ARC_SAMPLES sub-points per span.
 
-    Arguments:
+    Arguments
         points (list of [x, y, z]): N input positions
 
-    Return:
+    Return
         (list, float): (cumulative_arclengths, total_length)
             cumulative_arclengths has (N-1) * ARC_SAMPLES + 1 entries,
             starting at 0 and ending at total_length.
@@ -227,14 +227,14 @@ def eval_at_arclength(points, knots, table, total, u):
 
     Inverts the arclength table by binary search plus linear interpolation.
 
-    Arguments:
+    Arguments
         points (list of [x, y, z]): N input positions
         knots (list): knot parameters from catmull_rom_knots
         table (list): cumulative arclengths from arclength_table
         total (float): total arclength from arclength_table
         u (float): normalised arclength in [0, 1]
 
-    Return:
+    Return
         list: [x, y, z] position on the curve
     """
     if total < EPS:
@@ -285,14 +285,14 @@ def distribute(mode, n, param=None, invert=False, source=None):
     above 1 and r below 1 strengthen it. Invert swaps the direction for
     every mode, Keep included.
 
-    Arguments:
+    Arguments
         mode (str): 'uniform', 'power', 'ratio', or 'keep'
         n (int): Number of positions to generate (n >= 2)
         param (float): Exponent k (power) or ratio r (ratio)
         invert (bool): Mirror the distribution (base <-> tip)
         source (list of float): Normalised source positions for 'keep'
 
-    Return:
+    Return
         list: n normalised positions in [0, 1], strictly increasing
     """
     if n < 2:
@@ -352,11 +352,11 @@ def pchip_tangents(x, y):
     Fritsch-Carlson monotone tangents for a piecewise cubic Hermite
     interpolant.
 
-    Arguments:
+    Arguments
         x (list): strictly increasing knot positions
         y (list): values at knots
 
-    Return:
+    Return
         list: slopes at each knot
     """
     n = len(x)
@@ -394,13 +394,13 @@ def pchip_eval(x, y, m, xq):
     """
     Evaluate a PCHIP interpolant at query points.
 
-    Arguments:
+    Arguments
         x (list): knot positions (strictly increasing)
         y (list): values at knots
         m (list): slopes at knots (from pchip_tangents)
         xq (list): query positions
 
-    Return:
+    Return
         list: interpolated values at xq
     """
     n = len(x)
@@ -449,12 +449,12 @@ def snap_to_source(u_list, s_hat, tol=SNAP_TOL):
         - Indices must strictly increase; never let two targets claim the
           same source (that would create a zero-length segment).
 
-    Arguments:
+    Arguments
         u_list (list of float): target normalised positions in [0, 1]
         s_hat (list of float): source normalised positions in [0, 1]
         tol (float): snap window
 
-    Return:
+    Return
         list of int or None: source index for each target, or None for
             unsnapped positions
     """
@@ -491,7 +491,7 @@ def resample(source_points, n, mode, param=None, invert=False, snap=True):
     Pipeline: knots -> arclength table -> source s_hat -> distribute ->
     snap_to_source -> eval_at_arclength for unsnapped.
 
-    Arguments:
+    Arguments
         source_points (list of [x, y, z]): N source joint positions
         n (int): target joint count (n >= 2)
         mode (str): spacing mode ('uniform', 'power', 'ratio', 'keep')
@@ -499,7 +499,7 @@ def resample(source_points, n, mode, param=None, invert=False, snap=True):
         invert (bool): invert the distribution
         snap (bool): enable snap-to-existing
 
-    Return:
+    Return
         (list of [x, y, z], list of int or None): (target positions,
             snapped_indices)
     """

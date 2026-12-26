@@ -87,10 +87,10 @@ def logger_setup(name=__name__):
     """
     Get this module's logger.
 
-    Arguments:
+    Arguments
         name (str): Module name, normally __name__
 
-    Return:
+    Return
         logging.Logger: Child of the shared 'rig_tail' logger
     """
     _configure_root()
@@ -101,12 +101,12 @@ def set_level(level, module=None):
     """
     Set logging verbosity.
 
-    Arguments:
+    Arguments
         level (int): logging.WARNING / INFO / DEBUG, or TRACE
         module (str): Single module to change (e.g. 'rig_tail_fk'), or
             None for every Rig Tail module
 
-    Return:
+    Return
         logging.Logger: The logger whose level was set
     """
     logger = logging.getLogger(f'{ROOT}.{module}' if module else ROOT)
@@ -133,11 +133,11 @@ def abort_build(logger, message):
     merely incomplete. Everything recoverable should log and return
     instead, leaving the caller to decide.
 
-    Arguments:
+    Arguments
         logger (logging.Logger): Reporting module's logger
         message (str): What went wrong, naming the rig part or node
 
-    Raises:
+    Raises
         RigTailBuildError: Always
     """
     logger.error(message)

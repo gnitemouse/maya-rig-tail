@@ -1421,7 +1421,7 @@ def run_scene(chain=DEFAULT_CHAIN):
     next one runs, but joints a shrink deleted return as new nodes and
     orientations are not restored - reload before building for real.
 
-    Arguments:
+    Arguments
         chain (str): rig part name, or the name of any joint in the chain.
     """
     print("\n*** run_scene MUTATES the skeleton. Reload before building. ***")

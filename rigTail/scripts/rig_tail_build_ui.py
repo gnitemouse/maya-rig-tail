@@ -965,10 +965,10 @@ class RigTailUI(QtWidgets.QDialog):
         cached JOINTS_BN is empty in a fresh session. If the check fails, the
         build goes ahead, and its own log warning covers the case.
 
-        Arguments:
+        Arguments
             parts (list): Rig parts this build will act on
 
-        Return:
+        Return
             bool: True to go ahead with the build
         '''
         import rig_tail_maya as rt_maya

@@ -96,7 +96,7 @@ def active_parts():
     Falls back to the full RIGPARTS list on a session started before
     active_rigparts existed, since rig_tail_constants is never reloaded.
 
-    Return:
+    Return
         list: included rig part names, in RIGPARTS order
     """
     getter = rt_constants.active_rigparts
@@ -107,7 +107,7 @@ def excluded_parts():
     """
     Rig parts held back from the build, in RIGPARTS order.
 
-    Return:
+    Return
         list: excluded rig part names
     """
     active = set(active_parts())
@@ -123,7 +123,7 @@ def include_parts(rignames):
     rig_tail_multiple does not call this, since the exclusion is the user's
     choice there.
 
-    Arguments:
+    Arguments
         rignames (list): Rig part names to include
     """
     excluded = rt_constants.RIGPARTS_EXCLUDE or []
@@ -142,7 +142,7 @@ def scene_order():
     channel box lists them. A part taken off RIGPARTS keeps its switch while
     its rig stands, so this remembers where it was.
 
-    Return:
+    Return
         list: rig part names; [] without a cog
     """
     import rig_tail_naming as rt_naming
@@ -183,7 +183,7 @@ def built_parts():
     build gives it. The name alone is not enough: an autorigger's control can
     be named like a base control.
 
-    Return:
+    Return
         list: the listed parts in RIGPARTS order, then the rest by name
     """
     import rig_tail_meta as rt_meta
@@ -209,7 +209,7 @@ def standing_parts():
     built part RIGPARTS does not list. Nothing scene-wide in a build may
     take what belongs to them.
 
-    Return:
+    Return
         list: rig part names
     """
     return excluded_parts() + [p for p in built_parts()
@@ -224,13 +224,13 @@ def place_index(roster, name, anchor=None, scene=None):
     removed and added again goes back to its slot); otherwise right after
     anchor (a mirror target after its source); otherwise at the end.
 
-    Arguments:
+    Arguments
         roster (list): Rig part names in order; name not among them
         name (str): The part joining
         anchor (str): Part to follow when the scene does not place it
         scene (list): scene_order(), when the caller has it already
 
-    Return:
+    Return
         int: index to insert at
     """
     scene = scene_order() if scene is None else scene
@@ -252,7 +252,7 @@ def add_part(name, anchor=None):
     Add a rig part to RIGPARTS in place (see place_index), leaving every
     other part where it is.
 
-    Return:
+    Return
         bool: True when RIGPARTS gained the name
     """
     if not name or name in rt_constants.RIGPARTS:
@@ -267,10 +267,10 @@ def order_parts(names):
     A roster of these names: the ones RIGPARTS lists in its order, then
     each of the rest placed as add_part would, new names alphabetically.
 
-    Arguments:
+    Arguments
         names (list): Rig part names
 
-    Return:
+    Return
         list: the names in roster order
     """
     scene = scene_order()
@@ -327,11 +327,11 @@ def validate_cache_structure(fk=None, ik=None):
 
     Stored values are refreshed on every call.
 
-    Arguments:
+    Arguments
         fk (bool): FK is being built this run; None skips the mode check
         ik (bool): IK is being built this run; None skips the mode check
 
-    Return:
+    Return
         bool: True if the structure changed (full rebuild needed)
     """
     prev_fk = rt_constants.LAST_BUILD.get('num_ctrl_fk')
@@ -373,12 +373,12 @@ def validate_cache_joints(rigname, tol=None):
     rather than exactly: building the rig drives the BN joints through
     the OPM network, which perturbs world positions by float noise.
 
-    Arguments:
+    Arguments
         rigname (str): Name of rig component
         tol (float): Max per-joint position drift in scene units.
             Defaults to rt_constants.JOINT_POS_TOLERANCE.
 
-    Return:
+    Return
         bool: True if joints changed (full rebuild needed)
     """
     if tol is None:
@@ -421,10 +421,10 @@ def cache_controls_ik(rigname):
     rig_tail_control is imported inside the call, since it imports this
     module in turn.
 
-    Arguments:
+    Arguments
         rigname (str): Name of rig component
 
-    Return:
+    Return
         tuple: (ik_controls, ik_ctrlgrps) dicts
     """
     global _CONTROL_CACHE
@@ -449,10 +449,10 @@ def get_cached_controls_ik(rigname):
     """
     A rig part's IK controls, scanning the scene only on a cache miss.
 
-    Arguments:
+    Arguments
         rigname (str): Name of rig component
 
-    Return:
+    Return
         tuple: (ik_controls, ik_ctrlgrps) dicts
     """
     return cache_controls_ik(rigname)

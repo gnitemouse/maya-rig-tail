@@ -110,10 +110,10 @@ def chain_bend(joints):
     '''
     Total angle (degrees) a joint chain turns through.
 
-    Arguments:
+    Arguments
         joints (list): Joint chain, base to tip
 
-    Return:
+    Return
         tuple: (total bend, largest single bend, number of bones measured)
     '''
     pts = [cmds.xform(j, q=1, ws=1, t=1) for j in joints if cmds.objExists(j)]
@@ -140,7 +140,7 @@ def probe(stage='', rigname=None, count=4):
         [PROBE] after set_joints   C_fintail  BN bend=29.3  FK bend=29.3  IK bend=29.3
         [PROBE] after build        C_fintail  BN bend=29.3  FK bend= 0.0  IK bend=29.3
 
-    Arguments:
+    Arguments
         stage (str): Label for this call site, printed on every line
         rigname (str): Single rig part, or None for all of RIGPARTS
         count (int): How many joints to detail per chain (0 for none)
@@ -175,10 +175,10 @@ def probe_joint(jnt):
     '''
     One-line description of where a joint's transform is currently held.
 
-    Arguments:
+    Arguments
         jnt (str): Joint name
 
-    Return:
+    Return
         str: Joint name with jointOrient, rotate, translate, whether its
             offsetParentMatrix is identity, and its parent
     '''
@@ -221,11 +221,11 @@ def _chain_from_scene(rigname, typ):
     Reads the scene directly (cmds.ls) instead of the rt_constants.JOINTS_*
     session cache, which is empty until a build runs in this Python session.
 
-    Arguments:
+    Arguments
         rigname (str): Rig part name
         typ (str): Joint type prefix (rt_constants.TYPE_BN / _FK / _IK)
 
-    Return:
+    Return
         list: Joint names, base to tip, ee excluded (empty if none found)
     '''
     pattern = f'{typ}_{rigname}_*_{rt_constants.JNT}'
@@ -306,7 +306,7 @@ def measure_rebuild_degradation(rignames, rebuilds=2, tol=1.0,
         so a second run starts from the first run's degraded end-state, not the
         original rest pose -- baselines will not be comparable otherwise.
 
-    Arguments:
+    Arguments
         rignames (str or list): Part(s) to measure. Required.
         rebuilds (int): Rebuilds to run after the baseline capture. Needs >= 2
             to measure consistency (the spread among post-first-build states).
@@ -319,7 +319,7 @@ def measure_rebuild_degradation(rignames, rebuilds=2, tol=1.0,
         scope (bool): Narrow RIGPARTS to `rignames` while rebuilding.
         detail (bool): Print the per-rebuild sequence, not only PASS/FAIL.
 
-    Return:
+    Return
         bool: True if every measured chain stayed within tol across all
             rebuilds; False if any drifted past tol. None if nothing measured.
     '''
@@ -438,10 +438,10 @@ def report_bend(rignames):
         # ... press Build once (UI), or rig_tail_multiple(...) ...
         rt_build_test.report_bend('C_fintail')   # after; compare the BN number
 
-    Arguments:
+    Arguments
         rignames (str or list): Part(s) to report.
 
-    Return:
+    Return
         dict: {part: {'BN'/'FK'/'IK': bend or None}}
     '''
     parts = [rignames] if isinstance(rignames, str) else list(rignames)
@@ -473,11 +473,11 @@ def test_build_exclusion(rigname, root=None):
         import rig_tail_build_test as rt_build_test
         rt_build_test.test_build_exclusion('C_tail')
 
-    Arguments:
+    Arguments
         rigname (str): Part to exclude from the rebuild.
         root (str): Rig root; defaults to the scene's existing root group.
 
-    Return:
+    Return
         bool: True if the part came through the rebuild intact.
     '''
     import rig_tail as rig_tail
@@ -649,11 +649,11 @@ def test_remove_rig(tolerance=0.001):
         import rig_tail_build_test as rt_build_test
         rt_build_test.test_remove_rig()
 
-    Arguments:
+    Arguments
         tolerance (float): allowed world-position drift per joint, in
             scene units.
 
-    Return:
+    Return
         bool: True when every check passed.
     '''
     import rig_tail_cleanup as rt_cleanup
@@ -817,7 +817,7 @@ def profile_cmds(top=25, threshold=0.05, callers_for=()):
         with rt_build_test.profile_cmds():
             rig_tail.rig_tail_multiple(root='squid')
 
-    Arguments:
+    Arguments
         top (int): How many commands to list, slowest first.
         threshold (float): Also list any command whose mean call time
             exceeds this many milliseconds, however rarely it is called.
@@ -886,7 +886,7 @@ def report_cmds(stats, wall, top=25, threshold=0.05, callers=None):
     the worst mean call time, then the totals, then any per-call-site
     breakdown that was collected.
 
-    Arguments:
+    Arguments
         stats (dict): name -> [calls, seconds] from profile_cmds
         wall (float): Wall-clock seconds the profiled block took
         top (int): How many commands to list, slowest first
@@ -937,14 +937,14 @@ def profile_build(root=None, fk=None, ik=None, callers_for=()):
         rt_build_test.profile_build()
         rt_build_test.profile_build(callers_for=['ls', 'delete'])
 
-    Arguments:
+    Arguments
         root (str): Rig root; defaults to the scene's existing root group.
         fk (bool): Build FK; defaults to the BUILD_FK setting.
         ik (bool): Build IK; defaults to the BUILD_IK setting.
         callers_for (list): Commands to break down by call site, for when
             the totals say what is expensive but not which line issues it.
 
-    Return:
+    Return
         dict: name -> [calls, seconds] for every command the build used.
     '''
     import rig_tail as rig_tail
@@ -969,7 +969,7 @@ def fx_census():
     change', so print the file actually loaded rather than trusting the
     one that was edited.
 
-    Return:
+    Return
         dict: node type -> count
     '''
     counts = {
@@ -1026,13 +1026,13 @@ def bench_playback(start=None, end=None, runs=3, refresh=True):
         rt_build_test.fx_census()
         rt_build_test.bench_playback()
 
-    Arguments:
+    Arguments
         start (int): First frame; defaults to the playback range start.
         end (int): Last frame; defaults to the playback range end.
         runs (int): Passes over the range; the fastest is reported.
         refresh (bool): Redraw each frame. False times the DG alone.
 
-    Return:
+    Return
         float: milliseconds per frame
     '''
     start = int(cmds.playbackOptions(q=True, min=True)) if start is None else start
@@ -1141,7 +1141,7 @@ def test_matrix(rigname='tail'):
 
     Uses the current settings, so they have to match the rig.
 
-    Return:
+    Return
         bool or None: True when nothing is wrong, None without BN joints
     '''
     header = '''
@@ -1365,7 +1365,7 @@ def test_local_trs(rigname='tail'):
     on a local channel is added on top of it and moves the joint off
     where the rig put it.
 
-    Return:
+    Return
         bool: True when every joint passes
     '''
     print('\n=== LOCAL TRS CHECK ===\n')
@@ -2643,7 +2643,7 @@ def test_alignment(rigname='tail', count=0):
     '''
     Compare BN world positions against their IK (or FK) reference joints.
 
-    Return:
+    Return
         bool or None: True when the worst misalignment is within
             tolerance, False when it is not, None when there is nothing
             to compare against
@@ -2828,12 +2828,12 @@ def test_sin_curve(rigname='tail', points_per_cycle=41, tolerance=0.002):
     MUTATING nothing: a duplicate is driven and deleted, so the curve in
     the rig is never touched and its input connection is left alone.
 
-    Arguments:
+    Arguments
         rigname (str): Name of rig component
         points_per_cycle (int): Sample density used across the whole span
         tolerance (float): Allowed disagreement, in sin's own units
 
-    Return:
+    Return
         bool: True if the curve tracks sin everywhere tested
     '''
     print('\n=== WAVE SIN CURVE ===\n')
@@ -2876,11 +2876,11 @@ def _wave_expected(rigname, frame):
     rig is measured against the attributes it is actually driven by rather
     than the basectrl ones it is not.
 
-    Arguments:
+    Arguments
         rigname (str): Name of rig component
         frame (float): Frame to evaluate at
 
-    Return:
+    Return
         dict: plug -> expected degrees
     '''
     def value(attr):
@@ -2948,12 +2948,12 @@ def test_wave_values(rigname='tail', frames=(1, 7, 23, 61, 5_000_000),
     An error at EVERY frame points at the nodes of each joint. An error at
     the far frame only points at wrapped_time_expression.
 
-    Arguments:
+    Arguments
         rigname (str): Name of rig component
         frames (tuple): Frames to test
         tolerance (float): Degrees of disagreement allowed
 
-    Return:
+    Return
         bool: True if every plug matched at every frame
     '''
     print('\n=== WAVE VALUES vs FORMULA ===\n')

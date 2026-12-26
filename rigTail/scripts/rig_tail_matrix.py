@@ -84,7 +84,7 @@ def build_matrix_offset_network(rigname, fk, ik):
     The driver's jointOrient is already folded into its worldMatrix, so
     nothing has to cancel it here.
 
-    Arguments:
+    Arguments
         rigname (str): Name of rig part
         fk (bool): If True and ik is False, use FK joints as drivers
         ik (bool): If True, use IK joints as drivers (preferred when both True)
@@ -146,13 +146,13 @@ def _get_driver_joint(rigname, index, fk, ik):
     '''
     Get appropriate driver joint for a given index.
 
-    Arguments:
+    Arguments
         rigname (str): Rig component name
         index (int): Joint index
         fk (bool): Use FK joints
         ik (bool): Use IK joints (takes priority)
 
-    Return:
+    Return
         str or None: Driver joint name
     '''
     if ik and rigname in rt_constants.JOINTS_IK:
@@ -177,10 +177,10 @@ def _get_compose_output_attr(node):
     unrecognized node is not cached, so a genuine oddity still warns every
     time rather than poisoning the answer for the rest of the build.
 
-    Arguments:
+    Arguments
         node (str): composeMatrix node name
 
-    Return:
+    Return
         str: Full attribute path (e.g. 'node.outputMatrix' or 'node.output')
     '''
     global _COMPOSE_OUTPUT
@@ -210,11 +210,11 @@ def _get_parent_squash_inverse(rigname, parent_index):
     Appending inverse(parentSquash) at the end of the child's OPM chain
     cancels it exactly (diagonal scale matrices multiply elementwise).
 
-    Arguments:
+    Arguments
         rigname (str): Rig component name
         parent_index (int): Index (NN) of the parent BN joint
 
-    Return:
+    Return
         str or None: composeMatrix output plug, or None when no squash
             network exists (stretchy disabled)
     '''
@@ -250,7 +250,7 @@ def create_matrix_nodes_for_joint(
     both chains are built; a single-chain build drives the blendMatrix
     input directly and needs no switch.
 
-    Arguments:
+    Arguments
         rigname (str): Rig component name
         bn_jnt (str): BN joint name
         driver_jnt (str): Driver joint name (IK or FK based on priority)

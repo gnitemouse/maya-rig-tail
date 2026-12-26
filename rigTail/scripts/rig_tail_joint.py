@@ -46,11 +46,11 @@ def get_joint_chain(start, end=None):
     Follows the first child at each level, stopping at an end joint or
     where the chain stops being this rig part's (see _same_rigpart).
 
-    Arguments:
+    Arguments
         start (str): Starting joint name or DAG path
         end (str): Optional ending joint (name or path; stops when reached)
 
-    Return:
+    Return
         list: List of joint DAG paths in chain order, empty when start does
         not resolve to exactly one node
     """
@@ -93,11 +93,11 @@ def _same_rigpart(parent, child):
     walked to its end. Only two joints that BOTH name a rig part, and not
     the same one, are separated.
 
-    Arguments:
+    Arguments
         parent (str): the joint already in the chain
         child (str): the candidate next joint
 
-    Return:
+    Return
         bool: True to keep walking, False to end the chain at parent
     '''
     here = rt_naming.get_rigname(parent, rt_constants.JOINT)
@@ -109,11 +109,11 @@ def get_joint_hierarchy(start_jnt, end_jnt=None):
     """
     Return joints in deterministic DAG order (parent before child).
 
-    Arguments:
+    Arguments
         start_jnt (str): Starting joint name or DAG path
         end_jnt (str): Optional ending joint (name or path)
 
-    Return:
+    Return
         list: List of joint DAG paths in DAG order
     """
     start_jnt = rt_maya.unique_path(start_jnt)
@@ -139,10 +139,10 @@ def get_joint_position_from_list(joints):
     """
     Get world positions from list of joints.
 
-    Arguments:
+    Arguments
         joints (list): List of joint names
 
-    Return:
+    Return
         list: List of [x, y, z] world positions
     """
     jnt_pos = []
@@ -155,12 +155,12 @@ def is_equal_joint(joint1, joint2, tolerance=0.1):
     """
     Check if two joints are equal in translation and rotation.
 
-    Arguments:
+    Arguments
         joint1 (str): First joint name
         joint2 (str): Second joint name
         tolerance (float): Maximum allowed difference
 
-    Return:
+    Return
         bool: True if joints are equal within tolerance
     """
     if not cmds.objExists(joint1):
@@ -197,7 +197,7 @@ def set_joint_attributes(joints):
     `position` dial is in tail-length units, and a remapValue converts it.
     See rig_tail_fk.set_curveinfo_fk.
 
-    Arguments:
+    Arguments
         joints (list): List of joint names
     """
     logger.trace('Label joint positions')
