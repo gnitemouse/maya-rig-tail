@@ -66,6 +66,9 @@ THINGS TO WATCH FOR
       switch.
     - A tail whose flag is keyed gets its mode baked, with stepped keys, at
       every frame where one of them was keyed.
+    - A tail whose own switch is locked, or driven by anything but keys,
+      keeps it that way. A warning says that the mode it had from ALL IKFK
+      is gone.
     - An excluded part keeps its resolved attribute, driven by its own
       switch, until it is rebuilt.
 
@@ -349,7 +352,8 @@ def retire_all_ikfk(cog_ctrl, rebuilt):
     Each tail keeps the mode it had: a tail whose flag read Cog ran on ALL
     IKFK, so ALL IKFK's value, or its keys, go onto the tail's own switch.
     A flag keyed to change over the shot is baked instead, the mode the
-    tail had at every frame any of the three was keyed, stepped.
+    tail had at every frame any of the three was keyed, stepped. Neither
+    overwrites a switch that something else drives.
 
     An excluded part is not rebuilt, and its mode network still reads the
     resolved driver; that is kept, fed straight from the tail's own
@@ -384,10 +388,17 @@ def _carry_mode(rigname, cond, own):
     shared = _source(f'{cond}.colorIfFalseR')
     if flag is None or shared is None:
         return
-    if _source(flag) is None:
-        # One value for the whole shot
-        if int(round(cmds.getAttr(flag))) == 1:
-            return
+    keyed = _source(flag) is not None
+    # On Base for the whole shot, the tail ran on its own switch already
+    if not keyed and int(round(cmds.getAttr(flag))) == 1:
+        return
+    why = rt_meta.blocked_by(own)
+    if why:
+        logger.warning(f"{rigname}: '{own}' is {why}, so the mode the tail "
+                       f"took from ALL IKFK can't be put on it. The switch "
+                       f"was left as it is; check the tail's mode")
+        return
+    if not keyed:
         rt_meta.copy_channel(shared, own)
         return
     times = set()

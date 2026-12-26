@@ -21,6 +21,8 @@ Functions:
     test_rebuild_refresh: the manifest after a rebuild
     test_remove_rig: Remove Rig deletes the manifest
     test_dashboard_routing: each tail's own switch, and its Inherit flag
+    test_retired_all_ikfk: an older rig's ALL IKFK goes onto each tail's own
+        switch, unless something drives that switch
     test_stuck_switch: a mode switch that can't be set is refused
     test_stuck_dials: so is Base, when a dial of the tail's own can't be set
     test_driven_dials: on Base a tail keeps following what drives ALL TAILS
@@ -34,6 +36,7 @@ Functions:
 
 import ast
 import inspect
+import logging
 import os
 import sys
 import tempfile
@@ -41,6 +44,7 @@ import tempfile
 import maya.cmds as cmds
 
 import rig_tail_constants as rt_constants
+import rig_tail_ctrlall as rt_ctrlall
 import rig_tail_matchpose_test as rt_matchpose_test
 import rig_tail_meta as rt_meta
 import rig_tail_test_fixture as rt_fixture
@@ -269,6 +273,76 @@ def _drive_all(value):
 
 def _source(plug):
     return cmds.listConnections(plug, s=True, d=False, p=True)
+
+
+class _Log(logging.Handler):
+    '''Collects a module's messages while it is attached to its logger.'''
+
+    def __init__(self, module):
+        super().__init__()
+        self.module = module
+        self.lines = []
+
+    def __enter__(self):
+        self.module.logger.addHandler(self)
+        return self
+
+    def __exit__(self, *exc):
+        self.module.logger.removeHandler(self)
+        return False
+
+    def emit(self, record):
+        self.lines.append(record.getMessage())
+
+
+def test_retired_all_ikfk(force=False):
+    '''
+    A rebuild of a rig from before v1.1 takes its ALL IKFK out. A tail that
+    followed it gets its keys, but a switch of the tail's own that is locked,
+    or driven by anything but keys, stays as it is, with a warning.
+    '''
+    c = _Checks('RETIRED ALL IKFK')
+    keep = dict(rt_matchpose_test.STUCK)
+    cases = [(name, drive, keyed) for name, drive in keep.items()
+             for keyed in (False, True)] + [('keys', cmds.setKeyframe, False)]
+    with rt_fixture.isolated_constants():
+        for name, drive, keyed in cases:
+            label = f'{name}, Inherit {"keyed" if keyed else "on Cog"}'
+            left = rt_fixture.build_fixture(('L_tail', 'R_tail'), force=True,
+                                            main_controller=True)['L_tail']
+            own, flag = left.mode_plug(), left.inherit_plug()
+            # The routing as those builds made it
+            shared = f'{left.cog}.all_ikfk'
+            cmds.addAttr(left.cog, ln='all_ikfk', at='enum', k=True,
+                         en=':'.join(left.modes))
+            cond = cmds.createNode('condition', n='L_tail_ikfk_override_condition')
+            cmds.setAttr(f'{cond}.secondTerm', 1)
+            cmds.connectAttr(flag, f'{cond}.firstTerm')
+            cmds.connectAttr(own, f'{cond}.colorIfTrueR')
+            cmds.connectAttr(shared, f'{cond}.colorIfFalseR')
+            for t, mode in ((1, 1), (10, 2)):
+                cmds.setKeyframe(shared, t=t, v=mode)
+            if keyed:
+                cmds.setKeyframe(flag, t=5, v=0)
+            drive(own)
+            locked, source = cmds.getAttr(own, lock=True), _source(own)
+
+            with _Log(rt_ctrlall) as log:
+                rt_fixture.build_fixture(('L_tail', 'R_tail'), new_scene=False,
+                                         main_controller=True)
+            c.check(f'{label}: ALL IKFK is gone', not cmds.objExists(shared))
+            warned = any(own in line and "can't be put on it" in line
+                         for line in log.lines)
+            if name == 'keys':
+                c.check(f'{label}: replaced by those of ALL IKFK',
+                        cmds.keyframe(own, q=True, vc=True) == [1, 2] and not warned,
+                        str(cmds.keyframe(own, q=True, vc=True)))
+                continue
+            c.check(f'{label}: the switch and its driver stay',
+                    _source(own) == source
+                    and cmds.getAttr(own, lock=True) == locked, str(_source(own)))
+            c.check(f'{label}: with a warning', warned, str(log.lines[-3:]))
+    return c.result()
 
 
 def test_stuck_switch(force=False):
@@ -632,6 +706,7 @@ def run_all(force=False):
         'rebuild': test_rebuild_refresh(True),
         'remove': test_remove_rig(True),
         'dashboard': test_dashboard_routing(True),
+        'retired all ikfk': test_retired_all_ikfk(True),
         'stuck switch': test_stuck_switch(True),
         'stuck dials': test_stuck_dials(True),
         'driven dials': test_driven_dials(True),
