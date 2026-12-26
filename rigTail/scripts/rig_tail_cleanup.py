@@ -64,8 +64,11 @@ THINGS TO WATCH FOR
     Leave the parts that aren't being built alone. A part that is excluded,
     or built but not in RIGPARTS, is a standing part
     (rig_tail_cache.standing_parts). Its nodes and its cog attributes have
-    to survive anything that works on the whole scene. standing_sdk_curves
-    spares its driven keys.
+    to survive anything that works on the whole scene.
+
+    Leave driven keys that the build didn't make alone, wherever they are:
+    on other rigging, on the cog's dials or on a dial of a tail's control.
+    part_sdk_curves picks out the ones the build made.
 
     Disconnect a node before deleting it. Maya deletes nodes along a
     connection, so use rt_maya.remove_nodes and not cmds.delete.
@@ -93,7 +96,7 @@ Functions:
         cleanup_dangling_unit_conversions: delete unused conversion nodes
         cleanup_dangling_curveinfo: delete curveInfo nodes without a curve
         remove_shared_nodes: delete the shared nodes of an older build
-        standing_sdk_curves: the driven keys that must be spared
+        part_sdk_curves: the driven-key curves the build made for some parts
         fx_expression_patterns: names of the effect expressions of a part
         fx_effect_patterns: names of the nodes one effect owns
         resolve_node_types: node type names as this Maya spells them
@@ -329,7 +332,7 @@ def cleanup_rig(fk, ik):
 
     A STANDING part (rt_cache.standing_parts: excluded, or built but not
     listed) is not torn down, so nothing scene-wide here may take its nodes
-    either. See standing_sdk_curves.
+    either. See part_sdk_curves.
 
     Arguments
         fk (bool): Clean up FK components
@@ -351,15 +354,17 @@ def cleanup_rig(fk, ik):
     # every part
     structure_changed = rt_cache.validate_cache_structure(fk, ik)
 
-    # Every SDK animCurve in one delete, except those of standing parts,
-    # which are not rebuilt and would lose their mode switching for good
+    # The build's own SDK animCurves in one delete. The rest of the scene's
+    # belong to someone else: a standing part, other rigging, or a dial that
+    # was given a driven key
     logger.trace(f"Cleaning up SDK curves")
     with rt_maya.timed('cleanup.sdk_curves'):
         anim_curves = cmds.ls(type=['animCurveUU', 'animCurveUL', 'animCurveUA', 'animCurveTT'])
-        keep = standing_sdk_curves(anim_curves)
-        anim_curves = [c for c in anim_curves if c not in keep]
-        if anim_curves:
-            cmds.delete(anim_curves)
+        own_curves = part_sdk_curves(anim_curves, rt_cache.active_parts())
+        other_curves = [c for c in anim_curves if c not in own_curves
+                        and cmds.listConnections(c, s=False, d=True)]
+        if own_curves:
+            cmds.delete(list(own_curves))
 
     global _DEFER_CONVERSION_SWEEP
     _DEFER_CONVERSION_SWEEP = True
@@ -397,6 +402,15 @@ def cleanup_rig(fk, ik):
     # referencing its override conditions are already gone.
     with rt_maya.timed('cleanup.ctrlall'):
         rt_ctrlall.cleanup_ctrlall(fk, ik)
+
+    # A driven key on a dial or control that the teardown deleted has
+    # nothing left to drive. A referenced curve can't be deleted
+    dead = [c for c in rt_maya.existing(other_curves)
+            if not cmds.listConnections(c, s=False, d=True, scn=True)
+            and not cmds.referenceQuery(c, isNodeReferenced=True)]
+    if dead:
+        cmds.delete(dead)
+        cleanup_dangling_unit_conversions()
 
 def remove_shared_nodes(parts):
     '''
@@ -1520,39 +1534,50 @@ def cleanup_anim_effects(rigname, fk, ik):
 
     cleanup_dangling_unit_conversions()
 
-def standing_sdk_curves(anim_curves):
+def part_sdk_curves(anim_curves, parts):
     '''
-    The SDK animCurves that belong to standing rig parts
-    (rt_cache.standing_parts), so cleanup_rig's one-call sweep can spare them.
+    The SDK animCurves the build made for these rig parts.
 
-    A curve is claimed by the part its DRIVEN node belongs to: that node
-    is always part-local (an FK SDK group, a spline group's visibility),
-    whereas the driver side is often the shared cog. skipConversionNodes
-    steps over the unitConversion that Maya inserts on angle-unit SDKs, so
-    the real driven node is read, not 'unitConversion57'. A curve that
-    drives nothing goes by its own name: the wave's sine curve is a template
-    the build only copies from.
+    A curve is claimed by the node it DRIVES, which for the build's own is
+    always a group or a constraint of one part, whereas the driver is the
+    shared cog. The build never puts a driven key on a control, so one that
+    is there was set by hand on a dial. skipConversionNodes steps over the
+    unitConversion that Maya inserts on angle-unit SDKs, so the real driven
+    node is read, not 'unitConversion57'.
+
+    The curves of the wave effect go by their own name, since they drive
+    utility nodes. So does a curve that drives nothing: the wave's sine
+    curve is a template the build only copies from.
 
     Arguments
         anim_curves (list): Candidate SDK animCurves from the scene
+        parts (list): Rig part names
 
     Return
-        set: Curves to keep.
+        set: The curves among them that are the build's
     '''
-    standing = set(rt_cache.standing_parts())
-    if not standing or not anim_curves:
+    if not parts or not anim_curves:
         return set()
 
-    owner = _scene_part_owner(standing)
-    keep = set()
+    owner = _scene_part_owner(parts)
+    made = _part_prefixes(parts) + tuple(f'{p}_upvec_' for p in parts)
+    control = f'_{rt_constants.CTRL}'
+
+    def is_ours(node):
+        leaf = node.split('|')[-1]
+        return (owner(leaf) in parts and leaf.startswith(made)
+                and not leaf.endswith(control))
+
+    found = set()
     for crv in anim_curves:
         driven = cmds.listConnections(crv, s=False, d=True, scn=True) or []
-        if any(owner(node) in standing for node in driven or [crv]):
-            keep.add(crv)
-    if keep:
-        logger.debug(f'Keeping {len(keep)} SDK curves for standing parts: '
-                     f'{", ".join(sorted(standing))}')
-    return keep
+        # A referenced curve can't be deleted
+        part = None if ':' in crv else owner(crv)
+        if part in parts and (not driven or crv.startswith(f'{part}_wave_')):
+            found.add(crv)
+        elif any(is_ours(node) for node in driven):
+            found.add(crv)
+    return found
 
 def cleanup_dangling_unit_conversions():
     '''

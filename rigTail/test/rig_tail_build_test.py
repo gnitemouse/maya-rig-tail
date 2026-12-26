@@ -465,7 +465,7 @@ def test_build_exclusion(rigname, root=None):
     Snapshots the part's nodes and its SDK animation curves, rebuilds, then
     verifies nothing of its own went missing. The SDK curves are the point
     of the check: cleanup_rig sweeps them in one scene-wide call, and
-    cleanup.standing_sdk_curves is what holds this part's back.
+    cleanup.part_sdk_curves is what holds this part's back.
 
     RIGPARTS_EXCLUDE is restored afterwards whatever happens.
 
@@ -497,7 +497,7 @@ def test_build_exclusion(rigname, root=None):
     def _owned_curves():
         curves = cmds.ls(type=['animCurveUU', 'animCurveUL',
                                'animCurveUA', 'animCurveTT']) or []
-        return set(rt_cleanup.standing_sdk_curves(curves))
+        return rt_cleanup.part_sdk_curves(curves, [rigname])
 
     saved_exclude = list(rt_constants.RIGPARTS_EXCLUDE or [])
     existing_root = rt_cleanup.find_existing_root_grp()

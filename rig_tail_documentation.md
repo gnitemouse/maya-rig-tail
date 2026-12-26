@@ -251,15 +251,16 @@ is true, and a light rebuild otherwise:
 | | Light rebuild | Full teardown |
 |---|---|---|
 | Move, rotate and scale of the tail's controls, with their keys | Reset | Reset |
-| Dials on the tail's controls, with their keys | Kept | Reset |
+| Dials on the tail's controls, with their keys and driven keys | Kept | Reset |
 | The space each control is in | Kept | Reset |
-| Mode | Kept if it is keyed. Otherwise the default mode | The same |
-| Root and cog: pose, keys, ALL TAILS dials and Inherit | Kept | Kept |
+| Mode | Kept if it is keyed or has a driven key. Otherwise the default mode | The same |
+| Root and cog: pose, keys, driven keys, ALL TAILS dials and Inherit | Kept | Kept |
 | Hand-edited control shapes | Kept where **Preserve** is ticked in **Edit Constants: Control Size** | Kept on the root and cog only |
 | Painted skin weights | Kept with **Keep Weights** | Kept with **Keep Weights** |
 
 Turning an option off removes its dials and their keys at the next build. The
-exception is an excluded tail, which a build doesn't touch.
+exception is an excluded tail, which a build doesn't touch. Driven keys on other
+rigging in the scene are never touched.
 
 **Limits**
 

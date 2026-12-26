@@ -616,8 +616,8 @@ def build_wave(rigname, basectrl, joints, loop_time=None, signs=None):
         ensure_connect(t_speed_wrapped, f'{phase}.input1D[1]')
 
         # Duplicated from the template rather than keyed again: the keys
-        # are identical for every joint, and cleanup_rig's scene-wide
-        # animCurve delete means these are rebuilt on every build
+        # are identical for every joint, and cleanup_rig deletes these
+        # curves, so they are made again on every build
         sin_node = f'{rigname}_wave_{NN:02d}_sin_animCurveUU'
         if not cmds.objExists(sin_node):
             cmds.duplicate(sin_template, n=sin_node)

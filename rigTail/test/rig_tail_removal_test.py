@@ -17,6 +17,8 @@ Functions:
     run_all: every test, with a summary
     test_build_leaves_standing: a build changes nothing of a built part that
         is excluded or not in RIGPARTS
+    test_build_leaves_driven_keys: a build keeps the driven keys it didn't
+        make, and leaves none of its own behind
     test_remove_part: remove named parts, with others left and as the last
     test_remove_rig_scope: Remove Rig takes parts that aren't in RIGPARTS,
         leaves excluded ones, and doesn't count parts that were never built
@@ -281,6 +283,80 @@ def test_build_leaves_standing(force=False):
           str(_apart(rest, _stored_rest('B_tail'))))
         responds = _responds('B_tail')
         c('and every dial moves it', all(responds.values()), str(responds))
+    return c.ok()
+
+
+def _drive(plug):
+    '''A driven key on plug, its value the driver's. Returns (driver, curve).'''
+    name = plug.replace('.', '_')
+    cmds.createNode('transform', n=f'{name}_driver')
+    driver = f'{name}_driver.translateX'
+    for value in (0, 1):
+        cmds.setDrivenKeyframe(plug, cd=driver, dv=value, v=value)
+    curve = cmds.listConnections(plug, s=True, d=False, scn=True)[0]
+    return driver, cmds.ls(curve, uuid=True)[0]
+
+
+def _follows(plug, driver):
+    '''Whether a driven key still moves its channel.'''
+    got = []
+    for value in (1, 0):
+        cmds.setAttr(driver, value)
+        got.append(round(cmds.getAttr(plug), 3))
+    return got == [1, 0]
+
+
+def _sdk_curves():
+    return set(cmds.ls(type=('animCurveUU', 'animCurveUL', 'animCurveUA',
+                             'animCurveTT')) or [])
+
+
+def test_build_leaves_driven_keys(force=False):
+    '''
+    A build keeps the driven keys it didn't make, on other rigging and on
+    dials, and leaves none of its own behind.
+    '''
+    c = Checks("A BUILD LEAVES OTHER DRIVEN KEYS ALONE")
+    rt_fixture.guard_unsaved(force)
+    with rt_fixture.isolated_constants():
+        _scene(('A_tail', 'B_tail'))
+        fresh = _sdk_curves()
+
+        # Other rigging, one node of it named after a tail. One channel of
+        # each type, since each type has its own curve node
+        for node in ('wing_jnt', 'A_tail_fur_jnt'):
+            cmds.createNode('joint', n=node, p='skeleton')
+        other = ['wing_jnt.rotateZ', 'wing_jnt.translateY', 'wing_jnt.scaleX',
+                 'A_tail_fur_jnt.rotateZ']
+        # The mode switch and the dials, on the cog and on a kept control
+        dials = [f'{COG}.A_tail_ikfk', f'{COG}.A_tail_override',
+                 f'{COG}.all_stretch', 'A_tail_base_ctrl.curlX']
+        driven = {plug: _drive(plug) for plug in other + dials}
+        cmds.createNode('animCurveTT', n='wing_timewarp')
+        cmds.setKeyframe('wing_timewarp', t=1, v=1)
+        theirs = _sdk_curves() - fresh
+        c('the driven keys work to begin with',
+          all(_follows(p, d) for p, (d, _) in driven.items()))
+
+        def check(name, plugs):
+            broken = [p for p in plugs if not _follows(p, driven[p][0])]
+            c(f'{name}: every driven key still works', not broken, str(broken))
+            c(f'{name}: the time warp curve is there',
+              cmds.objExists('wing_timewarp'))
+            left = _sdk_curves() - theirs
+            c(f'{name}: as many curves of its own as a new rig',
+              len(left) == len(fresh), f'{len(left)} not {len(fresh)}')
+
+        for name in ('light rebuild', 'second light rebuild'):
+            _build()
+            check(name, driven)
+        rt_constants.FORCE_REBUILD = True
+        _build()
+        # A full teardown makes the base control again, with free dials
+        gone = dials.pop()
+        check('full teardown', other + dials)
+        c('full teardown: the driven key of a deleted control goes too',
+          not cmds.ls(driven[gone][1]))
     return c.ok()
 
 
@@ -569,9 +645,10 @@ def run_all(force=False):
     '''
     rt_fixture.guard_unsaved(force)
     results = {t.__name__: t(force=True) for t in (
-        test_build_leaves_standing, test_remove_part, test_remove_rig_scope,
-        test_no_leftovers, test_fresh_session, test_overlapping_names,
-        test_rescue, test_other_rigging)}
+        test_build_leaves_standing, test_build_leaves_driven_keys,
+        test_remove_part, test_remove_rig_scope, test_no_leftovers,
+        test_fresh_session, test_overlapping_names, test_rescue,
+        test_other_rigging)}
     print('\n=== REMOVAL TEST SUMMARY ===')
     for name, ok in results.items():
         print(f'  {"PASS" if ok else "FAIL"}  {name}')
