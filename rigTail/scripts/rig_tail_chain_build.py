@@ -25,6 +25,11 @@ USING IT
 
         rt_chain.rename_chain('BN_R_tail_00_jnt', 'R_tailOld')
 
+    A chain whose joints have names of their own, outside the naming
+    template, has no rig part name to change. rename_chain refuses it
+    unless to_template=True, which gives every joint a template name. The
+    window asks before it passes that.
+
 HOW A REBUILD RUNS
 
     rebuild does this for one chain. rebuild_selected calls it for each
@@ -69,6 +74,7 @@ Functions:
     rebuild: re-space one chain at a joint count
     rebuild_selected: rebuild the chains of the selection
     rename_chain: move one chain to another rig part name
+    follows_template: whether a chain's joint names follow the template
     resolve_selection: what the selection asks for, as ChainSpecs
     chain_root: the root of the chain a joint belongs to
     clear_cache: forget the first shape of one chain, or of all
@@ -505,7 +511,8 @@ def _write_chain(joints, positions, rigname, start_index=0, ee_pos=None,
                            start_index, ee_pos)
 
 
-def _renumber_chain(joints, rigname, start_index=0, reserved=None):
+def _renumber_chain(joints, rigname, start_index=0, reserved=None,
+                    to_template=False):
     '''
     Rewrite the span's joint indices so they increment by one from
     start_index, and return the span with its joints re-resolved.
@@ -525,6 +532,9 @@ def _renumber_chain(joints, rigname, start_index=0, reserved=None):
             lands on one gives the chain two joints of that name. It is
             reported and not prevented, because the fix is to renumber the
             joints above
+        to_template (bool): Give the span the template's names even when
+            its joints have names of their own. rename_chain passes it once
+            the artist has agreed
 
     Return
         list: the span's joints, full DAG paths, _ee_ last if there is one
@@ -534,7 +544,8 @@ def _renumber_chain(joints, rigname, start_index=0, reserved=None):
     if not bn_joints:
         return list(joints)
 
-    targets, mode = _index_targets(bn_joints, rigname, start_index)
+    targets, mode = _index_targets(bn_joints, rigname, start_index,
+                                   to_template)
     if not targets:
         return list(joints)
 
@@ -594,7 +605,19 @@ def _renumber_chain(joints, rigname, start_index=0, reserved=None):
     return final_bn + ([ee] if ee else [])
 
 
-def _index_targets(bn_joints, rigname, start_index=0):
+def _is_conventional(bn_joints):
+    '''
+    Whether every joint reads under the naming template as one rig part,
+    with an index. The parse is lenient, as _index_targets explains.
+    '''
+    parsed = {rt_naming.get_rigname(j, rt_constants.JOINT, lenient=True)
+              for j in bn_joints}
+    return (len(parsed) == 1 and None not in parsed and
+            all(isinstance(rt_naming.get_index_from_name(j), int)
+                for j in bn_joints))
+
+
+def _index_targets(bn_joints, rigname, start_index=0, to_template=False):
     '''
     The target leaf name for every BN joint of a span, the indices going
     up by one from start_index.
@@ -607,7 +630,8 @@ def _index_targets(bn_joints, rigname, start_index=0):
     The parse is lenient, so the convention with its type labels left off
     ('BN_C_fintail_1') is recognized and given the template's names rather
     than left half renamed. A type prefix and an index are still required,
-    so 'tentacle_bone_01' keeps the artist's name.
+    so 'tentacle_bone_01' keeps the artist's name, unless to_template asks
+    for the template's names anyway.
 
     Return
         tuple: (targets, mode). mode is 'template' when every joint reads
@@ -618,14 +642,7 @@ def _index_targets(bn_joints, rigname, start_index=0):
             it. (None, None) when the names can't be read at all
     '''
     try:
-        parsed = {rt_naming.get_rigname(j, rt_constants.JOINT, lenient=True)
-                  for j in bn_joints}
-        conventional = (
-            len(parsed) == 1 and None not in parsed and
-            all(isinstance(rt_naming.get_index_from_name(j), int)
-                for j in bn_joints))
-
-        if conventional:
+        if to_template or _is_conventional(bn_joints):
             return [rt_naming.fstr(rigname, rt_constants.JOINT,
                                    rt_constants.TYPE_BN, start_index + i)
                     for i in range(len(bn_joints))], 'template'
@@ -1280,7 +1297,7 @@ def rebuild_selected(n, mode='power', param=None, invert=False, snap=True,
     return results
 
 
-def rename_chain(root_joint, rigname):
+def rename_chain(root_joint, rigname, to_template=False):
     '''
     Rename one chain's joints to a new rig part name, in place.
 
@@ -1294,17 +1311,28 @@ def rename_chain(root_joint, rigname):
     Joints are renumbered from 00 as they are renamed, so the chain that
     was set aside comes out conventional either way.
 
+    A chain whose joints have names of their own (follows_template is
+    False) has no rig part name in them to change. Renumbering would leave
+    the chain under its old names while the log said it was renamed. So it
+    is refused, and nothing changes, unless to_template is True. Then every
+    joint gets the template's name for rigname, so 'tentacle_bone_01'
+    becomes 'BN_tentacleOld_00_jnt'. A rename keeps the joints themselves,
+    so the skin and every connection stay on them.
+
     Arguments
         root_joint (str): Any joint of the chain (a DAG path when the name
             is shared)
         rigname (str): The new rig part name, such as 'R_fintailOld'
+        to_template (bool): Rename a chain with names of its own to the
+            template. The window asks the artist first
 
     Return
         list: the chain's joints after renaming, as full DAG paths
 
     Raises
-        RuntimeError: through abort_build, when the chain can't be found or
-            joints outside this chain already have the new name
+        RuntimeError: through abort_build, when the chain can't be found,
+            joints outside this chain already have the new name, or the
+            chain has names of its own and to_template is False
     '''
     rigname = (rigname or '').strip()
     if not re.match(r'^[A-Za-z_][A-Za-z0-9_]*$', rigname):
@@ -1322,6 +1350,14 @@ def rename_chain(root_joint, rigname):
     ee = _end_joint(chain[-1])
     span = list(chain) + ([ee] if ee else [])
 
+    # Checked before anything is renamed, so a refusal changes nothing,
+    # not even the numbering
+    if not to_template and not follows_template(root):
+        abort_build(logger,
+            f'The joints of {rt_maya.leaf(root)} have names of their own, '
+            'outside the naming template, so they have no rig part name to '
+            'change. Pass to_template=True to give them template names.')
+
     # Refuse a rename into a collision. Joints of this chain don't count:
     # renaming a chain to the name it already has is a renumber, not a
     # clash
@@ -1338,7 +1374,8 @@ def rename_chain(root_joint, rigname):
             f'({", ".join(taken[:3])}). Pick a name no other chain uses.')
 
     with rt_maya.build_performance_scope(name='Joint Chain Builder'):
-        renamed = _renumber_chain(span, rigname, 0, reserved=None)
+        renamed = _renumber_chain(span, rigname, 0, reserved=None,
+                                  to_template=to_template)
         # The cache is keyed on the root's path, which the rename just
         # changed. Move the entry, so the chain doesn't lose its baseline
         # shape by being renamed
@@ -1348,6 +1385,26 @@ def rename_chain(root_joint, rigname):
         logger.info(f'Renamed chain to rig part "{rigname}" '
                     f'({len(chain)} joints, numbered from 0).')
         return [j for j in renamed if not rt_maya.is_end_joint(j)]
+
+
+def follows_template(root_joint):
+    '''
+    Whether a chain's joints follow the naming template as one rig part,
+    so that rename_chain can give the chain a new rig part name without
+    to_template.
+
+    Arguments
+        root_joint (str): Any joint of the chain
+
+    Return
+        bool: True when every BN joint reads as one rig part with an index.
+            False for names of the artist's own, such as 'tentacle_bone_01',
+            and when no chain is found
+    '''
+    root = chain_root(root_joint)
+    bn = [j for j in (rt_joint.get_joint_chain(root) if root else [])
+          if not rt_maya.is_end_joint(j)]
+    return bool(bn) and _is_conventional(bn)
 
 
 def clear_cache(root=None):

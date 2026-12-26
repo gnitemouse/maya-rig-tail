@@ -115,6 +115,10 @@ range beside the field.
   joints** ticked.
 - A lower joint count loses the bends between the joints that remain.
 - Keep isn't available for a new chain, which has no pattern to keep.
+- **Rename Chain** on a chain whose joints have names of their own, outside the
+  naming template, asks first. **Rename** gives every joint a template name,
+  such as `BN_tentacleOld_00_jnt`, and keeps the skin on the joints.
+  **Cancel** changes nothing.
 
 **Settings**
 
@@ -127,7 +131,8 @@ None are saved. The window opens with its default options each time.
 | `rebuild(root_joint, n, mode='power', param=None, invert=False, snap=True, orient=False, start_joint=None, add_ee=False)` | Re-spaces one chain to `n` joints |
 | `rebuild_selected(n, mode='power', param=None, invert=False, snap=True, orient=False, from_selected=False, add_ee=False)` | Does the same for every selected chain |
 | `build_new(start, end, n, rigname=None, mode='uniform', param=None, invert=False, orient=False, add_ee=False)` | Creates a chain between two objects |
-| `rename_chain(root_joint, rigname)` | Renames one chain and renumbers it from 00 |
+| `rename_chain(root_joint, rigname, to_template=False)` | Renames one chain and renumbers it from 00. A chain with names of its own is refused unless `to_template` is True, which gives its joints template names |
+| `follows_template(root_joint)` | Returns whether a chain's joint names follow the naming template |
 | `clear_cache(root=None)` | Does what **Bake Joint Chain** does, for one chain or for all |
 
 `mode` is the spacing profile in lower case, `param` is the Spacing Value, and

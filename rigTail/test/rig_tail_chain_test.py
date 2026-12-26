@@ -1213,6 +1213,68 @@ def test_guards():
         _delete_junk(junk)
 
 
+def test_rename_chain():
+    """
+    rename_chain gives a template chain the new rig part name, and refuses
+    a chain with names of its own unless to_template is passed. A refusal
+    changes nothing, not even the numbering. With to_template, every joint
+    gets a template name and the skin stays on the joints.
+
+    Runs on chains the test builds and deletes, like test_guards.
+    """
+    if not _require_maya('test_rename_chain'):
+        return None
+    ok = True
+    junk = []
+    try:
+        root, joints = _make_scratch_chain(junk)
+        ok &= _verdict('a template chain follows the template',
+                       rt_chain_build.follows_template(root))
+        renamed = rt_chain_build.rename_chain(root, f'{SCRATCH}Old')
+        junk.append(renamed[0])
+        want = [rt_naming.fstr(f'{SCRATCH}Old', rt_constants.JOINT,
+                               rt_constants.TYPE_BN, i)
+                for i in range(len(joints))]
+        ok &= _verdict('and is renamed to the new rig part',
+                       _leaves(renamed) == want, _name_diff(want, _leaves(renamed)))
+
+        cmds.select(clear=True)
+        bones = [cmds.joint(n=f'{SCRATCH}_bone_{i + 1:02}', p=(0, i * 2.0, 0))
+                 for i in range(5)]
+        junk.append(bones[0])
+        cmds.select(clear=True)
+        mesh = cmds.polyCylinder(n=f'{SCRATCH}_geo', h=10, sy=10, ch=False)[0]
+        junk.append(mesh)
+        skin = cmds.skinCluster(bones, mesh, toSelectedBones=True)[0]
+        own = _leaves(bones)
+        ok &= _verdict('names of their own do not follow the template',
+                       not rt_chain_build.follows_template(bones[0]))
+        try:
+            rt_chain_build.rename_chain(bones[0], f'{SCRATCH}Art')
+            ok &= _verdict('without to_template, the rename is refused', False,
+                           'it renamed')
+        except RigTailBuildError:
+            ok &= _verdict('without to_template, the rename is refused', True)
+        now = _leaves(rt_joint.get_joint_chain(
+            rt_chain_build.chain_root(own[0])))
+        ok &= _verdict('and changes nothing, not even the numbering',
+                       now == own, _name_diff(own, now))
+
+        renamed = rt_chain_build.rename_chain(own[0], f'{SCRATCH}Art',
+                                              to_template=True)
+        junk.append(renamed[0])
+        want = [rt_naming.fstr(f'{SCRATCH}Art', rt_constants.JOINT,
+                               rt_constants.TYPE_BN, i)
+                for i in range(len(own))]
+        ok &= _verdict('with to_template, every joint gets a template name',
+                       _leaves(renamed) == want, _name_diff(want, _leaves(renamed)))
+        influences = cmds.skinCluster(skin, q=True, influence=True) or []
+        ok &= _verdict('and the skin stays on the joints',
+                       sorted(influences) == sorted(want), str(influences))
+    finally:
+        _delete_junk(junk)
+    return ok
+
 def test_cache_no_compounding(rigname=DEFAULT_CHAIN):
     """
     Ten count changes and back to N land exactly where one N->n->N pass
@@ -1442,6 +1504,7 @@ def run_scene(chain=DEFAULT_CHAIN):
         (f"test_radius_consistent({chain})",
          lambda: test_radius_consistent(chain)),
         ("test_guards", test_guards),
+        ("test_rename_chain", test_rename_chain),
         (f"test_cache_no_compounding({chain})",
          lambda: test_cache_no_compounding(chain)),
         (f"test_undo({chain})", lambda: test_undo(chain)),

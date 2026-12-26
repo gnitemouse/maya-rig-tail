@@ -804,8 +804,19 @@ class JointChainBuilderUI(QtWidgets.QDialog):
             self._set_status('Rename Chain - cancelled.')
             return
 
+        # A chain with names of its own has no rig part name to change, so
+        # renaming it means giving every joint a template name. Ask first,
+        # and on Cancel change nothing, not even the numbering
+        to_template = not rt_chain.follows_template(root)
+        if to_template and not self._confirm_template_rename(root,
+                                                             new.strip()):
+            print(f'Rename Chain: canceled. "{old}" was left as it is.')
+            self._set_status('Rename Chain - canceled. Nothing was renamed.')
+            return
+
         try:
-            joints = rt_chain.rename_chain(root, new.strip())
+            joints = rt_chain.rename_chain(root, new.strip(),
+                                           to_template=to_template)
         except Exception as exc:
             cmds.warning(f'Rename failed: {exc}')
             self._set_status(f'Rename Chain - failed: {exc}')
@@ -824,6 +835,39 @@ class JointChainBuilderUI(QtWidgets.QDialog):
                      'renumbered from 00).')
         self._set_status(f'Rename Chain - renamed "{old}" to "{new}": '
                          f'{len(joints)} joints, renumbered from 00.')
+
+    def _confirm_template_rename(self, root, rigname):
+        '''
+        Ask whether to give a chain with names of its own template names.
+
+        Its own method, so a test can answer in place of the dialog.
+
+        Arguments
+            root (str): The chain's root joint
+            rigname (str): The rig part name the artist typed
+
+        Return
+            bool: True for Rename, False for Cancel or a closed dialog
+        '''
+        chain = rt_joint.get_joint_chain(root)
+        first, last = rt_maya.leaf(chain[0]), rt_maya.leaf(chain[-1])
+
+        def name(rig, index):
+            return rt_naming.fstr(rig, rt_constants.JOINT,
+                                  rt_constants.TYPE_BN, index)
+        answer = cmds.confirmDialog(
+            title='Rename Chain',
+            message=(f'The joints {first} to {last} have names of their own, '
+                     'outside the naming template, so they have no rig part '
+                     'name to change.\n\n'
+                     f'Rename gives every joint a template name: {first} to '
+                     f'{last} become {name(rigname, 0)} to '
+                     f'{name(rigname, len(chain) - 1)}. The skin and every '
+                     'connection stay on the joints.\n\n'
+                     'Cancel changes nothing.'),
+            button=['Rename', 'Cancel'], defaultButton='Rename',
+            cancelButton='Cancel', dismissString='Cancel')
+        return answer == 'Rename'
 
     def run_build(self):
         '''Build or re-space with the current settings. One undo step.'''

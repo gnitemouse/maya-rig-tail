@@ -22,7 +22,7 @@ USING IT
 Functions:
     run_all: every test, with a summary
     main: start Maya without its window, and run every test
-    test_chain: Build Joints on several chains
+    test_chain: Build Joints on several chains, and Rename Chain
     test_setup: Run Setup and Roll Chain on tails with skinned meshes
     test_build: a first build, a rebuild, Force Rebuild and Remove Rig
 '''
@@ -163,7 +163,7 @@ def _session(force=False):
 def test_chain(force=False):
     '''
     Build Joints on several chains, one of them unknown. A click that
-    builds nothing adds no undo.
+    builds nothing adds no undo. Then Rename Chain (_rename_clicks).
     '''
     t = rt_ui_sync_test._Checks('ONE UNDO: JOINT CHAIN BUILDER')
     import maya.cmds as cmds
@@ -185,11 +185,63 @@ def test_chain(force=False):
             cmds.undo()
             t.check('a click that builds nothing adds no undo',
                     not cmds.objExists('last_step'))
+
+            _rename_clicks(t, window)
         finally:
             window.close()
             window.deleteLater()
     return t.result()
 
+
+def _rename_clicks(t, window):
+    '''
+    Rename Chain on a chain that follows the template, and on one with
+    names of its own: Rename is one undo, Cancel changes nothing, and the
+    template chain is renamed without a question.
+    '''
+    import maya.cmds as cmds
+    from rig_tail_qt import QtWidgets
+    dialog = QtWidgets.QInputDialog
+    get_text = dialog.getText
+    asked = []
+
+    def answer(reply):
+        def confirm(root, rigname):
+            asked.append(rigname)
+            return reply
+        window._confirm_template_rename = confirm
+
+    def rename(chain, rigname):
+        dialog.getText = staticmethod(lambda *a, **k: (rigname, True))
+        window.txt_chain.setText(chain)
+        window._roots.clear()
+        window.btn_rename.click()
+
+    cmds.select(clear=True)
+    bones = [cmds.joint(n=f'tentacle_bone_{i + 1:02}', p=(8, i * 2, 0))
+             for i in range(5)]
+    cmds.select(clear=True)
+    try:
+        answer(False)
+        before = _state()
+        rename(bones[0], 'tentacleOld')
+        t.check('Cancel on names of their own changes nothing',
+                not _difference(before, _state()),
+                _difference(before, _state()))
+        t.check('and the window asked', asked == ['tentacleOld'], str(asked))
+
+        answer(True)
+        _undo_click(t, 'Rename on names of their own',
+                    lambda: rename(bones[0], 'tentacleOld'))
+
+        del asked[:]
+        _undo_click(t, 'Rename on a template chain',
+                    lambda: rename('L_tail', 'L_tailOld'))
+        t.check('a template chain is renamed without a question', not asked,
+                str(asked))
+    finally:
+        dialog.getText = get_text
+        del window._confirm_template_rename
 
 def test_setup(force=False):
     '''Run Setup with the skin kept and unbound, and Roll Chain on two chains.'''
