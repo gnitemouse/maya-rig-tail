@@ -1125,22 +1125,24 @@ def run_all(rigname='tail'):
 
 def test_matrix(rigname='tail'):
     '''
-    Diagnostic for pure matrix OPM architecture.
+    Check the nodes that drive each BN joint and how they are connected, as
+    rig_tail_matrix builds them.
 
-    Expected node names per joint (matching rig_tail_matrix.py):
-        {rigname}_{NN:02d}_ikfk_blendMatrix
-        {rigname}_{NN:02d}_baseLocal_multMatrix
-        {rigname}_{NN:02d}_final_multMatrix      (only when fx_list is non-empty)
-        {rigname}_{NN:02d}_{fx}_composeMatrix    (one per FX, all joints including 00)
+    A joint's offsetParentMatrix is the product of these, in this order:
+        {rigname}_{NN}_{fx}_composeMatrix        one for each effect that is on
+        {rigname}_{NN}_baseLocal_multMatrix
+        {rigname}_{NN-1}_squashInv_composeMatrix with Stretchy, not on joint 00
 
-    BN.offsetParentMatrix source:
-        With FX:    final_multMatrix.matrixSum
-        Without FX: baseLocal_multMatrix.matrixSum
+    They are multiplied in {rigname}_{NN}_final_multMatrix. With only
+    baseLocal, that drives the joint directly.
 
-    Joint 00 differs from 01+ only in baseLocal_multMatrix wiring:
-        Joint 00:  matrixIn[0] from blendMatrix.outputMatrix
-        Joint 01+: matrixIn[0] from blendMatrix.outputMatrix
-                   matrixIn[1] from the parent's worldInverseMatrix
+    baseLocal multiplies the joint's ikfk_blendMatrix by the inverse of its
+    parent's. Joint 00 has the inverse of its scene parent instead.
+
+    Uses the current settings, so they have to match the rig.
+
+    Return:
+        bool or None: True when nothing is wrong, None without BN joints
     '''
     header = '''
 ================================================================================
@@ -1168,42 +1170,39 @@ def test_matrix(rigname='tail'):
     warnings = []
 
     # === JOINT ORIENT CHECK ===
-    # JO must NOT be zeroed - zeroing it changes BN worldMatrix and corrupts
-    # all child baseLocal computations via bn_parent.worldInverseMatrix
-    section = '''JOINT ORIENT CHECK (JO must be preserved, not zeroed):
+    # The pose of a BN joint is in its offsetParentMatrix. Any jointOrient
+    # would turn the joint again on top of that.
+    section = '''JOINT ORIENT CHECK (must be zero on every BN joint):
 --------------------------------------------------------------------------------'''
     print(section)
 
-    for i, jnt in enumerate(joints):
+    oriented = 0
+    for jnt in joints:
         NN = rt_naming.get_index_from_name(jnt)
-        if not cmds.attributeQuery('jointOrient', node=jnt, exists=True):
-            continue
         jo = cmds.getAttr(f'{jnt}.jointOrient')[0]
-        if i == 0:
-            # Root joint - check IK JO matches BN JO (they should be identical)
-            ik_joints = rt_constants.JOINTS_IK.get(rigname, [])
-            if ik_joints:
-                ik_jo = cmds.getAttr(f'{ik_joints[0]}.jointOrient')[0]
-                jo_match = all(abs(jo[k] - ik_jo[k]) < 0.001 for k in range(3))
-                if not jo_match:
-                    issues.append(
-                        f'Joint 00: BN JO {[round(v,3) for v in jo]} != '
-                        f'IK JO {[round(v,3) for v in ik_jo]} - axes will mismatch'
-                    )
-                else:
-                    print(f'  Jnt 00: JO = {[round(v,3) for v in jo]} (matches IK) OK')
-            # Warn if JO was zeroed on root - this is the primary spiral cause
-            if all(abs(jo[k]) < 0.001 for k in range(3)):
-                ik_joints = rt_constants.JOINTS_IK.get(rigname, [])
-                if ik_joints:
-                    ik_jo = cmds.getAttr(f'{ik_joints[0]}.jointOrient')[0]
-                    if any(abs(ik_jo[k]) > 0.1 for k in range(3)):
-                        issues.append(
-                            f'Joint 00: BN JO is (0,0,0) but IK JO is '
-                            f'{[round(v,3) for v in ik_jo]} - '
-                            f'JO was zeroed, this causes spiral in all children'
-                        )
+        if any(abs(v) > 0.001 for v in jo):
+            oriented += 1
+            issues.append(f'Joint {NN:02d}: BN jointOrient is '
+                          f'{[round(v, 3) for v in jo]}, should be zero')
+    if not oriented:
+        print(f'  jointOrient is zero on all {len(joints)} joints OK')
     print()
+
+    def source(plug):
+        '''The plug that drives this one, without its array index, or None.'''
+        if not cmds.objExists(plug):
+            return None
+        src = cmds.listConnections(plug, s=True, d=False, p=True) or [None]
+        return src[0] and src[0].replace('worldInverseMatrix[0]',
+                                         'worldInverseMatrix')
+
+    def check_inputs(NN, node, plugs):
+        '''A multMatrix must read these plugs in this order and no others.'''
+        got = [source(f'{node}.matrixIn[{n}]')
+               for n in cmds.getAttr(f'{node}.matrixIn', mi=True) or []]
+        if got != plugs:
+            issues.append(f'Joint {NN:02d}: {node} should multiply '
+                          f'{plugs}, got {got}')
 
     # === MATRIX NETWORK CHECK ===
     section = '''MATRIX NETWORK CHECK:
@@ -1229,103 +1228,58 @@ def test_matrix(rigname='tail'):
         if not cmds.objExists(baselocal):
             issues.append(f'Joint {NN:02d}: Missing baseLocal_multMatrix')
         else:
-            m0 = cmds.listConnections(f'{baselocal}.matrixIn[0]', s=1, d=0, p=1) or []
-            m1 = cmds.listConnections(f'{baselocal}.matrixIn[1]', s=1, d=0, p=1) or []
-
             if i == 0:
-                # Root: matrixIn[0] = blendMatrix.outputMatrix, matrixIn[1] unused
-                if not m0:
-                    issues.append(f'Joint 00: baseLocal_multMatrix.matrixIn[0] not connected')
-                elif 'blendMatrix' not in m0[0]:
-                    issues.append(
-                        f'Joint 00: baseLocal_multMatrix.matrixIn[0] should be '
-                        f'blendMatrix, got {m0[0]}'
-                    )
-                else:
-                    print(f'  Jnt 00: baseLocal = blendMatrix only (root, no parent inverse) OK')
+                parent = cmds.listRelatives(jnt, p=True) or []
+                inverse = f'{parent[0]}.worldInverseMatrix' if parent else None
             else:
-                # Non-root: matrixIn[0] = blendMatrix (driver), matrixIn[1] = parent worldInverseMatrix
-                if not m0:
-                    issues.append(f'Joint {NN:02d}: baseLocal_multMatrix.matrixIn[0] not connected')
-                elif 'blendMatrix' not in m0[0]: # [0] is the driver
-                    issues.append(
-                        f'Joint {NN:02d}: baseLocal.matrixIn[0] should be '
-                        f'blendMatrix, got {m0[0]}'
-                    )
-                if not m1:
-                    issues.append(f'Joint {NN:02d}: baseLocal_multMatrix.matrixIn[1] not connected')
-                elif 'worldInverseMatrix' not in m1[0]: # [1] is the parent inverse
-                    issues.append(
-                        f'Joint {NN:02d}: baseLocal.matrixIn[1] should be '
-                        f'worldInverseMatrix, got {m1[0]}'
-                    )
-                if m0 and m1 and 'blendMatrix' in m0[0] and 'worldInverseMatrix' in m1[0]:
-                    print(f'  Jnt {NN:02d}: baseLocal = blendMatrix * parentInv OK')
+                inverse = f'{rigname}_{NN:02d}_driverParentInv_inverseMatrix.outputMatrix'
+                parent_blend = f'{rigname}_{NN - 1:02d}_ikfk_blendMatrix.outputMatrix'
+                got = source(f'{rigname}_{NN:02d}_driverParentInv_inverseMatrix.inputMatrix')
+                if got != parent_blend:
+                    issues.append(f'Joint {NN:02d}: driverParentInv should read '
+                                  f'{parent_blend}, got {got}')
+            check_inputs(NN, baselocal, [f'{blend_mtx}.outputMatrix']
+                         + ([inverse] if inverse else []))
 
         # --- FX composeMatrix nodes ---
         for fx_name in fx_list:
             fx_compose = f'{rigname}_{NN:02d}_{fx_name}_composeMatrix'
             if not cmds.objExists(fx_compose):
                 issues.append(f'Joint {NN:02d}: Missing {fx_name}_composeMatrix')
-            else:
-                # Translation must be zero
-                trans = cmds.getAttr(f'{fx_compose}.inputTranslate')[0]
-                if any(abs(t) > 0.001 for t in trans):
-                    issues.append(
-                        f'Joint {NN:02d}: {fx_name}_composeMatrix has '
-                        f'non-zero translation {[round(v,4) for v in trans]}'
-                    )
-                # Check rotation input is connected
-                has_rot_conn = any(
-                    cmds.listConnections(f'{fx_compose}.inputRotate{ax}', s=1, d=0)
-                    for ax in ('X', 'Y', 'Z')
+                continue
+            trans = cmds.getAttr(f'{fx_compose}.inputTranslate')[0]
+            if any(abs(t) > 0.001 for t in trans):
+                issues.append(
+                    f'Joint {NN:02d}: {fx_name}_composeMatrix has '
+                    f'non-zero translation {[round(v,4) for v in trans]}'
                 )
-                if not has_rot_conn:
-                    warnings.append(
-                        f'Joint {NN:02d}: {fx_name}_composeMatrix.inputRotate not connected'
-                    )
+            # The effects don't turn joint 00
+            if i > 0 and not any(source(f'{fx_compose}.inputRotate{ax}')
+                                 for ax in 'XYZ'):
+                warnings.append(
+                    f'Joint {NN:02d}: {fx_name}_composeMatrix.inputRotate not connected'
+                )
 
-        # --- final_multMatrix (only exists when fx_list non-empty) ---
-        if fx_list:
+        # --- offsetParentMatrix ---
+        plugs = [f'{rigname}_{NN:02d}_{fx}_composeMatrix.outputMatrix'
+                 for fx in fx_list]
+        plugs.append(f'{baselocal}.matrixSum')
+        if i > 0 and rt_constants.EFFECTS.get('stretchy'):
+            plugs.append(f'{rigname}_{NN - 1:02d}_squashInv_composeMatrix.outputMatrix')
+        expected = plugs[0]
+        if len(plugs) > 1:
             final_mult = f'{rigname}_{NN:02d}_final_multMatrix'
+            expected = f'{final_mult}.matrixSum'
             if not cmds.objExists(final_mult):
                 issues.append(f'Joint {NN:02d}: Missing final_multMatrix')
             else:
-                m0 = cmds.listConnections(f'{final_mult}.matrixIn[0]', s=1, d=0, p=1) or []
-                if not m0 or 'baseLocal_multMatrix' not in m0[0]:
-                    issues.append(
-                        f'Joint {NN:02d}: final_multMatrix.matrixIn[0] should be '
-                        f'baseLocal_multMatrix.matrixSum, got {m0[0] if m0 else "nothing"}'
-                    )
-                # Check each FX compose is wired in
-                for idx, fx_name in enumerate(fx_list, start=1):
-                    mx = cmds.listConnections(
-                        f'{final_mult}.matrixIn[{idx}]', s=1, d=0, p=1
-                    ) or []
-                    if not mx or fx_name not in mx[0]:
-                        issues.append(
-                            f'Joint {NN:02d}: final_multMatrix.matrixIn[{idx}] '
-                            f'should be {fx_name}_composeMatrix, got '
-                            f'{mx[0] if mx else "nothing"}'
-                        )
-
-        # --- OPM source ---
-        opm_conn = cmds.listConnections(f'{jnt}.offsetParentMatrix', s=1, d=0, p=1) or []
-        if not opm_conn:
-            issues.append(f'Joint {NN:02d}: offsetParentMatrix not connected')
+                check_inputs(NN, final_mult, plugs)
+        got = source(f'{jnt}.offsetParentMatrix')
+        if got != expected:
+            issues.append(f'Joint {NN:02d}: offsetParentMatrix should read '
+                          f'{expected}, got {got}')
         else:
-            expected_src = (
-                f'{rigname}_{NN:02d}_final_multMatrix.matrixSum'
-                if fx_list
-                else f'{rigname}_{NN:02d}_baseLocal_multMatrix.matrixSum'
-            )
-            if expected_src not in opm_conn[0]:
-                issues.append(
-                    f'Joint {NN:02d}: offsetParentMatrix connected to wrong source. '
-                    f'Expected {expected_src.split(".")[0]}, got {opm_conn[0]}'
-                )
-            else:
-                print(f'  Jnt {NN:02d}: OPM <- {opm_conn[0]} OK')
+            print(f'  Jnt {NN:02d}: OPM <- {got}')
 
     print()
 
@@ -1343,47 +1297,13 @@ def test_matrix(rigname='tail'):
             issues.append(f'Joint {NN:02d}: translate = {[round(v,4) for v in trans]}')
         if any(abs(r) > 0.001 for r in rot):
             issues.append(f'Joint {NN:02d}: rotate = {[round(v,4) for v in rot]}')
-        if any(abs(s - 1.0) > 0.001 for s in scale):
+        # The squash drives scale, so only a value that nothing drives is wrong
+        if any(abs(v - 1.0) > 0.001 and not source(f'{jnt}.scale{ax}')
+               for v, ax in zip(scale, 'XYZ')):
             issues.append(f'Joint {NN:02d}: scale = {[round(v,4) for v in scale]}')
 
     if not any('translate' in x or 'rotate' in x or 'scale' in x for x in issues):
         print('  OK All BN joints have identity local TRS')
-    print()
-
-    # === OPM NUMERIC CHECK ===
-    # First-row X value should be ~1.0 for all joints after root.
-    # Growing deviation indicates accumulation from a mismatched BN worldMatrix
-    # (most commonly caused by zeroed JO on root joint).
-    section = '''OPM NUMERIC CHECK (first-row X should be ~1.0, off-diag ~0.0):
---------------------------------------------------------------------------------'''
-    print(section)
-
-    opm_drift_warned = False
-    for i, jnt in enumerate(joints):
-        NN = rt_naming.get_index_from_name(jnt)
-        # The root's OPM carries the chain's base orientation, so its first
-        # row is the aim axis in world terms and has no reason to be ~1.0.
-        # Only joints below it sit in a parent frame this holds for.
-        if i == 0:
-            continue
-        opm = cmds.getAttr(f'{jnt}.offsetParentMatrix')
-        if opm:
-            diag_x = opm[0]   # should be ~1.0
-            off_y = opm[1]    # should be ~0.0
-            off_z = opm[2]    # should be ~0.0
-            drift = abs(diag_x - 1.0) + abs(off_y) + abs(off_z)
-            if drift > 0.01 and not opm_drift_warned:
-                issues.append(
-                    f'Joint {NN:02d}: OPM first row [{round(diag_x,6)}, '
-                    f'{round(off_y,6)}, {round(off_z,6)}] - '
-                    f'significant deviation, likely JO zeroed on root'
-                )
-                opm_drift_warned = True
-                print(f'  Jnt {NN:02d}: OPM first row [{round(diag_x,6)}, {round(off_y,8)}, {round(off_z,8)}] DRIFT DETECTED')
-            elif drift > 1e-10:
-                print(f'  Jnt {NN:02d}: OPM first row [{round(diag_x,6)}, {off_y:.2e}, {off_z:.2e}] (fp noise, ok)')
-            else:
-                print(f'  Jnt {NN:02d}: OPM first row [{round(diag_x,6)}, {off_y:.2e}, {off_z:.2e}] OK')
     print()
 
     # === ALIGNMENT CHECK ===
@@ -1434,6 +1354,7 @@ def test_matrix(rigname='tail'):
         print('OK Pure matrix OPM architecture looks correct.')
         print('   If deformation is still wrong, check that IK/FK joints')
         print('   are at correct positions and run test_alignment().')
+    return not issues
 
 
 def test_local_trs(rigname='tail'):

@@ -100,7 +100,6 @@ Functions:
     Build:
         build_stretch: make every node of the network
         set_curveinfo_stretch: measure the curve and store its rest length
-        fallback_curve_length: a length from the joints, without a curve
         remap_stretch_attr: scale the stretch and squash dials
         create_stretch: the ratio
         create_squash: the thickness from the ratio and the dials
@@ -1225,49 +1224,6 @@ def set_curveinfo_stretch(rigname, curve, typ=''):
         logger.trace(f"Curve '{curve}' - initial_len {initial_len:.3f}")
 
     return scale_crvinfo
-
-def fallback_curve_length(rigname, typ):
-    '''
-    Curve length from summed joint distances, for when the curve cannot be
-    measured.
-
-    Arguments
-        rigname (str): Name of rig component
-        typ (str): Rig type identifier (TYPE_IK, TYPE_FK)
-
-    Return
-        fallback_crvlen (str): fallback curve length remapValue node
-    '''
-    logger.warning(f"{typ}_{rigname}: Using fallback joint distance calculation")
-
-    if typ == rt_constants.TYPE_FK:
-        joints = rt_constants.JOINTS_FK[rigname]
-    elif typ == rt_constants.TYPE_IK:
-        joints = rt_constants.JOINTS_IK[rigname]
-    else:
-        abort_build(logger, f'Invalid TYPE {typ}. Choose TYPE_FK or TYPE_IK.')
-        return None
-
-    # Create remapValue node that outputs total joint chain length
-    fallback_crvlen = f'{typ}_{rigname}_fallback_length'
-    rt_maya.create_node('remapValue', fallback_crvlen)
-
-    # Calculate total distance between joints
-    total_distance = 0.0
-    for i in range(1, len(joints)):
-        pos1 = cmds.xform(joints[i-1], q=1, ws=1, t=1)
-        pos2 = cmds.xform(joints[i], q=1, ws=1, t=1)
-        distance = sum((pos2[j] - pos1[j]) ** 2 for j in range(3)) ** 0.5
-        total_distance += distance
-
-    # Set up the remap node to output this distance
-    cmds.setAttr(f'{fallback_crvlen}.inputMin', 0)
-    cmds.setAttr(f'{fallback_crvlen}.inputMax', 1)
-    cmds.setAttr(f'{fallback_crvlen}.outputMin', 0)
-    cmds.setAttr(f'{fallback_crvlen}.outputMax', total_distance)
-    cmds.setAttr(f'{fallback_crvlen}.inputValue', 1)
-
-    return fallback_crvlen
 
 
 # SPLINE TWIST (IK) ====================================================

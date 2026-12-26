@@ -1661,31 +1661,3 @@ A `RigPart` gives you:
 | `logger_setup(name=__name__)` | Returns a module's logger |
 | `set_level(level, module=None)`, `reset_levels()` | Change how much is logged, for all modules or one |
 | `abort_build(logger, message)` | Stops a build with a message, by raising `RigTailBuildError` |
-
-## Design notes
-
-Why the code is built the way it is. Each note belongs to one or two modules.
-
-### Pose match measurements
-
-How close the fits come, measured on a small fixture and on tails of about 50
-joints. How they work is in the guide of
-[`rig_tail_matchpose.py`](rigTail/scripts/rig_tail_matchpose.py).
-
-| Match | Result |
-|---|---|
-| Out of FK, smooth pose | Within 0.25% of the tail's length, 2° of bend and 2° of twist |
-| Out of FK, stretched by its dial | Within 0.35% and 3° |
-| Out of FK, every joint bent on its own | Within 1.3%, 14° and 10° |
-| Out of FK, mirrored pairs at 30° and 45° per axis | Both sides find the same answer |
-| Into variable FK, unstretched Float pose | 3.6% and 11°. With `fit_layout`, 1.2% and 4° |
-| Into variable FK, Float pose stretched by 8% | 3.9% and 11°. With `fit_layout`, 2% and 6° |
-| Into variable FK, every falloff at 1 | 5.3% and 14°. With `fit_layout`, as close as above |
-| Variable FK to Float and back | 0.2% and 2° |
-| Into variable FK, curl up to 270° on a long tail | Bend within 0.01°, twist 7–17°, joints within 3.3% |
-
-| Match | Time on the fixture | Time on a long tail |
-|---|---|---|
-| Out of FK | Under 1 s | 3–4 s |
-| Into variable FK | 0.1 s | 0.5 s |
-| Into variable FK with `fit_layout` | 2–3 s | 12–15 s, or about 4 s on the Python model |
