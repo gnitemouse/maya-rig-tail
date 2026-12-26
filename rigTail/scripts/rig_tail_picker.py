@@ -35,7 +35,7 @@ HOW THE WINDOW WORKS
        the selected controls of those tails, or the whole tails if none is
        selected (_pose_target).
     5. _run makes the call. It shows a refusal in the status line instead
-       of raising it, and names the tails that were switched to Base.
+       of raising it, and lists the tails that were switched to Base.
 
     _fill makes a menu for every space control of the tail. The Spaces panel
     shows the base control's and those of the current mode's controls
@@ -109,7 +109,7 @@ TAIL_ROWS_MAX = 6
 ROW_LABEL_WIDTH = 90
 # The Rig row's buttons: the text, and the RigPart property with the control
 RIG_BUTTONS = (('Root', 'root'), ('Cog', 'cog'))
-# The selection toggles under Controls, as rt_pose.controls names them
+# The selection toggles under Controls, by the mode rt_pose.controls takes
 TOGGLES = (('All Controls', 'all', 'every control of the picked tails'),
            ('Base Control', 'base', "the picked tails' base controls"),
            ('Active Mode', 'active', "the controls the picked tails' current "
@@ -814,7 +814,7 @@ class TailPicker(QtWidgets.QDialog):
         rigs = []
         for node in cmds.ls(sl=True) or []:
             rig = rt_meta.rig_from_node(node)
-            # Every tail shares the cog, so it names none of them
+            # Every tail shares the cog, so it picks none of them
             if rig is None or (rig.cog and _uuids([node]) == _uuids([rig.cog])):
                 continue
             if rig not in rigs:
@@ -962,8 +962,8 @@ class TailPicker(QtWidgets.QDialog):
 
     def match_pose(self, mode):
         '''
-        Pose each picked tail's current mode to the pose mode's controls
-        hold, staying in the current mode, as one undo step.
+        Pose each picked tail's current mode to the pose that mode's
+        controls hold, and stay in the current mode, as one undo step.
 
         The tail is switched to mode without matching, so the joints take
         mode's pose. match_and_switch then takes it back to its own mode,
@@ -1109,11 +1109,11 @@ class TailPicker(QtWidgets.QDialog):
 
     def _run(self, label, fn, *args, **kwargs):
         '''
-        Run an API call; report its refusal instead of raising. None on
-        failure. The APIs return what they changed and warn themselves when
-        that is nothing, so an empty result reads as nothing changed. Tails
-        the call switched to Base, to change a dial they inherited, are
-        named.
+        Run an API call, and show a refusal in the status line instead of
+        raising it; None after a refusal. The API calls return what they
+        changed and warn themselves when that is nothing, so an empty
+        result shows as nothing changed. The status line lists the tails
+        the call switched to Base to change a dial they inherited.
         '''
         before = self._inheriting()
         try:
@@ -1183,10 +1183,9 @@ def get_maya_window():
 
 
 def open_pickers(visible=True):
-    '''Every Tail Picker window, from any import of this module.
-
-    With visible=False, also the closed ones not yet deleted.
-
+    '''
+    Every Tail Picker window, from any import of this module. With
+    visible=False, also the closed ones not yet deleted.
     '''
     return [widget for widget in QtWidgets.QApplication.topLevelWidgets()
             if widget.objectName() == 'rigTailPicker'
@@ -1194,12 +1193,12 @@ def open_pickers(visible=True):
 
 
 def show_ui():
-    '''Show the Tail Picker, closing any previous one.
+    '''
+    Show the Tail Picker, closing any previous one.
 
     The previous window is found by its object name rather than through a
     module global, because the shelf button purges this module before every
     launch and the global goes with it. Closing it kills its script jobs.
-
     '''
     global picker_window
     for old in open_pickers(visible=False):

@@ -27,7 +27,8 @@ WHY THERE IS A MANIFEST
     The build knows its rig through rig_tail_constants and what the session
     remembers. An animator's session has neither. The scene usually
     references the rig under a namespace, and may have been opened without
-    ever loading the build. The manifest answers from inside the scene.
+    ever loading the build. The manifest holds what they need inside the
+    scene.
 
 HOW IT IS WRITTEN
 
@@ -36,8 +37,8 @@ HOW IT IS WRITTEN
     2. The nodes of the rig are recorded as message connections, one list
        for each kind (NODE_LISTS), base to tip. Connections still work
        under a namespace, in a reference and after a rename.
-    3. Everything else is a plain attribute: the modes, the names of the
-       switches, the control counts.
+    3. Everything else is a plain attribute: the modes, the attribute names
+       of the switches, the control counts.
     4. _rest_fit stores where each control and cluster of the IK modes sits
        at rest, relative to its nearest joint. rig_tail_matchpose needs it
        to match out of FK. It is measured only when those controls are at
@@ -64,9 +65,12 @@ WHAT COUNTS AS DRIVEN
 
     A key on the time slider can be written over. Anything else that feeds
     a channel sets its value again later: a driven key, an animation layer,
-    a connection, an expression, a constraint. blocked_by names it, and
-    counts a connection to the whole translate or rotate too. Every module
-    that writes to controls asks it or animated first.
+    a connection, an expression, a constraint. blocked_by returns what it
+    is, and counts a connection to the whole translate or rotate too. The
+    modules that write to controls ask it, animated or check_switch first.
+    rig_tail_space is the exception: its own _blocked checks a control's
+    Space, translate and rotate together by the same rule, except that a
+    locked rotation doesn't count.
 
 ADDING TO IT
 
@@ -125,7 +129,7 @@ import maya.api.OpenMaya as om
 # 3: spaceCtrls, the controls with a space switch (rig_tail_space)
 MANIFEST_VERSION = 3
 
-# Marker attribute: a network node carrying it is a manifest. Discovery
+# Marker attribute: a network node that has it is a manifest. Discovery
 # goes by this rather than by node name, so a renamed or namespaced
 # manifest is still found.
 MARKER = 'rigTailManifest'
@@ -206,10 +210,10 @@ def _record(node, attr, nodes):
 def write_manifest(rigname, fk, ik):
     '''
     Create or refresh one rig part's manifest. Runs at the end of the
-    connect phase, when every node it records exists and carries its
-    final name.
+    connect phase, when every node it records exists and has its final
+    name.
 
-    The node is reused across rebuilds, so anything another tool hangs on
+    The node is reused across rebuilds, so anything another tool adds to
     it survives, but every recorded connection is cleared and rewritten:
     a rebuild that changed a control count must not leave the old count's
     last controls listed.
@@ -259,8 +263,8 @@ def write_manifest(rigname, fk, ik):
                            rt_constants.TYPE_IK, TAG=tag)
             for tag in ('base', 'end')])
     if fk:
-        # The variable-FK controls carry no type prefix and count from 1;
-        # the per-joint ones carry FK and count from 0, one per joint
+        # The variable-FK control names have no type prefix and count from
+        # 1; the per-joint ones have FK and count from 0, one per joint
         _record(node, 'varFkCtrls', [
             rt_naming.fstr(rigname, rt_constants.CONTROL, '', NN)
             for NN in range(1, rt_constants.NUM_CTRL_FK + 1)])
@@ -617,7 +621,7 @@ class RigPart(object):
     One rig part as its manifest describes it.
 
     Every accessor reads the scene when called, so a RigPart held across a
-    rebuild still answers with the rebuilt rig.
+    rebuild describes the rebuilt rig.
     '''
 
     def __init__(self, node):
@@ -785,7 +789,7 @@ class RigPart(object):
         '''
         The controls an animator poses in one mode. The up-vector pair is
         shared by every IK mode and listed with each of them; FK lists the
-        base one too where it turns FK's root.
+        up-vector base control too where it turns FK's root joint.
 
         Arguments
             mode (int or str): Mode index, name or kind

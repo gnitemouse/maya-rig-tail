@@ -20,7 +20,7 @@ USING IT
         rt_pose.mirror(flip=True)           # swap the two sides
         rt_pose.key()
 
-    To work on a whole tail, name the tail or a mode:
+    To work on a whole tail, pass the tail or a mode:
 
         import rig_tail_meta as rt_meta
         rt_pose.reset(rt_meta.find_rig('C_tail'))
@@ -40,15 +40,16 @@ HOW THE CONTROLS ARE CHOSEN
        nothing, because every tail shares it.
     2. With mode, _targets takes the whole tails instead and picks from
        them: 'all', 'base', 'active', or one mode. The IK modes include the
-       up-vector controls, and FK includes the base one, which turns its
-       root. No mode includes the base control.
+       up-vector controls. FK includes the up-vector base control where it
+       turns FK's root joint. No mode includes the base control, which
+       'base' picks on its own.
 
 HOW THE CHANNELS ARE CHOSEN
 
     _channels returns every keyable channel of a control except visibility
     and proxies. A proxy shows a dial of the cog or the base control, and
     writing to it would change that dial. Locked channels, and channels
-    driven by anything but keys, are left alone and named in a warning
+    driven by anything but keys, are left alone and listed in a warning
     (rt_meta.blocked_by).
 
     Tails on Inherit: Cog all use the ALL TAILS dials. A write to one tail
@@ -82,8 +83,8 @@ HOW A MIRROR WORKS
 
        Each rotate channel mirrors on its own. That works in any rotate
        order, and a key at 370 degrees stays at 370.
-    4. _mirror_mode copies the mode too, if a whole tail or a mode was
-       named.
+    4. _mirror_mode copies the mode too, if the target was a whole tail or
+       a mode.
 
 ADDING TO IT
 
@@ -166,9 +167,9 @@ def controls(target=None, mode=None):
 
 def _targets(target, mode):
     '''
-    [(RigPart, controls, whole)] per tail a target names: the controls
-    picked from it, and whether the target named the tail rather than
-    some of its controls.
+    [(RigPart, controls, whole)] for each tail in a target: the controls
+    picked from it, and whether the target is the whole tail or a mode
+    rather than some of its controls.
     '''
     out = []
     for rig, named in _resolve(target):
@@ -189,10 +190,10 @@ def _targets(target, mode):
 
 def _resolve(target):
     '''
-    [(RigPart, controls or None)] for a target: the controls it names in a
-    tail, or None where it names the whole tail. Tails in the order first
-    named. Nodes of no tail are dropped, and so is the cog, which every
-    tail of a character shares.
+    [(RigPart, controls or None)] for a target: the controls it has in a
+    tail, or None where it refers to the whole tail. Tails come in the
+    order the target first refers to them. Nodes of no tail are dropped,
+    and so is the cog, which every tail of a character shares.
     '''
     if target is None:
         items = cmds.ls(sl=True) or []
@@ -298,7 +299,7 @@ def mirror(target=None, mode=None, flip=False, key=None):
     Arguments
         target: as controls(); None for the selected controls
         mode: as controls()
-        flip (bool): Swap the poses of the controls named and their
+        flip (bool): Swap the poses of the controls in target and their
             partners, both read before either is written
         key (bool or None): None keys channels already animated, True keys
             every channel written, False keys nothing
@@ -307,9 +308,9 @@ def mirror(target=None, mode=None, flip=False, key=None):
         dict: {plug: value} for every channel written
 
     Raises
-        ValueError: without flip, a control and its partner both named,
-            which leaves no side to copy from; or a pair whose frames are
-            not mirror images
+        ValueError: without flip, a control and its partner both in
+            target, which leaves no side to copy from; or a pair whose
+            frames are not mirror images
     '''
     named = _targets(target, mode)
     ctrls = []
@@ -329,7 +330,7 @@ def mirror(target=None, mode=None, flip=False, key=None):
                              f'both named; name one side, or flip')
     moves = list(pairs) + ([(b, a) for a, b in pairs] if flip else [])
 
-    # The mode goes across only for a tail named whole, or by a mode
+    # The mode goes across only for a whole tail, or a tail picked by mode
     whole = {rig for rig, _picked, w in named if w}
     switched = [(rig, partner) for rig, partner in tails
                 if rig in whole or (flip and partner in whole)]
@@ -390,7 +391,7 @@ def _mirror_pairs(ctrls):
         pairs.append((ctrl, other))
         if (rig, partner) not in tails:
             tails.append((rig, partner))
-    # A flip of both tails names the pair twice, once from each side
+    # A flip of both tails finds the pair twice, once from each side
     tails = [t for i, t in enumerate(tails)
              if (t[1], t[0]) not in tails[:i]]
     return pairs, tails, lone
@@ -619,9 +620,10 @@ def _free_dials(plan, skipped):
     '''
     Ready a {plug: value} write for the tails that inherit some of its
     dials. Each tail whose inherited dials it would change is switched to
-    Base. The inherited dials left are taken out of plan: they already show
-    their value, their tail could not be switched, or anything but keys
-    drives them on the cog, which goes to skipped.
+    Base. These inherited dials are taken out of plan:
+    - one that anything but keys drives on the cog, which goes to skipped
+    - every one of a tail left on Cog, because the write changes none of
+      its dials or set_inherit refused to switch it
 
     Return
         list: the RigParts switched to Base

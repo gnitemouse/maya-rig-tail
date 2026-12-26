@@ -29,8 +29,8 @@ HOW IT IS BUILT
     1. add_dashboard_to_cog adds two sections to the cog. ALL TAILS has one
        dial for each routed dial, named all_*. INHERIT has one flag for
        each tail, {rigname}_override, with the values Cog and Base.
-    2. add_override_to_control shows the flag on every control of the tail
-       that has the dials, as a proxy named Inherit.
+    2. add_override_to_control shows the flag on every control of the
+       tail, as a proxy named Inherit.
     3. build_override_conditions makes one condition node per tail and
        dial. It passes on the base control's value when the flag is on
        Base, and the ALL TAILS value when it is on Cog.
@@ -107,19 +107,19 @@ logger = logger_setup(__name__)
 
 def active():
     '''
-    Whether the dashboard should be built: MAIN_CONTROLLER is on and
-    RIGPARTS holds two or more parts, since a single tail has nothing to
-    centralize. Computed here rather than in rig_tail_constants so a
-    never-reloaded constants module cannot break the build.
+    Whether the Main Controller is built: MAIN_CONTROLLER is on and
+    RIGPARTS has two or more parts, since a single tail has nothing to
+    share. Worked out here and not in rig_tail_constants, so that a
+    constants module that was never reloaded can't break the build.
     '''
     return rt_constants.MAIN_CONTROLLER and len(rt_constants.RIGPARTS) >= 2
 
 def all_attr(attr):
-    '''Name of the ALL copy of a routed attribute on the cog.'''
+    '''Name of a routed dial's ALL TAILS copy on the cog.'''
     return f'{rt_constants.ALL_PREFIX}{attr}'
 
 def condition_node(rigname, attr):
-    '''Name of the override condition for one tail's routed attribute.'''
+    '''Name of the condition node for one tail's routed dial.'''
     return f'{rigname}_{attr}_override_{rt_constants.COND}'
 
 
@@ -127,14 +127,13 @@ def condition_node(rigname, attr):
 
 def routed_attr_specs(fk, ik, effects=None):
     '''
-    Specs of the attributes routed through the dashboard, honoring the
-    same gates that create them on the basectrl. Each entry is
-    (attr, addAttr kwargs) and MUST mirror the definitions in
+    The dials routed through the Main Controller, under the same settings
+    that make them on the base control. Each entry is (attr, addAttr
+    kwargs), and must match the definitions in
     rig_tail_stretch.add_stretch_attributes_to_basectrl,
     rig_tail_connect.add_twist_attributes_to_basectrl and
     rig_tail_anim.add_anim_attributes_to_basectrl. The IKFK mode and the
-    JNT SCALE attributes are deliberately left out: each tail decides
-    those alone.
+    JNT SCALE dials are left out, because each tail decides those alone.
 
     Arguments
         fk (bool): FK is being built
@@ -142,7 +141,7 @@ def routed_attr_specs(fk, ik, effects=None):
         effects (dict): The effects that are on; None for the settings
 
     Return
-        list: [(attr, kwargs), ...] for the active build options
+        list: [(attr, kwargs), ...] for the settings given
     '''
     effects = rt_constants.EFFECTS if effects is None else effects
     specs = list()
@@ -152,9 +151,9 @@ def routed_attr_specs(fk, ik, effects=None):
             ('squash', dict(at='float', dv=0, min=-10, max=10)),
             ('preserveVolume', dict(at='float', dv=1, min=0, max=1)),
         ]
-    # twist/roll/offset drive the IK spline handle and the FK SDK network
-    # (rig_tail_fk.connect_twist_roll), so they are routed whenever either
-    # mode is built, not only with IK.
+    # twist, roll and offset drive the IK spline handle and the FK set
+    # driven keys (rig_tail_fk.connect_twist_roll), so they are routed
+    # whenever either mode is built
     if fk or ik:
         specs += [(atr, dict(at='float', dv=0))
                   for atr in ('twist', 'roll', 'offset')]
@@ -210,11 +209,11 @@ def inherit_nice_name(rigname):
 
 def add_dashboard_to_cog(cog_ctrl, fk, ik):
     '''
-    Add the ALL TAILS and INHERIT sections to the cog control.
-    Runs in the setup phase (connect_cog), after the per-tail IKFK
-    switches, so the channel box reads: IKFK switches, ALL TAILS values,
-    Inherit flags. Existing attributes are kept (values survive a
-    rebuild) and relabeled in place; missing ones are added.
+    Add the ALL TAILS and INHERIT sections to the cog control. Runs in the
+    setup phase (connect_cog), after each tail's IKFK switch, so the
+    channel box lists the IKFK switches, then the ALL TAILS dials, then
+    the Inherit flags. An attribute that is already there keeps its value
+    and gets its label again; a missing one is added.
 
     Arguments
         cog_ctrl (str): Cog control
@@ -223,15 +222,15 @@ def add_dashboard_to_cog(cog_ctrl, fk, ik):
     '''
     logger.debug(f"Add main controller dashboard to '{cog_ctrl}'")
 
-    # ALL TAILS section: one real copy of every routed dial. Nice names
-    # are left to Maya ('all_wave_frequency' -> 'All Wave Frequency').
+    # ALL TAILS section: one real copy of every routed dial. Maya makes
+    # the nice names ('all_wave_frequency' becomes 'All Wave Frequency')
     rt_maya.add_attribute_enum(cog_ctrl, rt_constants.ALL_DIVIDER[0],
                               rt_constants.ALL_DIVIDER[1], rt_constants.ALL_DIVIDER[2])
     for attr, kwargs in routed_attr_specs(fk, ik):
         rt_maya.ensure_attr(cog_ctrl, all_attr(attr), k=1, **kwargs)
 
-    # INHERIT section: per-tail flags. Cog (default) takes the ALL TAILS
-    # values; Base the tail's own base control values.
+    # INHERIT section: one flag per tail. Cog, the default, takes the ALL
+    # TAILS values; Base takes the tail's own base control values
     rt_maya.add_attribute_enum(cog_ctrl, rt_constants.OVERRIDE_DIVIDER[0],
                               rt_constants.OVERRIDE_DIVIDER[1],
                               rt_constants.OVERRIDE_DIVIDER[2])
@@ -256,14 +255,14 @@ def cog_layout(fk, ik):
 
 def add_override_to_control(rigname, control):
     '''
-    Show the tail's Inherit flag on one of its controls as a proxy of the
-    real flag on the cog (same direction as the IKFK switch proxy), under
-    an ALL TAILS divider: the section on the cog it inherits from.
+    Show the tail's Inherit flag on one of its controls, as a proxy of the
+    real flag on the cog (like the IKFK switch proxy). It sits under an
+    ALL TAILS divider, named for the section on the cog it inherits from.
 
-    Added to every control that carries the routed dials, not just the
-    basectrl: the flag decides whether those dials are live, and an
-    animator holding an IK control could not see it from there.
-    It leads the channel box, above the IKFK section.
+    Every control of the tail gets it, not only the base control: the flag
+    decides whether the tail's dials are live, and an animator holding an
+    IK control couldn't see it otherwise. It comes first in the channel
+    box, above the IKFK section.
 
     Arguments
         rigname (str): Name of rig component
@@ -276,27 +275,26 @@ def add_override_to_control(rigname, control):
                               rt_constants.OVERRIDE_ALL_DIVIDER[2])
     rt_maya.add_attribute_enum(control, override, rt_constants.INHERIT_NICE,
                               pxy=f'{cog_ctrl}.{override}')
-    # A proxy keeps the nice name and enum labels it was made with,
-    # whatever its master is renamed to since, so an older proxy is
-    # relabeled here
+    # A proxy keeps the nice name and enum labels it was made with, even
+    # after its master is relabeled, so an older proxy gets them again here
     if cmds.attributeQuery(override, n=control, ex=1):
         cmds.addAttr(f'{control}.{override}', e=1, nn=rt_constants.INHERIT_NICE,
                      en=rt_constants.OVERRIDE_ENUM)
 
 def build_override_conditions(rigname, fk, ik):
     '''
-    Create/rewire the tail's override condition nodes: one per routed
-    dial, hard 2-way switch (no partial blends).
+    Create or rewire the tail's condition nodes, one per routed dial. Each
+    switches between two values and never blends them:
 
-        firstTerm    = cog.{rigname}_override   (== 1 -> Base)
-        colorIfTrueR = the tail's own value     (basectrl attr)
-        colorIfFalseR= cog.all_{attr}
-        outColorR    -> the attribute's downstream consumer
+        firstTerm     = cog.{rigname}_override   (1 is Base)
+        colorIfTrueR  = the tail's own value     (base control attribute)
+        colorIfFalseR = cog.all_{attr}
+        outColorR     -> whatever reads the dial
 
-    Idempotent: nodes and connections that already exist are reused, so
-    a light rebuild only rewires what cleanup disconnected.
+    Nodes and connections that are already there are reused, so a light
+    rebuild only rewires what the cleanup disconnected.
 
-    Runs in the setup phase (connect_basectrl), after the basectrl and
+    Runs in the setup phase (connect_basectrl), once the base control and
     cog attributes exist and before the connect phase reads
     resolved_plug().
 
@@ -325,18 +323,19 @@ def build_override_conditions(rigname, fk, ik):
 
 def resolved_plug(rigname, attr):
     '''
-    Plug consumers should read for a routed attribute: the override
-    condition's output when the dashboard built one, otherwise the
-    plain basectrl attribute. Self-gating, so every consumer (stretch
-    remaps, spline handle, FX expressions) calls it unconditionally and
-    a dashboard-off build wires straight to the basectrl.
+    The plug to read for a routed dial: the condition node's output when
+    the Main Controller built one, the base control's attribute otherwise.
+    It checks this itself, so everything that reads a dial (the stretch
+    remaps, the spline handle, the effect expressions) calls it in every
+    build, and a build without the Main Controller connects straight to
+    the base control.
 
     Arguments
         rigname (str): Name of rig component
-        attr (str): Routed attribute name (e.g. 'stretch', 'waveX')
+        attr (str): Routed dial name, such as 'stretch' or 'waveX'
 
     Return
-        str: Source plug for the attribute's consumers
+        str: the plug to connect from
     '''
     cond = condition_node(rigname, attr)
     if active() and cmds.objExists(cond):
@@ -345,9 +344,9 @@ def resolved_plug(rigname, attr):
 
 def ikfk_driver(rigname):
     '''
-    Driver plug for the tail's IKFK mode SDKs: its own switch on the cog,
-    with or without the dashboard, since the Inherit flag routes dials
-    only.
+    The plug that drives the tail's IKFK mode set driven keys: its own
+    switch on the cog, with or without the Main Controller, since the
+    Inherit flag routes only dials.
 
     Arguments
         rigname (str): Name of rig component
@@ -368,14 +367,14 @@ def retire_all_ikfk(cog_ctrl, rebuilt):
     driver. Called from cleanup_ctrlall, before anything it reads is
     swept.
 
-    Each tail keeps the mode it had: a tail whose flag read Cog ran on ALL
+    Each tail keeps the mode it had. A tail whose flag read Cog ran on ALL
     IKFK, so ALL IKFK's value, or its keys, go onto the tail's own switch.
-    A flag keyed to change over the shot is baked instead, the mode the
-    tail had at every frame any of the three was keyed, stepped. Neither
-    overwrites a switch that something else drives.
+    When the flag is keyed, the mode is baked instead: a stepped key at
+    every frame where the flag, ALL IKFK or the switch has a key. Neither
+    writes to a switch that is locked or driven by anything but keys.
 
-    An excluded part is not rebuilt, and its mode network still reads the
-    resolved driver; that is kept, fed straight from the tail's own
+    An excluded part isn't rebuilt, and its mode network still reads the
+    resolved driver. That driver is kept, fed straight from the tail's own
     switch, until the part is next rebuilt.
 
     Arguments
@@ -443,8 +442,8 @@ def _source(plug):
 
 def _standing_conditions(standing):
     '''
-    The override conditions the standing parts read, but for the pre-v1.1
-    IKFK ones, which retire_all_ikfk replaces.
+    The condition nodes the standing parts read, except the pre-v1.1 IKFK
+    ones, which retire_all_ikfk replaces.
     '''
     suffix = f'_override_{rt_constants.COND}'
     retired = f'_ikfk{suffix}'
@@ -458,9 +457,9 @@ def _flagged_parts(cog_ctrl):
     '''
     The rig parts whose Inherit flag or pre-v1.1 resolved driver may be on
     the cog: the listed ones, the built ones, and any whose flag is still
-    there after its rig was deleted by hand. That flag is known by its
-    labels. The oldest builds labelled it Off and On, as anyone might, so
-    one of those is left alone.
+    there after its rig was deleted by hand. Such a flag is recognized by
+    its labels. The oldest builds labeled it Off and On, as anyone might,
+    so a flag with those labels is left alone.
 
     Arguments
         cog_ctrl (str): Cog control
@@ -484,22 +483,23 @@ def _flagged_parts(cog_ctrl):
 
 def cleanup_ctrlall(fk, ik):
     '''
-    Remove dashboard leftovers before a rebuild; called from
-    cleanup_rig every build. When the dashboard is off (option
-    unchecked, or RIGPARTS dropped below 2) every dashboard attribute
-    and condition node goes. When it is on, only stale pieces go:
-    conditions/attrs of parts no longer built, or of attributes whose
-    effect/build gates turned off. Live pieces are kept so ALL
-    TAILS values and per-tail Inherit choices survive the rebuild; the
-    connect phase re-adds and re-wires them idempotently.
+    Remove what the Main Controller settings no longer need, before a
+    rebuild. cleanup_rig calls it in every build.
+
+    With the Main Controller off (MAIN_CONTROLLER off, or fewer than two
+    parts in RIGPARTS), every attribute and condition node it made goes.
+    With it on, only the pieces nothing uses go: those of parts no longer
+    built, and of dials whose settings are off. The rest is kept, so the
+    ALL TAILS values and each tail's Inherit choice survive the rebuild,
+    and the connect phase adds and rewires only what is missing.
 
     A part this build leaves standing (rt_cache.standing_parts) reads its
-    dials through its conditions, so those stay whatever the settings are,
-    with the flag and the ALL TAILS values they read.
+    dials through its condition nodes. Those stay whatever the settings
+    are, with the flag and the ALL TAILS values they read.
 
-    Nodes are removed with rt_maya.remove (disconnect first), so a
-    condition still referenced by an FX expression cannot cascade the
-    delete through the expression web.
+    Condition nodes are disconnected before they are deleted
+    (rt_maya.remove_nodes), so one that an effect expression still reads
+    can't take the expressions with it.
 
     Arguments
         fk (bool): FK is being built
@@ -522,32 +522,31 @@ def cleanup_ctrlall(fk, ik):
         attrs = [attr for attr, _ in routed_attr_specs(fk, ik)]
         expected_nodes |= {condition_node(rigname, attr)
                            for rigname in rt_constants.RIGPARTS for attr in attrs}
-    # One disconnect pass and one delete for every stale condition
-    # (rt_maya.remove_nodes keeps remove()'s disconnect-before-delete rule,
-    # so a condition still referenced by an FX expression cannot cascade)
+    # One disconnect pass and one delete for every unused condition.
+    # rt_maya.remove_nodes disconnects first, like remove(), so a condition
+    # that an effect expression still reads can't take it with it
     rt_maya.remove_nodes([node for node
                          in cmds.ls(f'*_override_{rt_constants.COND}',
                                     type='condition') or []
                          if node not in expected_nodes])
 
-    # Control Inherit attrs (before their cog masters, so a proxy is
-    # not left pointing at a deleted master). When the dashboard is off
-    # everything goes. When it is on, only an 'override_divider' goes: it
-    # labels the cog's section, and controls use 'override_all_divider'.
-    # Every control carries the flag, not just the basectrl, so the
-    # controls are found by asking which of them holds the attribute rather
-    # than by rebuilding the name of each set. Only the parts being rebuilt:
-    # a standing part's controls keep theirs.
+    # The controls' Inherit attributes, before their masters on the cog, so
+    # that no proxy is left pointing at a deleted master. With the Main
+    # Controller off, all of them go. With it on, only an
+    # 'override_divider' goes: that one labels the cog's section, and
+    # controls use 'override_all_divider'. Only the parts being rebuilt: a
+    # standing part's controls keep theirs.
     for control in cmds.ls(f'*_{rt_constants.CTRL}', type='transform') or []:
         # The cog matches the pattern and holds the masters, and
-        # 'override_divider' is its own INHERIT divider: swept from it, the
-        # divider came back on every rebuild at the bottom of the cog,
-        # under the flags it labels
+        # 'override_divider' is its own INHERIT divider. Removed from the
+        # cog, it would come back at the bottom on the next rebuild, under
+        # the flags it labels
         if control == cog_ctrl:
             continue
         held = set(cmds.listAttr(control, ud=1) or [])
-        # Which tail's flag this control carries is what identifies it,
-        # so a control named outside the templates is still swept
+        # Every control of a tail has the flag, so the flags a control has
+        # say which tail it belongs to. A control named outside the
+        # templates is still found
         flags = {rt_naming.fstr(rigname, rt_constants.OVERRIDE)
                  for rigname in rebuilt} & held
         if not flags:
@@ -562,8 +561,8 @@ def cleanup_ctrlall(fk, ik):
         return
 
     # Cog attributes: ALL TAILS values, dividers, Inherit flags, the old
-    # resolved drivers. Sweep every one the current build does not expect,
-    # and nothing that only looks like one.
+    # resolved drivers. Remove every one the current build doesn't expect,
+    # and nothing that only looks like one
     expected_attrs = set()
     if act:
         expected_attrs = {all_attr(attr)
