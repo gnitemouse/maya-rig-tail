@@ -45,7 +45,6 @@ from rig_tail_qt import QtWidgets, QtCore, wrapInstance
 
 import rig_tail_constants as rt_constants
 import rig_tail_maya as rt_maya
-import rig_tail_mirror as rt_mirror
 import rig_tail_build_ui as rt_build_ui  # reuse RigPartsEditor
 
 

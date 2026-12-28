@@ -124,7 +124,6 @@ import rig_tail_curve as rt_curve
 import rig_tail_naming as rt_naming
 import rig_tail_maya as rt_maya
 import rig_tail_cache as rt_cache
-import rig_tail_joint as rt_joint
 import rig_tail_matrix as rt_matrix
 import rig_tail_ctrlall as rt_ctrlall
 import rig_tail_mirror as rt_mirror

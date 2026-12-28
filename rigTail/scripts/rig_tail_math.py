@@ -45,7 +45,7 @@ import bisect
 import math
 import maya.cmds as cmds
 import maya.api.OpenMaya as om
-from logger_config import logger_setup, abort_build
+from logger_config import logger_setup
 
 logger = logger_setup(__name__)
 

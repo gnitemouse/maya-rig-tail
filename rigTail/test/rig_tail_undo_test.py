@@ -29,7 +29,6 @@ Functions:
 
 import os
 import re
-import sys
 import tempfile
 
 import rig_tail_ui_sync_test as rt_ui_sync_test

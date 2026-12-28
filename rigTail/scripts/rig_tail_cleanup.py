@@ -953,9 +953,9 @@ def _rescue_from_root(root_grp, parts, joint_ids=()):
 
     Everything directly under the geometry and skeleton groups is moved,
     not only the cached BN chains. They can also hold meshes and joints of
-    the rest of the character. Then comes
-    everything else directly under the root that the build didn't make, and
-    last any kept chain that is elsewhere in the hierarchy.
+    the rest of the character. Then comes everything else directly under
+    the root that the build didn't make, and last any kept chain that is
+    elsewhere in the hierarchy.
 
     Children are used by full path (see unique_path). A node that can't be
     moved is returned to the caller, which keeps the root group.

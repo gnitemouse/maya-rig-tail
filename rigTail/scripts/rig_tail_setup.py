@@ -146,7 +146,6 @@ import rig_tail_maya as rt_maya
 import rig_tail_naming as rt_naming
 import rig_tail_mirror as rt_mirror
 import math
-import re
 
 logger = logger_setup(__name__)
 

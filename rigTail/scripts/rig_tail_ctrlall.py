@@ -68,7 +68,7 @@ THINGS TO WATCH FOR
 Functions:
     active: whether the Main Controller is built with these settings
     routed_attr_specs: the dials that the cog shares
-    all_dial_names: every ALL TAILS name a build has put on the cog
+    all_dial_names: every ALL TAILS name a build can put on the cog
     all_condition_nodes: every condition node a build has made for some
         parts
     add_dashboard_to_cog: add the ALL TAILS and INHERIT sections to the cog
@@ -174,15 +174,15 @@ def routed_attr_specs(fk, ik, effects=None):
 
 
 def _all_dials():
-    '''Every dial a build routes, whichever effects are on now.'''
+    '''Every dial a build can route, whether its effect is on now or not.'''
     every = dict.fromkeys(rt_constants.EFFECTS, True)
     return [attr for attr, _ in routed_attr_specs(True, True, every)]
 
 
 def all_dial_names():
     '''
-    The ALL TAILS attributes a build puts on the cog, whichever effects
-    are on now.
+    The ALL TAILS attributes a build can put on the cog, whether their
+    effects are on now or not.
 
     Return
         set: attribute long names

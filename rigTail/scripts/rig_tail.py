@@ -100,18 +100,14 @@ from logger_config import logger_setup, abort_build
 import rig_tail_constants as rt_constants
 import rig_tail_joint as rt_joint
 import rig_tail_layout as rt_layout
-import rig_tail_math as rt_math
-import rig_tail_matrix as rt_matrix
 import rig_tail_naming as rt_naming
 import rig_tail_cache as rt_cache
 import rig_tail_maya as rt_maya
-import rig_tail_ctrlall as rt_ctrlall
 import rig_tail_control as rt_control
 import rig_tail_curve as rt_curve
 import rig_tail_fk as rt_fk
 import rig_tail_stretch as rt_stretch
 import rig_tail_keep as rt_keep
-import rig_tail_anim as rt_anim
 import rig_tail_connect as rt_connect
 # rig_tail_cleanup: teardown, and the setup of the rig's structure
 import rig_tail_cleanup as rt_cleanup
