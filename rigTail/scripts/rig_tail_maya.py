@@ -68,23 +68,17 @@ Functions:
         force_refresh: evaluate the scene during a build
         ensure_plugins: load the plugins a build needs
     Finding nodes:
-        obj_exists: whether a node exists
         existing: the nodes of a list that exist
         unique_path: the full path of a node, if there is only one
         leaf: the short name at the end of a path
         is_end_joint: whether a joint is an '_ee_' joint
         is_marked_stray: whether Tail Setup marked a joint as stray
         is_geometry: whether a node is a mesh
-        list_hierarchy: every transform under a node
-        get_geometry_from_scene: the meshes at the top level of the scene
         get_constraint: the constraints on a node
     Creating and deleting nodes:
         create_node: a node, unless its name is taken
         current_node_type: a node type's name in the running Maya
         create_group: a group
-        create_condition: a condition node
-        create_condition_multi: one that switches several attributes
-        create_curveinfo: a curveInfo node on a curve
         get_num_cv: the number of CVs of a curve
         sdk: a set driven key
         swap_shapes: replace the shapes of a transform
@@ -118,7 +112,6 @@ Functions:
         finalize_joint_channels: the same for every joint of the rig
     Visibility and color:
         set_visibility: a node's visibility and its channel, unless driven
-        set_transform_visibility: the channels of a transform
         set_curve_visibility: the visibility of a curve
         set_group_visibility: the visibility of a group
         set_joint_color: the viewport color of a joint
@@ -128,7 +121,6 @@ Functions:
         keep_weights: whether painted weights are kept
         bind_geometry: bind the geometry of a rig part
         unbind_geometry: unbind it
-        unbind_geometry_all: unbind every mesh
         geometry_transforms: the meshes in the geometry group
         geometry_matches_rigname: whether a mesh belongs to a rig part
         find_geometry_for_rigname: the meshes of a rig part
@@ -374,19 +366,6 @@ def ensure_plugins(plugins=('matrixNodes',)):
 
 # OBJECT EXISTENCE AND DELETION ========================================
 
-def obj_exists(node):
-    """
-    Whether a Maya object exists.
-
-    Arguments
-        node (str): Node name
-
-    Return
-        bool: True if object exists
-    """
-    return cmds.objExists(node)
-
-
 def unique_path(node):
     '''
     Resolve a node name to its one full DAG path.
@@ -622,22 +601,6 @@ def get_constraint(node, typ=None):
         return cmds.listRelatives(node, typ='constraint') or []
 
 
-def get_geometry_from_scene():
-    """
-    The geometry that isn't in a group: the mesh transforms at the top
-    level of the scene.
-
-    Return
-        list: List of mesh transform names
-    """
-    geometry = []
-    objects = cmds.ls(assemblies=True)
-    for obj in objects:
-        if is_geometry(obj):
-            geometry.append(obj)
-    return geometry
-
-
 def is_geometry(node):
     """
     Whether a node is a mesh or a transform with a mesh shape.
@@ -659,35 +622,6 @@ def is_geometry(node):
             if cmds.objectType(shp, i='mesh'):
                 return True
     return False
-
-
-def list_hierarchy(root, end=None, predicate=None):
-    """
-    Every transform under a node, walked without recursion.
-
-    Arguments
-        root (str): Starting transform
-        end (str): Optional stop node
-        predicate (callable): Optional filter function
-
-    Return
-        list: List of transforms matching criteria
-    """
-    result = []
-    stack = [root]
-    
-    while stack:
-        node = stack.pop()
-        if node == end:
-            break
-        
-        if predicate is None or predicate(node):
-            result.append(node)
-        
-        children = cmds.listRelatives(node, typ='transform') or []
-        stack.extend(reversed(children))
-    
-    return result
 
 
 # CONNECTION OPERATIONS ================================================
@@ -1181,21 +1115,6 @@ def set_visibility(node, value, k=1, cb=1, l=0, keep_locked=False):
     set_channel_flags(node, ['visibility'], k=k, cb=cb, l=l)
 
 
-def set_transform_visibility(node, k=1, cb=1, l=0):
-    """
-    Show, hide or lock a transform's translate and rotate channels.
-
-    Arguments
-        node (str): Node to modify
-        k (int): Keyable flag
-        cb (int): Channel box flag
-        l (int): Lock flag
-    """
-    # translate/rotate exist on every transform-derived node, so no
-    # per-axis attributeQuery (same reasoning as set_joint_channels)
-    set_channel_flags(node, ['translate', 'rotate'], k=k, cb=cb, l=l)
-
-
 def set_curve_visibility(curve, visibility=1):
     """
     Set a curve's visibility, and make it and its channels non-keyable.
@@ -1503,68 +1422,6 @@ def create_group(group, parent=None):
     return group
 
 
-def create_condition(node, firstTerm=None, secondTerm=0, op=0):
-    """
-    Create a condition node.
-
-    Arguments
-        node (str): Condition node name
-        firstTerm (str): Plug to connect to firstTerm
-        secondTerm (float): secondTerm value
-        op (int): Operation (0=equal, 1=not equal, 2=greater, 3=greater or equal,
-                  4=less, 5=less or equal)
-
-    Return
-        str: Condition node name
-    """
-    create_node('condition', node)
-    cmds.setAttr(f"{node}.operation", op)
-    cmds.setAttr(f"{node}.secondTerm", secondTerm)
-    cmds.setAttr(f"{node}.colorIfTrueR", 1)
-    cmds.setAttr(f"{node}.colorIfFalseR", 0)
-    cmds.setAttr(f"{node}.colorIfTrueG", 0)
-    cmds.setAttr(f"{node}.colorIfFalseG", 1)
-    if firstTerm:
-        ensure_connect(firstTerm, f"{node}.firstTerm")
-    return node
-
-
-def create_condition_multi(driveattr, drivenattrs, node=None, secondTerm=0, op=0):
-    """
-    Create a condition node whose on and off values drive several
-    attributes.
-
-    Arguments
-        driveattr (str): Attribute that drives firstTerm
-        drivenattrs (list): List of driven attributes
-        node (str): Optional condition node name
-        secondTerm (float): secondTerm value for the on state
-        op (int): Operation
-
-    Return
-        str: Condition node name
-    """
-    driveattr_nn = driveattr.replace('.', '_')
-    driven_nn = drivenattrs[0].replace('.', '_')
-    if node:
-        cond = create_node('condition', node)
-    else:
-        cond = create_node('condition', f"{driveattr_nn}_{driven_nn}")
-    if cond:
-        cmds.setAttr(f"{cond}.operation", op)
-        cmds.setAttr(f"{cond}.secondTerm", secondTerm)
-        cmds.setAttr(f"{cond}.colorIfTrueR", 1)
-        cmds.setAttr(f"{cond}.colorIfFalseR", 0)
-        cmds.setAttr(f"{cond}.colorIfTrueG", 0)
-        cmds.setAttr(f"{cond}.colorIfFalseG", 1)
-    else:
-        cond = node
-    ensure_connect(driveattr, f"{cond}.firstTerm")
-    for attr in drivenattrs:
-        ensure_connect(f"{cond}.outColor.outColorR", attr)
-    return cond
-
-
 # CURVE UTILITIES ======================================================
 
 def get_num_cv(curve):
@@ -1585,34 +1442,6 @@ def get_num_cv(curve):
         num_cv -= degree
     logger.trace(f"numcv:{num_cv} spans:{spans} degree:{degree} form:{form}")
     return num_cv, spans, degree
-
-
-def create_curveinfo(rigname, curve, typ=''):
-    """
-    Create a curveInfo node that measures a curve's length.
-
-    Arguments
-        rigname (str): Rig component name
-        curve (str): Curve name
-        typ (str): Type prefix
-
-    Return
-        str: CurveInfo node name
-    """
-    curveinfo = rt_naming.fstr(rigname, rt_constants.CURVEINFO, typ)
-    if cmds.objExists(curveinfo):
-        return curveinfo
-    crvshape = cmds.listRelatives(curve, s=True, ni=True)[0]
-    connections = cmds.listConnections(f"{crvshape}.worldSpace[0]") or []
-    bool_create_curveinfo = True
-    for cnt in connections:
-        if cmds.nodeType(cnt) == 'curveInfo':
-            cmds.rename(cnt, curveinfo)
-            bool_create_curveinfo = False
-    if bool_create_curveinfo:
-        create_node('curveInfo', curveinfo)
-        ensure_connect(f"{crvshape}.worldSpace[0]", f"{curveinfo}.inputCurve")
-    return curveinfo
 
 
 # SDK ==================================================================
@@ -2075,20 +1904,6 @@ def unbind_geometry(rigname, force=False):
                      f'{len(kept)} mesh(es): '
                      f'{", ".join(g.split("|")[-1] for g in kept)}')
     return kept
-
-
-def unbind_geometry_all():
-    '''
-    Unbind every mesh at the top level of the scene and in the geometry
-    group.
-    '''
-    logger.trace(f"Unbind geometry")
-    geos = get_geometry_from_scene()
-    for geo in geos:
-        if is_geometry(geo):
-            unbind_skincluster(geo)
-    for geo in geometry_transforms():
-        unbind_skincluster(geo)
 
 
 def _delete_orphan_bindposes(poses):

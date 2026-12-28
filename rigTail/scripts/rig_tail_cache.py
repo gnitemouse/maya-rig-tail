@@ -50,7 +50,7 @@ THINGS TO WATCH FOR
     every part down in full.
 
     This module is imported by most of the others. Import modules that need
-    it inside a function, as cache_controls_ik does.
+    it inside a function, as is_built does.
 
 Functions:
     Rig parts:
@@ -68,10 +68,6 @@ Functions:
         validate_cache: catch up with changes to RIGPARTS and ROOT
         validate_cache_structure: whether the rig's structure changed
         validate_cache_joints: whether the joints of a part changed
-    IK controls:
-        cache_controls_ik: find and store the IK controls of a part
-        get_cached_controls_ik: the stored IK controls
-        clear_control_cache: forget them
 """
 
 import maya.cmds as cmds
@@ -80,10 +76,6 @@ import rig_tail_constants as rt_constants
 import math
 
 logger = logger_setup(__name__)
-
-# Module-level control cache
-_CONTROL_CACHE = {}
-
 
 def active_parts():
     """
@@ -414,48 +406,3 @@ def validate_cache_joints(rigname, tol=None):
             return True
 
     return False  # Joints unchanged
-
-
-def cache_controls_ik(rigname):
-    """
-    Find a rig part's IK controls in the scene and store them.
-
-    rig_tail_control is imported inside the call, since it imports this
-    module in turn.
-
-    Arguments
-        rigname (str): Name of rig component
-
-    Return
-        tuple: (ik_controls, ik_ctrlgrps) dicts
-    """
-    global _CONTROL_CACHE
-    if rigname not in _CONTROL_CACHE:
-        import rig_tail_control as rt_control
-        _CONTROL_CACHE[rigname] = rt_control.get_controls_ik(rigname)
-    return _CONTROL_CACHE[rigname]
-
-
-def clear_control_cache():
-    """
-    Drop every stored control, so the next read searches the scene again.
-
-    Called at the start of each build and cleanup: the cache must never
-    outlast the scene it was read from.
-    """
-    global _CONTROL_CACHE
-    _CONTROL_CACHE.clear()
-
-
-def get_cached_controls_ik(rigname):
-    """
-    A rig part's IK controls, searching the scene only when none are
-    stored.
-
-    Arguments
-        rigname (str): Name of rig component
-
-    Return
-        tuple: (ik_controls, ik_ctrlgrps) dicts
-    """
-    return cache_controls_ik(rigname)

@@ -23,7 +23,6 @@ THINGS TO WATCH FOR
 
 Functions:
     get_joint_chain: the joints of a chain, base to tip
-    get_joint_hierarchy: every joint under a joint, parents first
     get_joint_position_from_list: the world positions of some joints
     is_equal_joint: whether two joints are in the same place and pose
     set_joint_attributes: label each joint with its joint_pos
@@ -103,36 +102,6 @@ def _same_rigpart(parent, child):
     here = rt_naming.get_rigname(parent, rt_constants.JOINT)
     below = rt_naming.get_rigname(child, rt_constants.JOINT)
     return not (here and below and here != below)
-
-
-def get_joint_hierarchy(start_jnt, end_jnt=None):
-    """
-    Every joint under a joint, in a fixed DAG order, parents first.
-
-    Arguments
-        start_jnt (str): Starting joint name or DAG path
-        end_jnt (str): Optional ending joint (name or path)
-
-    Return
-        list: List of joint DAG paths in DAG order
-    """
-    start_jnt = rt_maya.unique_path(start_jnt)
-    if not start_jnt:
-        return []
-    end_jnt = rt_maya.unique_path(end_jnt) if end_jnt else None
-
-    dag = cmds.ls(start_jnt, dag=True, type='joint', long=True)
-    if not dag:
-        return []
-
-    joints = []
-    for j in dag:
-        if rt_maya.is_end_joint(j):
-            break
-        joints.append(j)
-        if end_jnt and j == end_jnt:
-            break
-    return joints
 
 
 def get_joint_position_from_list(joints):

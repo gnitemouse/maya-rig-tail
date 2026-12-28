@@ -1676,13 +1676,13 @@ such as `GRP`, `CTRL` and `JNT`.
 
 | For | Functions |
 |---|---|
-| Finding nodes | `obj_exists`, `existing`, `unique_path`, `leaf`, `is_end_joint`, `is_marked_stray`, `is_geometry`, `list_hierarchy`, `get_geometry_from_scene`, `get_constraint` |
-| Creating and deleting nodes | `create_node`, `current_node_type`, `create_group`, `create_condition`, `create_condition_multi`, `create_curveinfo`, `get_num_cv`, `sdk`, `swap_shapes`, `remove`, `remove_nodes`, `shared_node_names` |
+| Finding nodes | `existing`, `unique_path`, `leaf`, `is_end_joint`, `is_marked_stray`, `is_geometry`, `get_constraint` |
+| Creating and deleting nodes | `create_node`, `current_node_type`, `create_group`, `get_num_cv`, `sdk`, `swap_shapes`, `remove`, `remove_nodes`, `shared_node_names` |
 | Parenting and placing | `parent_to`, `is_parent`, `match_transform`, `opm`, `reset_opm`, `reset_transforms` |
 | Connections | `ensure_connect`, `break_connection`, `disconnect_all`, `disconnect_nodes`, `curveinfo_consumers` |
 | Attributes and channels | `ensure_attr`, `edit_attribute`, `add_attribute_enum`, `set_attr_value`, `remove_attribute`, `attribute_is_reusable`, `attribute_is_proxy`, `set_channel_flags`, `has_non_default_locked_attributes`, `set_joint_channels`, `finalize_joint_channels` |
-| Visibility and color | `set_visibility`, `set_transform_visibility`, `set_curve_visibility`, `set_group_visibility`, `set_joint_color`, `color_skeletons` |
-| Binding | `bind_enabled`, `keep_weights`, `bind_geometry`, `unbind_geometry`, `unbind_geometry_all`, `geometry_transforms`, `geometry_matches_rigname`, `find_geometry_for_rigname`, `report_missing_geometry`, `bind_skincluster`, `unbind_skincluster`, `find_skincluster`, `mesh_skinclusters`, `skinclusters_for_joints`, `skin_influence_indices`, `joints_missing_from_skin`, `add_missing_influences`, `rebaseline_skin` |
+| Visibility and color | `set_visibility`, `set_curve_visibility`, `set_group_visibility`, `set_joint_color`, `color_skeletons` |
+| Binding | `bind_enabled`, `keep_weights`, `bind_geometry`, `unbind_geometry`, `geometry_transforms`, `geometry_matches_rigname`, `find_geometry_for_rigname`, `report_missing_geometry`, `bind_skincluster`, `unbind_skincluster`, `find_skincluster`, `mesh_skinclusters`, `skinclusters_for_joints`, `skin_influence_indices`, `joints_missing_from_skin`, `add_missing_influences`, `rebaseline_skin` |
 | Running a build | `build_performance_scope`, `build_timer`, `timed`, `force_refresh`, `ensure_plugins` |
 
 #### rig_tail_joint.py
@@ -1690,7 +1690,6 @@ such as `GRP`, `CTRL` and `JNT`.
 | Function | What it does |
 |---|---|
 | `get_joint_chain(start, end=None)` | Returns the joints of a chain. It stops where the rig part changes |
-| `get_joint_hierarchy(start_jnt, end_jnt=None)` | Returns every joint under a joint, parents first |
 | `get_joint_position_from_list(joints)` | Returns the world positions of a list of joints |
 | `is_equal_joint(joint1, joint2, tolerance=0.1)` | Returns whether two joints have the same position and rotation |
 | `set_joint_attributes(joints)` | Stores each joint's place along the chain, from 0 to 1 |
@@ -1701,9 +1700,9 @@ such as `GRP`, `CTRL` and `JNT`.
 |---|---|
 | Lists of numbers and points | `linspace`, `cumulative_lengths`, `length_fractions`, `nearest_index` |
 | Curves | `clamp_degree`, `clamped_uniform_knots`, `greville_fractions`, `bspline_point`, `bspline_arclength_table`, `bspline_at_arclength` |
-| Vectors and matrices | `transform_vector`, `invert_matrix`, `get_vec_length`, `axis_vector_colinearity` |
-| Positions of nodes | `get_world_pos`, `get_local_pos`, `get_local_vec`, `get_local_vec_to_worldspace` |
-| Orientation of nodes | `get_axis_orientation`, `get_local_orientation` |
+| Vectors and matrices | `transform_vector`, `invert_matrix`, `get_vec_length` |
+| Positions of nodes | `get_world_pos` |
+| Orientation of nodes | `get_local_orientation` |
 
 #### rig_tail_mirror.py
 
@@ -1727,7 +1726,6 @@ such as `GRP`, `CTRL` and `JNT`.
 | `scene_order()` | Returns the rig parts in the order the cog lists them |
 | `add_part(name, anchor=None)`, `place_index(roster, name, anchor=None, scene=None)`, `order_parts(names)` | Add rig parts without moving the others |
 | `validate_cache()`, `validate_cache_structure(fk=None, ik=None)`, `validate_cache_joints(rigname, tol=None)` | Compare the scene and settings with the last build |
-| `get_cached_controls_ik(rigname)`, `cache_controls_ik(rigname)`, `clear_control_cache()` | Remember a tail's IK controls during a build |
 
 #### rig_tail_restpose.py
 

@@ -35,14 +35,9 @@ Functions:
     Vectors and matrices:
         transform_vector: turn a displacement by a matrix
         invert_matrix: the inverse of a matrix
-        axis_vector_colinearity: the local axis closest to a vector
     Nodes:
         get_world_pos: the world position of a node
-        get_local_pos: its local position
         get_vec_length: the distance between two nodes
-        get_local_vec: the direction from one node to another
-        get_local_vec_to_worldspace: a local axis in world space
-        get_axis_orientation: the world axis that some nodes run along
         get_local_orientation: the local axis that a chain runs along
 """
 
@@ -340,50 +335,6 @@ def bspline_at_arclength(points, cumulative, target):
             for c in range(3)]
 
 
-def get_axis_orientation(nodes, secondary_axis=False):
-    """
-    Guess the world axis a list of objects runs along, from the spread of
-    their world pivot positions.
-
-    Arguments
-        nodes (list): List of objects
-        secondary_axis (bool): If True, return a second axis to go with it;
-            else the axis along which the pivots spread the most
-
-    Return
-        str: '+x', '+y', or '+z' representing the axis
-    """
-    node_pos = []
-    for node in nodes:
-        node_pos.append(cmds.xform(node, q=1, ws=1, rp=1))
-
-    # Get range of XYZ values
-    range_xyz = []
-    for values in zip(*node_pos):
-        floats = sorted(values)
-        min_val = round(floats[0], 5)
-        max_val = round(floats[-1], 5)
-        axis_range = max_val - min_val
-        range_xyz.append(axis_range)
-
-    # Compare edges of bounding box
-    if range_xyz[0] > range_xyz[1] and range_xyz[0] > range_xyz[2]:
-        if not secondary_axis:
-            return '+x'
-        else:
-            return '+y'
-    elif range_xyz[1] > range_xyz[0] and range_xyz[1] > range_xyz[2]:
-        if not secondary_axis:
-            return '+y'
-        else:
-            return '+z'
-    else:
-        if not secondary_axis:
-            return '+z'
-        else:
-            return '+y'
-
-
 def get_local_orientation(nodes, tol=1e-5):
     """
     Which local axis of the first node the chain runs along.
@@ -447,19 +398,6 @@ def get_local_orientation(nodes, tol=1e-5):
     return result
 
 
-def get_local_pos(node):
-    """
-    A node's local (object space) position.
-
-    Arguments
-        node (str): Node name
-
-    Return
-        list: [x, y, z] local position
-    """
-    return cmds.xform(node, q=1, os=1, t=1)
-
-
 def get_world_pos(node):
     """
     A node's world position.
@@ -471,39 +409,6 @@ def get_world_pos(node):
         list: [x, y, z] world position
     """
     return cmds.xform(node, q=1, ws=1, t=1)
-
-
-def get_local_vec_to_worldspace(node, vec=om.MVector.kXaxisVector):
-    """
-    A local axis vector in world space.
-
-    Arguments
-        node (str): Node name
-        vec (MVector): Local vector to transform (default X-axis)
-
-    Return
-        MVector: Normalized worldspace vector
-    """
-    matrix = om.MGlobal.getSelectionListByName(node).getDagPath(0).inclusiveMatrix()
-    vec = (vec * matrix).normal()
-    return vec
-
-
-def get_local_vec(start_node, end_node):
-    """
-    The normalized direction vector from start to end node.
-
-    Arguments
-        start_node (str): Start node name
-        end_node (str): End node name
-
-    Return
-        MVector: Normalized direction vector
-    """
-    start = om.MVector(get_world_pos(start_node))
-    end = om.MVector(get_world_pos(end_node))
-    vec = om.MVector(end - start).normal()
-    return vec
 
 
 def get_vec_length(start_node, end_node):
@@ -522,29 +427,3 @@ def get_vec_length(start_node, end_node):
     length = om.MVector(end - start).length()
     return length
 
-
-def axis_vector_colinearity(node, vec):
-    """
-    Which local axis of a node points most nearly along a world vector.
-
-    Arguments
-        node (str): Node name
-        vec (tuple/list): World vector to compare
-
-    Return
-        str: 'x', 'y', or 'z'
-    """
-    vec = om.MVector(vec)
-    x = vec * get_local_vec_to_worldspace(node, vec=om.MVector.kXaxisVector)
-    y = vec * get_local_vec_to_worldspace(node, vec=om.MVector.kYaxisVector)
-    z = vec * get_local_vec_to_worldspace(node, vec=om.MVector.kZaxisVector)
-
-    maxi = max(x, y, z)
-    if maxi == x:
-        return 'x'
-    elif maxi == y:
-        return 'y'
-    elif maxi == z:
-        return 'z'
-    else:
-        abort_build(logger, 'Failed to compute axis vector colinearity.')
