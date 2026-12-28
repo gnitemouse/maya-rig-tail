@@ -89,10 +89,6 @@ THINGS TO WATCH FOR
     rest of the character, and other rigging can depend on where it is
     (_own_top_level).
 
-    Rigs from older builds can have shared nodes, which break when the rig
-    is referenced twice. The flag can't be removed, so remove_shared_nodes
-    deletes the nodes and the part gets a full teardown.
-
 Functions:
     Teardown:
         cleanup_rig: take down every part that is being built
@@ -103,7 +99,6 @@ Functions:
         cleanup_disabled_effects: delete those of effects switched off
         cleanup_dangling_unit_conversions: delete unused conversion nodes
         cleanup_dangling_curveinfo: delete curveInfo nodes without a curve
-        remove_shared_nodes: delete the shared nodes of an older build
         part_sdk_curves: the driven-key curves the build made for some parts
         fx_expression_patterns: names of the effect expressions of a part
         fx_effect_patterns: names of the nodes one effect owns
@@ -356,8 +351,6 @@ def cleanup_rig(fk, ik):
     # The mirror measurement is stored per build, and Setup can re-orient a
     # chain between two builds of one session
     rt_mirror.clear_sign_cache()
-    # Before the caches are validated, since this can delete cached joints
-    legacy_parts = remove_shared_nodes(rt_cache.active_parts())
     # Validate cache
     rt_cache.validate_cache()
     # Control count and build-mode changes invalidate the node layout for
@@ -396,8 +389,7 @@ def cleanup_rig(fk, ik):
             with rt_maya.timed('cleanup.unbind'):
                 rt_maya.unbind_geometry(rigname)
 
-            if (rt_constants.FORCE_REBUILD or joints_changed
-                    or structure_changed or rigname in legacy_parts):
+            if rt_constants.FORCE_REBUILD or joints_changed or structure_changed:
                 with rt_maya.timed('cleanup.teardown_full'):
                     cleanup_rigname(rigname, fk=True, ik=True,
                                     utility_nodes=utility_nodes,
@@ -427,46 +419,6 @@ def cleanup_rig(fk, ik):
     if dead:
         cmds.delete(dead)
         cleanup_dangling_unit_conversions()
-
-def remove_shared_nodes(parts):
-    '''
-    Delete the shared nodes an older build left on these parts, and return
-    the parts that had any, which then need a full teardown.
-
-    A rig file with shared nodes cannot be referenced twice (see
-    rt_maya.create_node). The flag cannot be cleared, and both teardowns
-    keep some nodes for reuse, so the nodes have to go. The build then
-    makes unshared ones in their place.
-
-    A node belongs to the part in its name (rt_naming.part_owner), which
-    also leaves out Maya's own shared defaults.
-
-    Arguments
-        parts (list): Rig part names
-
-    Return
-        set: the parts that had shared nodes
-    '''
-    shared = rt_maya.shared_node_names()
-    if not shared:
-        return set()
-    legacy = set()
-    owner = _scene_part_owner(parts)
-    for rigname in parts:
-        nodes = [n for n in shared if owner(n) == rigname and cmds.objExists(n)]
-        if nodes:
-            logger.info(f'{rigname}: replacing {len(nodes)} shared nodes '
-                        f'from an older build with a full rebuild')
-            # Curve readers first: deleted in one batch with the rest, a
-            # curveInfo is evaluated partway through, after its curve
-            # connection has gone, and Maya reports it as an error
-            readers = cmds.ls(nodes, type=['curveInfo', 'pointOnCurveInfo']) or []
-            if readers:
-                cmds.delete(readers)
-            cmds.delete([n for n in nodes if cmds.objExists(n)])
-            legacy.add(rigname)
-    return legacy
-
 
 def _scene_part_owner(parts):
     '''rt_naming.part_owner over these parts, RIGPARTS and what is built.'''

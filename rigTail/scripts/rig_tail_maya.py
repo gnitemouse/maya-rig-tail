@@ -48,7 +48,7 @@ THINGS TO WATCH FOR
 
     Never create a node with shared=True. Maya puts shared nodes of a
     referenced rig in the scene's own namespace, so two references would use
-    the same nodes. shared_node_names finds the ones that older builds left.
+    the same nodes.
 
     A new node type that Maya 2027 has renamed goes into
     NODE_TYPE_ALIASES. cmds.ls with the old name finds nothing there. Use
@@ -85,7 +85,6 @@ Functions:
         remove: delete one node
         remove_nodes: delete a list of nodes
         curveinfo_consumers: the curveInfo nodes that read some curves
-        shared_node_names: the shared nodes of the scene
     Parenting and placing:
         parent_to: parent a node
         is_parent: whether it is parented there already
@@ -1376,29 +1375,6 @@ def create_node(node_type, name, **kwargs):
     if cmds.objExists(name):
         return None
     return cmds.createNode(current_node_type(node_type), n=name, ss=True, **kwargs)
-
-
-def shared_node_names():
-    """
-    Names of the scene's own shared nodes, skipping referenced ones.
-
-    Nodes are shared only at creation and the flag can't be cleared, so a
-    rig from a version that made shared nodes keeps them through every
-    light rebuild. The build looks for them to know when a part needs
-    a full teardown instead. Maya's own defaults are shared as well; callers
-    filter by name.
-
-    Return
-        list: Node names
-    """
-    names = []
-    it = om.MItDependencyNodes()
-    while not it.isDone():
-        fn = om.MFnDependencyNode(it.thisNode())
-        if fn.isShared and not fn.isFromReferencedFile:
-            names.append(fn.name())
-        it.next()
-    return names
 
 
 def create_group(group, parent=None):

@@ -28,7 +28,6 @@ Functions:
     test_driven_dials_referenced: the same for a referenced rig
     test_referenced_namespaces: two references of one rig
     test_reference_isolation: every node of a reference is in its namespace
-    test_shared_node_migration: a rebuild replaces an older rig's shared nodes
     test_reader_containment: reading a manifest needs no build module
     rig_mode_after: a tail's mode, once the scene has evaluated
 '''
@@ -529,59 +528,6 @@ def test_reference_isolation(force=False):
     return c.result()
 
 
-def test_shared_node_migration(force=False):
-    '''
-    A rig built while the build still made shared nodes loses them on its
-    next rebuild. The flag can't be cleared, and a light rebuild uses the
-    nodes by name, so without the cleanup's check an old rig would keep
-    them through every rebuild and could never be referenced twice.
-
-    The old build is reproduced by putting the shared flag back into
-    rt_maya.create_node for the first build only.
-    '''
-    import rig_tail as rt
-    import rig_tail_maya as rt_maya
-    c = _Checks('SHARED NODE MIGRATION')
-
-    def legacy_create_node(node_type, name, **kwargs):
-        return cmds.createNode(rt_maya.current_node_type(node_type), n=name,
-                               s=True, ss=True, **kwargs)
-
-    def rig_shared():
-        return [n for n in rt_maya.shared_node_names() if 'C_tail' in n]
-
-    with rt_fixture.isolated_constants():
-        current = rt_maya.create_node
-        rt_maya.create_node = legacy_create_node
-        try:
-            rt_fixture.build_fixture(('C_tail',), force=force)
-        finally:
-            rt_maya.create_node = current
-        before = rig_shared()
-        c.check('the old build made shared nodes', len(before) > 100,
-                f'{len(before)} shared')
-        rig = rt_meta.find_rig('C_tail', '')
-        rt_fixture.evaluate()
-        pose = rt_fixture.bn_matrices(rig)
-        rt.rig_tail_multiple(root=rt_fixture.FIXTURE_ROOT, fk=True, ik=True)
-        after = rig_shared()
-        c.check('none left after a rebuild', not after,
-                f'{len(after)} left, e.g. {after[:3]}')
-        rig = rt_meta.find_rig('C_tail', '')
-        c.check('rig still built', rig is not None and len(rig.bn_joints) == 11)
-        if rig is not None:
-            missing = [j for j in rig.bn_joints if not cmds.listConnections(
-                f'{j}.offsetParentMatrix', s=True, d=False)]
-            c.check('every joint driven again', not missing, str(missing[:3]))
-            rt_fixture.evaluate()
-            err = rt_fixture.compare_matrices(pose, rt_fixture.bn_matrices(rig))
-            c.check('joints rebuilt where they were', err['pos'] < 1e-3
-                    and err['rot'] < 0.01, f"pos {err['pos']:.2e} rot {err['rot']:.2e}")
-        rt.rig_tail_multiple(root=rt_fixture.FIXTURE_ROOT, fk=True, ik=True)
-        c.check('the next rebuild stays clean', not rig_shared())
-        cmds.file(new=True, force=True)
-    return c.result()
-
 
 def test_reader_containment():
     '''
@@ -639,7 +585,6 @@ def run_all(force=False):
         'driven dials referenced': test_driven_dials_referenced(True),
         'references': test_referenced_namespaces(True),
         'isolation': test_reference_isolation(True),
-        'migration': test_shared_node_migration(True),
         'containment': test_reader_containment(),
     }
     print('\n=== rig_tail_meta_test ===')
