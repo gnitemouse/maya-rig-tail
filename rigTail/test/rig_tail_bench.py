@@ -245,24 +245,7 @@ def run(scene=None, runs=3, out=None):
 
     rigs = [r for r in rt_meta.find_rigs() if r.modes]
 
-    def switch():
-        for rig in rigs:
-            rt_matchpose.match_and_switch(rig, 'ik', key=False)
-        for rig in rigs:
-            rt_matchpose.match_and_switch(rig, 'fk', key=False)
-
-    def to_fk():
-        for rig in rigs:
-            rig.set_mode('fk')
-        rt_fixture.evaluate()
-    print(f'>>> switch_all', flush=True)
-    results['switch_all'] = _measure(switch, runs, reports, setup=to_fk)
-
-    # From the rest pose, so what the switches left on the controls (which
-    # a change to the fit may change) is not part of the rig's fingerprint
     for i, rig in enumerate(rigs):
-        rig.set_mode('fk')
-        rt_fixture.reset_pose(rig)
         rt_fixture.animate(rig, 'FK', seed=i + 1, frames=(1, 48))
     tips = [f'{r.bn_joints[-1]}.worldMatrix[0]' for r in rigs]
 
@@ -288,6 +271,23 @@ def run(scene=None, runs=3, out=None):
             results[case] = _measure(play, runs, reports)
     cmds.evaluationManager(mode=mode)
     fingerprint = {'nodes': _node_counts(), 'pose': _pose(rigs)}
+
+    # After the fingerprint, which a change to the fit would otherwise
+    # change through what the switches leave on the controls. On frame 1
+    # of the keyed motion
+    def switch():
+        for rig in rigs:
+            rt_matchpose.match_and_switch(rig, 'ik', key=False)
+        for rig in rigs:
+            rt_matchpose.match_and_switch(rig, 'fk', key=False)
+
+    def to_fk():
+        cmds.currentTime(1, edit=True)
+        for rig in rigs:
+            rig.set_mode('fk')
+        rt_fixture.evaluate()
+    print(f'>>> switch_all', flush=True)
+    results['switch_all'] = _measure(switch, runs, reports, setup=to_fk)
 
     print(f'>>> remove_rig', flush=True)
     results['remove_rig'] = _remove()
