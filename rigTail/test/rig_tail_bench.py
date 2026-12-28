@@ -184,7 +184,7 @@ def _scene(path):
     rt_constants.BUILD_FK, rt_constants.BUILD_IK = first.build_fk, first.build_ik
     rt_constants.INDIV_FK = first.indiv_fk
     rt_constants.NUM_CTRL_FK, rt_constants.NUM_CTRL_IK = first.num_ctrl_fk, first.num_ctrl_ik
-    rt_constants.MAIN_CONTROLLER = first._cog_plug('allAttr') is not None
+    rt_constants.MAIN_CONTROLLER = first.inherit_plug() is not None
     fx, squash = rt_build_test._effects(first)
     for key in rt_constants.EFFECTS:
         rt_constants.EFFECTS[key] = key in fx
