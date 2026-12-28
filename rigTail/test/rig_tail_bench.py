@@ -258,7 +258,11 @@ def run(scene=None, runs=3, out=None):
     print(f'>>> switch_all', flush=True)
     results['switch_all'] = _measure(switch, runs, reports, setup=to_fk)
 
+    # From the rest pose, so what the switches left on the controls (which
+    # a change to the fit may change) is not part of the rig's fingerprint
     for i, rig in enumerate(rigs):
+        rig.set_mode('fk')
+        rt_fixture.reset_pose(rig)
         rt_fixture.animate(rig, 'FK', seed=i + 1, frames=(1, 48))
     tips = [f'{r.bn_joints[-1]}.worldMatrix[0]' for r in rigs]
 
