@@ -925,8 +925,10 @@ class RigTailUI(QtWidgets.QDialog):
         '''
         import rig_tail as rt
 
-        # The shelf button only reloads this module. An older rig_tail in
-        # the session would delete what the Keep options promise to keep
+        # The shelf buttons load every module fresh, but a button from an
+        # older install, or show_ui from the Script Editor, can leave an
+        # older rig_tail in the session. It would delete what the Keep
+        # options promise to keep
         if not hasattr(rt, 'prepare_rebuild'):
             QtWidgets.QMessageBox.warning(self, 'Build Rig',
                 'This Maya session is running an older rig_tail.\n'
@@ -1055,9 +1057,9 @@ class RigTailUI(QtWidgets.QDialog):
 
         if not (self.chk_bind.isChecked() and self.chk_keep.isChecked()):
             return True
-        # A session can still hold a rig_tail_maya from older code without
-        # this function (modules are only reloaded by Tail Reload); skip the
-        # check rather than fail
+        # A session can still hold a rig_tail_maya without this function,
+        # after a shelf button from an older install or show_ui from the
+        # Script Editor; skip the check rather than fail
         if not hasattr(rt_maya, 'joints_missing_from_skin'):
             return True
 
@@ -1111,9 +1113,10 @@ class RigTailUI(QtWidgets.QDialog):
         '''
         import rig_tail_cleanup as rt_cleanup
 
-        # A session can still hold a rig_tail_cleanup from older code
-        # without this function (modules are only reloaded by Tail Reload),
-        # and the call below would fail with a bare AttributeError
+        # A session can still hold a rig_tail_cleanup without this
+        # function, after a shelf button from an older install or show_ui
+        # from the Script Editor, and the call below would fail with a bare
+        # AttributeError
         if not hasattr(rt_cleanup, 'remove_rig'):
             QtWidgets.QMessageBox.warning(self, 'Remove Rig',
                 'This Maya session is running an older rig_tail_cleanup.\n'
