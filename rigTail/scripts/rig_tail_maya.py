@@ -1519,10 +1519,9 @@ def attribute_is_proxy(node, attr):
     mfn = om.MFnDependencyNode(sel.getDependNode(0))
     try:
         return om.MFnAttribute(mfn.attribute(attr)).isProxyAttribute
-    except (AttributeError, RuntimeError):
-        # isProxyAttribute is Maya 2019 and later. On older versions report
-        # False, so an attribute that can't be queried is treated as an
-        # ordinary one and edited in place.
+    except RuntimeError:
+        # An attribute that can't be read is treated as an ordinary one and
+        # edited in place
         logger.trace(f"cannot query proxy state of '{node}.{attr}'")
         return False
 

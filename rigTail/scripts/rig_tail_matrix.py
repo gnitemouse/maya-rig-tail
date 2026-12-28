@@ -163,44 +163,6 @@ def _get_driver_joint(rigname, index, fk, ik):
     return None
 
 
-# Which output attribute composeMatrix has, found once per session since it
-# depends only on the running Maya. None until it is first found.
-_COMPOSE_OUTPUT = None
-
-
-def _get_compose_output_attr(node):
-    '''
-    Find the name of composeMatrix's output attribute, which depends on the
-    Maya version.
-    Maya 2020 and later: .outputMatrix
-    Maya 2019 and earlier: .output
-
-    Found once and kept for the session (see _COMPOSE_OUTPUT). A node with
-    neither isn't kept, so a real problem still warns every time rather
-    than giving a wrong result for the rest of the build.
-
-    Arguments
-        node (str): composeMatrix node name
-
-    Return
-        str: Full attribute path ('node.outputMatrix' or 'node.output')
-    '''
-    global _COMPOSE_OUTPUT
-    if _COMPOSE_OUTPUT:
-        return f'{node}.{_COMPOSE_OUTPUT}'
-    if cmds.attributeQuery('outputMatrix', node=node, exists=True):
-        _COMPOSE_OUTPUT = 'outputMatrix'
-    elif cmds.attributeQuery('output', node=node, exists=True):
-        _COMPOSE_OUTPUT = 'output'
-    else:
-        logger.warning(
-            f'Unknown composeMatrix output attr on {node}, '
-            f'defaulting to .outputMatrix'
-        )
-        return f'{node}.outputMatrix'
-    return f'{node}.{_COMPOSE_OUTPUT}'
-
-
 def _get_parent_squash_inverse(rigname, parent_index):
     '''
     The matrix plug that undoes the parent BN joint's squash scale.
@@ -239,7 +201,7 @@ def _get_parent_squash_inverse(rigname, parent_index):
         rt_maya.create_node('composeMatrix', compose)
         rt_maya.ensure_connect(f'{inv}.outputY', f'{compose}.inputScaleY')
         rt_maya.ensure_connect(f'{inv}.outputZ', f'{compose}.inputScaleZ')
-    return _get_compose_output_attr(compose)
+    return f'{compose}.outputMatrix'
 
 
 def create_matrix_nodes_for_joint(
@@ -350,7 +312,7 @@ def create_matrix_nodes_for_joint(
             rt_maya.create_node('composeMatrix', fx_compose)
             cmds.setAttr(f'{fx_compose}.inputTranslate', 0, 0, 0, type='double3')
             cmds.setAttr(f'{fx_compose}.inputScale', 1, 1, 1, type='double3')
-        matrix_plugs.append(_get_compose_output_attr(fx_compose))
+        matrix_plugs.append(f'{fx_compose}.outputMatrix')
 
     matrix_plugs.append(f'{baselocal_mult}.matrixSum')
 
