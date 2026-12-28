@@ -627,7 +627,8 @@ def _fit_from_fk(rig, cap, dst, written, skipped):
 
         last = stage == len(path) - 1
         x = _levenberg_marquardt(residual, x, steps, FIT_FROM_FK_ITERATIONS
-                                 if last else FIT_FROM_FK_STAGE_ITERATIONS, reach)
+                                 if last else FIT_FROM_FK_STAGE_ITERATIONS, reach,
+                                 update=True)
     residual(x)
 
 
@@ -1573,7 +1574,8 @@ def _turned(world, vector):
     return out.asMatrix()
 
 
-def _levenberg_marquardt(residual, x, steps, iterations=FIT_ITERATIONS, reach=None):
+def _levenberg_marquardt(residual, x, steps, iterations=FIT_ITERATIONS, reach=None,
+                         update=False):
     '''
     Minimize |residual(x)|^2 with a forward-difference Jacobian, one step
     size per unknown. The system is small and dense (a few unknowns for
@@ -1585,20 +1587,29 @@ def _levenberg_marquardt(residual, x, steps, iterations=FIT_ITERATIONS, reach=No
     the answer the linear model behind each step is wrong, and an uncapped
     first step can throw a rotation hundreds of degrees onto a branch the
     fit never comes back from.
+
+    With update, the Jacobian is measured once and then corrected after
+    each step (Broyden's update), and measured again only when a step
+    fails. Measuring it costs one residual per unknown, so this makes a
+    fit with many unknowns, such as _fit_from_fk's, about three times
+    faster.
     '''
     r = residual(x)
     cost = _dot(r, r)
     damping = 1e-3
     n = len(x)
+    columns = None
     for _ in range(iterations):
         if cost < 1e-16:
             break
-        columns = []
-        for k in range(n):
-            trial = list(x)
-            trial[k] += steps[k]
-            rk = residual(trial)
-            columns.append([(a - b) / steps[k] for a, b in zip(rk, r)])
+        fresh = columns is None
+        if fresh:
+            columns = []
+            for k in range(n):
+                trial = list(x)
+                trial[k] += steps[k]
+                rk = residual(trial)
+                columns.append([(a - b) / steps[k] for a, b in zip(rk, r)])
         jtj = [[_dot(columns[i], columns[j]) for j in range(n)] for i in range(n)]
         jtr = [_dot(columns[i], r) for i in range(n)]
         improved = False
@@ -1618,11 +1629,23 @@ def _levenberg_marquardt(residual, x, steps, iterations=FIT_ITERATIONS, reach=No
             trial_cost = _dot(rt, rt)
             if trial_cost < cost:
                 gain = cost - trial_cost
+                if update:
+                    # J += (dr - J dx) dx^T / dx.dx
+                    dd = _dot(dx, dx) or 1e-30
+                    jdx = [sum(columns[k][i] * dx[k] for k in range(n)) for i in range(len(r))]
+                    u = [(a - b - c) / dd for a, b, c in zip(rt, r, jdx)]
+                    for k in range(n):
+                        columns[k] = [cv + ui * dx[k] for cv, ui in zip(columns[k], u)]
+                else:
+                    columns = None
                 x, r, cost = trial, rt, trial_cost
                 damping = max(damping / 3.0, 1e-9)
                 improved = True
                 break
             damping *= 4.0
+        if not improved and not fresh:
+            columns = None  # the updated Jacobian failed: measure it again
+            continue
         if not improved or gain < 1e-9 * cost:
             break
     return x
