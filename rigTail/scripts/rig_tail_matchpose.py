@@ -32,9 +32,7 @@ HOW A MATCH RUNS
 
     match_and_switch does this in one undo step:
 
-    1. It finds the tails that share the switch. Every tail has its own, so
-       this is one tail, except on an old rig (see THINGS TO WATCH FOR).
-       can_match checks each one, and an unsupported direction raises
+    1. can_match checks the direction, and an unsupported one raises
        NotImplementedError. A switch that is locked, or driven by anything
        but keys, raises ValueError. Nothing has changed yet in either case.
     2. _capture reads the pose: the BN joints, the cluster pivots and the
@@ -189,19 +187,13 @@ THINGS TO WATCH FOR
     Oscillate) repeats the new keys too, so a switch does change its earlier
     frames.
 
-    A rig built before v1.1 under the Main Controller, and not rebuilt
-    since, switches its tails with ALL IKFK on the cog. Every tail that
-    inherits it is matched together. A manifest from before restFit can't
-    match out of FK until the rig is rebuilt.
-
     The solver is written out here because Maya may not ship numpy.
 
 Functions:
-    match_and_switch: match one tail, and any that share its switch
+    match_and_switch: match one tail and switch it
     match_selected: match_and_switch for the tails of the selection
     can_match: whether a direction is supported, and whether it is exact
     check_match: raise what a match would raise, and change nothing
-    rigs_on_switch: the tails that one match switches together
     Used by rig_tail_space too:
         set_world: put a control at a world matrix through its free channels
         write_switch: write an enum switch, keyed if it is animated
@@ -318,7 +310,8 @@ def match_and_switch(rig, mode, key=None, fit_layout=False):
             and the animator's layout stays
 
     Return
-        dict: {rigname: (from mode, to mode)} for every tail switched
+        dict: {rigname: (from mode, to mode)}; empty when the tail was in
+            the mode already
 
     Raises
         NotImplementedError: a direction can_match does not support
@@ -387,8 +380,8 @@ def _plan(rig, mode, source=None):
 
     Return
         (str, int, dict, list): the switch, the index of the target mode,
-            {tail: its mode now} for the tails on that switch, and the
-            tails that change mode
+            {tail: its mode now}, and the tails that change mode: the
+            tail, or none when it is in the target mode already
     '''
     if isinstance(rig, str):
         found = rt_meta.rig_from_node(rig)
@@ -400,7 +393,7 @@ def _plan(rig, mode, source=None):
     if plug is None:
         raise ValueError(f'{rig.rigname}: FK-only rig has no mode switch')
 
-    rigs = rigs_on_switch(rig)
+    rigs = [rig]
     source = {r: r.mode() if source is None else r.mode_index(source) for r in rigs}
     for r in rigs:
         ok, _exact, why = can_match(r, target, source[r])
@@ -436,16 +429,10 @@ def match_selected(mode, key=None, fit_layout=False):
         return {}
     for rig in rigs:
         _plan(rig, mode)
-    labels = {rig: rt_meta.rig_label(rig) for rig in rigs}
-    done, handled = {}, set()
+    done = {}
     for rig in rigs:
-        if rig in handled:
-            continue
-        on_switch = {r.rigname: r for r in rigs_on_switch(rig)}
-        for name, modes in match_and_switch(rig, mode, key, fit_layout).items():
-            r = on_switch[name]
-            done[labels.get(r) or rt_meta.rig_label(r)] = modes
-        handled.update(on_switch.values())
+        for modes in match_and_switch(rig, mode, key, fit_layout).values():
+            done[rt_meta.rig_label(rig)] = modes
     return done
 
 
@@ -2107,20 +2094,6 @@ def _freeze(node, attr, time, side, to='fixed'):
     flag = f'{side}TangentType'
     if cmds.keyTangent(node, q=True, **{flag: True}, **kind)[0] not in KEPT_TANGENTS:
         cmds.keyTangent(node, **{flag: to}, **kind)
-
-
-def rigs_on_switch(rig):
-    '''
-    Every tail that changes mode with this one: the tail alone, or on a rig
-    built before v1.1 all the tails that follow the cog's ALL IKFK.
-    match_and_switch matches them together.
-
-    Compare the RigParts and not their names, since two characters in a
-    scene can each have a tail of the same name.
-    '''
-    plug = rig.mode_plug()
-    rigs = [r for r in rt_meta.find_rigs(rig.namespace) if r.mode_plug() == plug]
-    return rigs or [rig]
 
 
 @contextmanager

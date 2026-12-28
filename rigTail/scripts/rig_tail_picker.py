@@ -926,13 +926,9 @@ class TailPicker(QtWidgets.QDialog):
             match = self.chk_match.isChecked()
         tails = self._picked(mode)
         done = []
-        # A tail switched along with an earlier one, by a switch they share
-        # (the cog's ALL IKFK, on a rig built before v1.1), is not matched a
-        # second time
-        handled = set()
         with rt_matchpose.undo_chunk('rigTail picker switch'), self._busy():
             for rig in tails:
-                if not rig.modes or rig in handled:
+                if not rig.modes:
                     continue
                 name = rt_meta.rig_label(rig)
                 if not match:
@@ -949,8 +945,6 @@ class TailPicker(QtWidgets.QDialog):
                     self._working(f'Matching {name} to {mode}...')
                     ok = self._run(f'{name}: {mode}',
                                    rt_matchpose.match_and_switch, rig, mode)
-                    if isinstance(ok, dict):
-                        handled.update(rt_matchpose.rigs_on_switch(rig))
                 if ok is not None:
                     done.append(name)
             # Keep the toggle's selection. Active Mode follows the new mode
@@ -1000,19 +994,16 @@ class TailPicker(QtWidgets.QDialog):
 
     def _match_tails(self, ready, mode):
         '''Match each (tail, its current mode) to mode's pose, as one undo step.'''
-        done, handled = [], set()
+        done = []
         # Auto Key would key the switch on the way through mode
         with rt_matchpose.undo_chunk('rigTail picker match pose'), \
                 rt_matchpose.auto_key_off(), self._busy():
             for rig, current in ready:
-                if rig in handled:
-                    continue
                 name = rt_meta.rig_label(rig)
                 self._working(f'Matching {name} {current} to {mode}...')
                 out = self._run(f'{name}: {current} matched to {mode}',
                                 self._match_from, rig, mode)
                 if isinstance(out, dict):
-                    handled.update(rt_matchpose.rigs_on_switch(rig))
                     done.append(name)
             if done and self._toggle:
                 self._select_toggle(self._toggle)

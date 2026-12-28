@@ -93,14 +93,6 @@ THINGS TO WATCH FOR
     Don't look for a manifest by name. find_rigs looks for the MARKER
     attribute, which also finds a renamed one.
 
-    A rig built before v1.1 under the Main Controller, and not rebuilt
-    since, takes its mode from ALL IKFK on the cog while it inherits.
-    mode_plug() returns that plug, and writing to it switches every tail
-    that follows it.
-
-    Older manifests have no restFit (before version 2) or spaceCtrls
-    (before version 3).
-
 Functions:
     Writer:
         write_manifest: create or refresh one tail's manifest
@@ -151,8 +143,8 @@ NODE_LISTS = (
 # Single message attributes
 NODE_SINGLES = ('cog', 'baseCtrl')
 # String attributes
-STRINGS = ('rigName', 'modes', 'modeKinds', 'switchAttr', 'resolvedAttr',
-           'overrideAttr', 'allAttr', 'side', 'mirrorPartner', 'restFit')
+STRINGS = ('rigName', 'modes', 'modeKinds', 'switchAttr', 'overrideAttr',
+           'side', 'mirrorPartner', 'restFit')
 
 # The control lists restFit covers, by the key it stores each under
 REST_FIT_LISTS = (('spline', 'splineCtrls'), ('ik', 'ikCtrls'),
@@ -229,7 +221,6 @@ def write_manifest(rigname, fk, ik):
     import rig_tail_constants as rt_constants
     import rig_tail_naming as rt_naming
     import rig_tail_control as rt_control
-    import rig_tail_ctrlall as rt_ctrlall
     import rig_tail_space as rt_space
 
     node = manifest_name(rigname)
@@ -278,9 +269,7 @@ def write_manifest(rigname, fk, ik):
     # The switch only exists when IK was built; an FK-only rig has one mode
     modes = list(rt_constants.IKFK_MODES) if ik else []
     switch = rt_naming.fstr(rigname, rt_constants.IKFK)
-    resolved = rt_naming.fstr(rigname, rt_constants.IKFK_RESOLVED)
     override = rt_naming.fstr(rigname, rt_constants.OVERRIDE)
-    all_ikfk = rt_ctrlall.all_attr('ikfk')
 
     def on_cog(attr):
         return attr if (cmds.objExists(cog)
@@ -300,9 +289,7 @@ def write_manifest(rigname, fk, ik):
         'modes': ':'.join(modes),
         'modeKinds': ':'.join(MODE_KINDS[:len(modes)]),
         'switchAttr': on_cog(switch),
-        'resolvedAttr': on_cog(resolved),
         'overrideAttr': on_cog(override),
-        'allAttr': on_cog(all_ikfk),
         'side': side,
         'mirrorPartner': partner,
     }
@@ -706,11 +693,8 @@ class RigPart(object):
 
     def nodes(self, attr):
         '''
-        The nodes recorded under one list attribute, in build order; none
-        for an attribute an older manifest was written without.
+        The nodes recorded under one list attribute, in build order.
         '''
-        if not cmds.attributeQuery(attr, n=self.node, ex=True):
-            return []
         out = []
         for i in cmds.getAttr(f'{self.node}.{attr}', multiIndices=True) or []:
             src = cmds.listConnections(f'{self.node}.{attr}[{i}]', s=True,
@@ -752,17 +736,14 @@ class RigPart(object):
     indivfk_ctrls = property(lambda self: self.nodes('indivFkCtrls'))
     clusters = property(lambda self: self.nodes('clusters'))
     upvec_clusters = property(lambda self: self.nodes('upvecClusters'))
-    # [] on a manifest older than version 3
     space_ctrls = property(lambda self: self.nodes('spaceCtrls'))
 
     @property
     def rest_fit(self):
         '''
-        The rest frames recorded for fitting (see _rest_fit), or None for a
-        manifest written before they were, or by an FK-only build.
+        The rest frames recorded for fitting (see _rest_fit), or None for
+        an FK-only build.
         '''
-        if not cmds.attributeQuery('restFit', n=self.node, ex=True):
-            return None
         text = cmds.getAttr(f'{self.node}.restFit')
         return json.loads(text) if text else None
 
@@ -840,34 +821,22 @@ class RigPart(object):
 
     def mode_plug(self):
         '''
-        The plug that decides this tail's mode right now, which is the one
-        to write to switch it: the tail's own switch on the cog.
-
-        A rig built before v1.1 under the Main Controller, and not rebuilt
-        since, routed the mode through its Inherit flag: on Cog it follows
-        the cog's ALL IKFK switch, which switches every tail following it.
+        The tail's own switch on the cog, which decides its mode and is
+        the plug to write to switch it.
 
         Return
             str or None: None for an FK-only rig, which has no switch
         '''
-        own = self._cog_plug('switchAttr')
-        override = self._cog_plug('overrideAttr')
-        all_plug = self._cog_plug('allAttr')
-        if override and all_plug and self._cog_plug('resolvedAttr'):
-            # OVERRIDE_ENUM 'Cog:Basectrl': 0 follows ALL, 1 uses its own
-            if cmds.getAttr(override) == 0:
-                return all_plug
-        return own
+        return self._cog_plug('switchAttr')
 
     def mode(self):
         '''
-        The mode the rig is in, as the joints see it: the resolved driver
-        when the dashboard built one, the tail's own switch otherwise.
+        The mode the rig is in, read off its switch.
 
         Return
             int or None: None for an FK-only rig
         '''
-        plug = self._cog_plug('resolvedAttr') or self._cog_plug('switchAttr')
+        plug = self.mode_plug()
         return int(round(cmds.getAttr(plug))) if plug else None
 
     def set_mode(self, mode):
@@ -919,9 +888,7 @@ class RigPart(object):
                 continue
             own = _source_plug(f'{node}.colorIfTrueR')
             shared = _source_plug(f'{node}.colorIfFalseR')
-            # A pre-v1.1 rig also routes its mode here, from the cog
-            if own and shared and not (
-                    self.cog and _same_node(own.split('.', 1)[0], self.cog)):
+            if own and shared:
                 out[own] = shared
         return out
 

@@ -1311,8 +1311,8 @@ def test_stuck_switch():
     '''
     A mode switch that is locked, or driven by anything but keys, refuses
     the match: ValueError names it, no channel, mode, key or joint changes,
-    and no undo step is left. It is the same for two tails on one switch
-    and for a selection where only one tail is stuck.
+    and no undo step is left. It is the same for a selection where only
+    one tail is stuck.
     '''
     matcher = _matcher()
     cmds.undoInfo(state=True)
@@ -1342,28 +1342,6 @@ def test_stuck_switch():
                         matcher.match_and_switch, rig, dst, key)
             checks.append((f'{src} -> {src}, {name}: nothing to do, not refused',
                            matcher.match_and_switch(rig, src) == {}, ''))
-
-    # A rig built before v1.1: both tails take their mode from the cog's ALL IKFK
-    rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
-                                    force=True)
-    left, right = rigs['L_tail'], rigs['R_tail']
-    cog = left.cog
-    cmds.addAttr(cog, ln='all_ikfk', at='enum', k=True, enumName=':'.join(left.modes))
-    for rig in (left, right):
-        cmds.connectAttr(f'{cog}.all_ikfk', rig.mode_plug())
-        for attr in ('allAttr', 'resolvedAttr'):
-            cmds.setAttr(f'{rig.node}.{attr}', 'all_ikfk', type='string')
-    for rig in (left, right):
-        _pose_rows(rig, 'float')
-    plug = f'{cog}.all_ikfk'
-    checks.append(('the tails share a switch',
-                   left.mode_plug() == right.mode_plug() == plug, str(left.mode_plug())))
-    cmds.setAttr(plug, lock=True)
-    refused('shared switch, a lock', [left, right], plug,
-            matcher.match_and_switch, left, 'ik')
-    cmds.setAttr(plug, lock=False)
-    checks.append(('shared switch, unlocked: both tails switch',
-                   sorted(matcher.match_and_switch(left, 'ik')) == ['L_tail', 'R_tail'], ''))
 
     rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), force=True)
     left, right = rigs['L_tail'], rigs['R_tail']

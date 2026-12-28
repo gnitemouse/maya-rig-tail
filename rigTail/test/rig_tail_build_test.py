@@ -618,7 +618,6 @@ def test_cog_layout(force=False):
                                  (base, 'L_tail_override', 'Inherit')):
             got = cmds.attributeQuery(attr, n=node, nn=True)
             check(f'{node} nice name', got == want, got)
-        check('no ALL IKFK', not cmds.attributeQuery('all_ikfk', n=cog, ex=True))
     ok = all(results)
     print('RESULT:', 'PASS' if ok else 'FAIL')
     return ok
@@ -1609,9 +1608,9 @@ def test_inherit_routing(rigname='tail', tolerance=1e-3):
     flag is set to, and that every control shows the same two switches
     (changes the rig and puts it back).
 
-    The flag routes dials only. In rigs built before v1.1 it also routed the
-    mode. A node that still reads that old route would put the joints in
-    another mode than the controls, so the sweep watches the joints:
+    The flag routes dials only. A node that routed the mode through it would
+    put the joints in another mode than the controls, so the sweep watches
+    the joints:
 
       Cog   the tail's own switch is swept and the chain must move.
       Base  the same.
@@ -1644,8 +1643,6 @@ def test_inherit_routing(rigname='tail', tolerance=1e-3):
             print(f'  x {cog_ctrl}.{attr} not found - build with IK and the '
                   f'Main Controller on')
             return False
-    retired = not cmds.attributeQuery(rt_ctrlall.all_attr('ikfk'), n=cog_ctrl, ex=1)
-    print(f'  {"ALL IKFK":8s} {"retired" if retired else "x still on the cog"}')
 
     bn = bn_joints(rigname)
     if len(bn) < 3:
@@ -1733,7 +1730,7 @@ def test_inherit_routing(rigname='tail', tolerance=1e-3):
         print(f'\n  no FK control {fk_ctrl0} to pose, so the two modes may '
               f'simply agree - the sweep proves nothing on its own')
 
-    ok = retired and all(driven.values())
+    ok = all(driven.values())
     print('RESULT:', 'PASS' if ok else 'FAIL')
     return ok
 

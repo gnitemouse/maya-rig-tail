@@ -610,11 +610,6 @@ class Kept:
         controls = {p: found for p, found in controls.items() if found}
         if not controls:
             return
-        if cmds.objExists(cog):
-            # It moves the keys of the old ALL IKFK switch to the switches
-            # of the tails, so it has to come before those are set aside
-            rt_ctrlall.retire_all_ikfk(cog, set(parts))
-
         # First, while the pose is still on: what comes out from under a
         # control keeps the place it has now
         wanted = {p: rt_control.wanted_controls(p, fk, ik) for p in controls}

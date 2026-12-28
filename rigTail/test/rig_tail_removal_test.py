@@ -441,8 +441,8 @@ def test_cog_leaves_foreign_attributes(force=False):
     '''
     Attributes of other rigging on the cog, named like Rig Tail's, stay with
     their keys and connections through every build and a removal. Rig Tail's
-    own still go when nothing needs them: dials whose effect is off, those
-    of older builds, and those of a part deleted by hand.
+    own still go when nothing needs them: dials whose effect is off, and
+    those of a part deleted by hand.
     '''
     c = Checks("THE COG'S FOREIGN ATTRIBUTES")
     rt_fixture.guard_unsaved(force)
@@ -469,15 +469,12 @@ def test_cog_leaves_foreign_attributes(force=False):
             loc = cmds.spaceLocator(n=f'{attr}_reader')[0]
             cmds.connectAttr(f'{COG}.{attr}', f'{loc}.translateX')
         want = held()
-        cmds.addAttr(COG, ln='all_ikfk', at='long', k=True)
-        cmds.addAttr(COG, ln='B_tail_ikfk_resolved', at='long')
 
         rt_constants.EFFECTS['wave'] = False
         _build()
         c('an option off: the foreign ones are untouched', held() == want, str(held()))
         c('its dials go', not has('all_waveX') and not has('all_wave_speed'))
         c('the other dials stay', has('all_noise') and has('all_twist'))
-        c("and an older build's go", not has('all_ikfk') and not has('B_tail_ikfk_resolved'))
 
         cmds.delete(cmds.ls('*C_tail*'))
         rt_constants.RIGPARTS = ['A_tail', 'B_tail']

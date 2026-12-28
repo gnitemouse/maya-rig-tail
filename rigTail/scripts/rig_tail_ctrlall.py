@@ -61,20 +61,6 @@ ADDING TO IT
 
 THINGS TO WATCH FOR
 
-    Builds before v1.1 also routed the mode through the flag, with an ALL
-    IKFK switch on the cog and a hidden {rigname}_ikfk_resolved attribute.
-    retire_all_ikfk takes that out at the next build:
-
-    - A tail that followed ALL IKFK gets its value or keys on its own
-      switch.
-    - A tail whose flag is keyed gets its mode baked, with stepped keys, at
-      every frame where one of them was keyed.
-    - A tail whose own switch is locked, or driven by anything but keys,
-      keeps it that way. A warning says that the mode it had from ALL IKFK
-      is gone.
-    - An excluded part keeps its resolved attribute, driven by its own
-      switch, until it is rebuilt.
-
     A proxy keeps the name and labels it was made with.
     add_override_to_control sets them again on older rigs.
 
@@ -91,7 +77,6 @@ Functions:
     build_override_conditions: create or rewire a tail's condition nodes
     resolved_plug: the plug to read for a shared dial
     ikfk_driver: the plug to read for a tail's mode
-    retire_all_ikfk: take the pre-v1.1 mode routing out of a scene
     cleanup_ctrlall: remove what the settings no longer need
     all_attr, condition_node: the names of the attributes and nodes
 '''
@@ -101,7 +86,6 @@ from logger_config import logger_setup
 import rig_tail_constants as rt_constants
 import rig_tail_naming as rt_naming
 import rig_tail_maya as rt_maya
-import rig_tail_meta as rt_meta
 import re
 
 logger = logger_setup(__name__)
@@ -189,19 +173,15 @@ def routed_attr_specs(fk, ik, effects=None):
 
 
 def _all_dials():
-    '''
-    Every dial a build has ever routed, whichever effects are on now. The
-    last one is the mode, which builds before v1.1 routed.
-    '''
+    '''Every dial a build routes, whichever effects are on now.'''
     every = dict.fromkeys(rt_constants.EFFECTS, True)
-    return [attr for attr, _ in routed_attr_specs(True, True, every)] + ['ikfk']
+    return [attr for attr, _ in routed_attr_specs(True, True, every)]
 
 
 def all_dial_names():
     '''
-    The ALL TAILS attributes a build has ever put on the cog, whichever
-    effects are on now: the shared dials, and the ALL IKFK switch that
-    builds before v1.1 made.
+    The ALL TAILS attributes a build puts on the cog, whichever effects
+    are on now.
 
     Return
         set: attribute long names
@@ -384,82 +364,6 @@ def ikfk_driver(rigname):
     return f'{cog_ctrl}.{rt_naming.fstr(rigname, rt_constants.IKFK)}'
 
 
-# RETIRING ALL IKFK ====================================================
-
-def retire_all_ikfk(cog_ctrl, rebuilt):
-    '''
-    Take the pre-v1.1 mode routing out of a scene: the cog's ALL IKFK
-    switch, each tail's IKFK override condition and its hidden resolved
-    driver. Called from cleanup_ctrlall, before anything it reads is
-    swept.
-
-    Each tail keeps the mode it had. A tail whose flag read Cog ran on ALL
-    IKFK, so ALL IKFK's value, or its keys, go onto the tail's own switch.
-    When the flag is keyed, the mode is baked instead: a stepped key at
-    every frame where the flag, ALL IKFK or the switch has a key. Neither
-    writes to a switch that is locked or driven by anything but keys.
-
-    An excluded part isn't rebuilt, and its mode network still reads the
-    resolved driver. That driver is kept, fed straight from the tail's own
-    switch, until the part is next rebuilt.
-
-    Arguments
-        cog_ctrl (str): Cog control
-        rebuilt (set): Parts this build rebuilds
-    '''
-    if not cmds.objExists(cog_ctrl):
-        return
-    for rigname in sorted(_flagged_parts(cog_ctrl)):
-        cond = condition_node(rigname, 'ikfk')
-        if not cmds.objExists(cond):
-            continue
-        own = f'{cog_ctrl}.{rt_naming.fstr(rigname, rt_constants.IKFK)}'
-        if not cmds.objExists(own):
-            continue
-        _carry_mode(rigname, cond, own)
-        resolved = f'{cog_ctrl}.{rt_naming.fstr(rigname, rt_constants.IKFK_RESOLVED)}'
-        if rigname not in rebuilt and cmds.objExists(resolved):
-            cmds.connectAttr(own, resolved, f=1)
-    all_ln = all_attr('ikfk')
-    if cmds.attributeQuery(all_ln, n=cog_ctrl, ex=1):
-        logger.info(f"'{cog_ctrl}': ALL IKFK retired; each tail's own IKFK "
-                    f"switch decides its mode")
-        rt_maya.remove_attribute(cog_ctrl, all_ln)
-
-
-def _carry_mode(rigname, cond, own):
-    '''Put on a tail's own switch the mode its IKFK condition gave it.'''
-    flag = _source(f'{cond}.firstTerm')
-    shared = _source(f'{cond}.colorIfFalseR')
-    if flag is None or shared is None:
-        return
-    keyed = _source(flag) is not None
-    # On Base for the whole shot, the tail ran on its own switch already
-    if not keyed and int(round(cmds.getAttr(flag))) == 1:
-        return
-    why = rt_meta.blocked_by(own)
-    if why:
-        logger.warning(f"{rigname}: '{own}' is {why}, so the mode the tail "
-                       f"took from ALL IKFK can't be put on it. The switch "
-                       f"was left as it is; check the tail's mode")
-        return
-    if not keyed:
-        rt_meta.copy_channel(shared, own)
-        return
-    times = set()
-    for plug in (flag, shared, own):
-        times.update(cmds.keyframe(plug, q=1, tc=1) or [])
-    modes = [(t, int(round(cmds.getAttr(f'{cond}.outColorR', time=t))))
-             for t in sorted(times)]
-    rt_meta.clear_channel(own)
-    node, attr = own.split('.', 1)
-    for t, mode in modes:
-        cmds.setKeyframe(node, attribute=attr, t=t, v=mode, ott='step')
-    logger.warning(f"{rigname}: its Inherit flag is keyed, so the mode it "
-                   f"took from ALL IKFK was baked onto '{own}' "
-                   f"({len(modes)} keys)")
-
-
 def _source(plug):
     src = cmds.listConnections(plug, s=1, d=0, p=1) or []
     return src[0] if src else None
@@ -467,22 +371,12 @@ def _source(plug):
 
 # CLEANUP ==============================================================
 
-def _standing_conditions(standing):
-    '''
-    The condition nodes the standing parts read, except the pre-v1.1 IKFK
-    ones, which retire_all_ikfk replaces.
-    '''
-    return all_condition_nodes(standing) \
-        - {condition_node(rigname, 'ikfk') for rigname in standing}
-
-
 def _flagged_parts(cog_ctrl):
     '''
-    The rig parts whose Inherit flag or pre-v1.1 resolved driver may be on
-    the cog: the listed ones, the built ones, and any whose flag is still
-    there after its rig was deleted by hand. Such a flag is recognized by
-    its labels. The oldest builds labeled it Off and On, as anyone might,
-    so a flag with those labels is left alone.
+    The rig parts whose Inherit flag may be on the cog: the listed ones,
+    the built ones, and any whose flag is still there after its rig was
+    deleted by hand. Such a flag is recognized by its labels, so another
+    tool's '_override' attribute is left alone.
 
     Arguments
         cog_ctrl (str): Cog control
@@ -499,7 +393,7 @@ def _flagged_parts(cog_ctrl):
         rigname = rt_naming.get_rigname(attr, rt_constants.OVERRIDE)
         if rigname and cmds.attributeQuery(attr, n=cog_ctrl, enum=1) \
                 and cmds.attributeQuery(attr, n=cog_ctrl, listEnum=1)[0] \
-                in (rt_constants.OVERRIDE_ENUM, 'Cog:Basectrl'):
+                == rt_constants.OVERRIDE_ENUM:
             parts.add(rigname)
     return parts
 
@@ -535,11 +429,10 @@ def cleanup_ctrlall(fk, ik):
     cog_ctrl = rt_naming.fstr('', rt_constants.COG_CTRL)
     rebuilt = set(rt_cache.active_parts())
     standing = rt_cache.standing_parts()
-    retire_all_ikfk(cog_ctrl, rebuilt)
 
     # Condition nodes: keep the set the current build will rewire, and the
     # ones a standing part reads
-    standing_nodes = _standing_conditions(standing)
+    standing_nodes = all_condition_nodes(standing)
     expected_nodes = set(standing_nodes)
     if act:
         attrs = [attr for attr, _ in routed_attr_specs(fk, ik)]
@@ -581,9 +474,9 @@ def cleanup_ctrlall(fk, ik):
     if not cmds.objExists(cog_ctrl):
         return
 
-    # Cog attributes: ALL TAILS values, dividers, Inherit flags, the old
-    # resolved drivers. Remove every one the current build doesn't expect,
-    # and nothing that only looks like one
+    # Cog attributes: ALL TAILS values, dividers, Inherit flags. Remove
+    # every one the current build doesn't expect, and nothing that only
+    # looks like one
     expected_attrs = set()
     if act:
         expected_attrs = {all_attr(attr)
@@ -600,16 +493,11 @@ def cleanup_ctrlall(fk, ik):
     if standing_nodes:
         expected_attrs |= {rt_constants.ALL_DIVIDER[0],
                            rt_constants.OVERRIDE_DIVIDER[0]}
-    # A standing part's resolved driver feeds its untouched mode network
-    # (retire_all_ikfk), with or without the dashboard
-    for rigname in standing:
-        expected_attrs.add(rt_naming.fstr(rigname, rt_constants.IKFK_RESOLVED))
     made = all_dial_names() | {rt_constants.ALL_DIVIDER[0],
                                rt_constants.OVERRIDE_DIVIDER[0],
                                rt_constants.OVERRIDE_ALL_DIVIDER[0]}
     for rigname in _flagged_parts(cog_ctrl):
-        made |= {rt_naming.fstr(rigname, rt_constants.OVERRIDE),
-                 rt_naming.fstr(rigname, rt_constants.IKFK_RESOLVED)}
+        made.add(rt_naming.fstr(rigname, rt_constants.OVERRIDE))
     for attr in cmds.listAttr(cog_ctrl, ud=1) or []:
         if attr in made and attr not in expected_attrs:
             rt_maya.remove_attribute(cog_ctrl, attr)

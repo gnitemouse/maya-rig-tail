@@ -111,10 +111,6 @@ THINGS TO WATCH FOR
     under the behaviors 'mirror' and 'symmetric'. Under 'parallel' the same
     value moves both sides the same way, so a copied dial isn't a mirror.
 
-    On a rig built before v1.1 and not rebuilt since, one switch can decide
-    several tails. mirror leaves a partner's mode alone if its switch also
-    decides a third tail, and warns.
-
 Functions:
     controls: the controls in a target
     select: select them
@@ -365,9 +361,9 @@ def mirror(target=None, mode=None, flip=False, key=None):
         for plug, value in plan.items():
             _set(plug, value, written, skipped)
         for rig, partner in switched:
-            _mirror_mode(partner, modes[rig], [rig], written, skipped)
+            _mirror_mode(partner, modes[rig], written, skipped)
             if flip:
-                _mirror_mode(rig, modes[partner], [partner], written, skipped)
+                _mirror_mode(rig, modes[partner], written, skipped)
         _key(written, key)
     _warn_skipped(skipped)
     return written
@@ -534,23 +530,13 @@ def _axes(node, space, stuck):
                        m.getElement(r, 2)).normal() for r in range(3)]
 
 
-def _mirror_mode(rig, mode, sources, written, skipped):
-    '''
-    Put a tail in a mode, unless the plug deciding it also decides a tail
-    other than this one and the ones it mirrors from: the cog's ALL switch.
-    '''
+def _mirror_mode(rig, mode, written, skipped):
+    '''Put a tail in a mode through its switch.'''
     if mode is None or rig.mode() == mode:
         return
     plug = rig.mode_plug()
-    if plug is None:
-        return
-    others = [r.rigname for r in rt_meta.find_rigs(rig.namespace)
-              if r.mode_plug() == plug and r != rig and r not in sources]
-    if others:
-        cmds.warning(f'rigTail mirror: {rig.rigname} follows {plug}, which '
-                     f'{others[0]} follows too; left in {rig.modes[rig.mode()]}')
-        return
-    _set(plug, mode, written, skipped)
+    if plug is not None:
+        _set(plug, mode, written, skipped)
 
 
 # KEY ==================================================================

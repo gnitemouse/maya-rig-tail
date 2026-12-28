@@ -637,8 +637,7 @@ def _remove_cog_attributes(parts):
     if not cmds.objExists(cog_ctrl):
         return
     for rigname in parts:
-        for template in (rt_constants.IKFK_RESOLVED, rt_constants.OVERRIDE,
-                         rt_constants.IKFK):
+        for template in (rt_constants.OVERRIDE, rt_constants.IKFK):
             _drop_attribute(cog_ctrl, rt_naming.fstr(rigname, template))
 
 
