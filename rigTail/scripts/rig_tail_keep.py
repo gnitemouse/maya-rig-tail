@@ -276,7 +276,7 @@ def _added_targets(constraint, ctrl, kind, controls):
     '''
     The targets a person added to a constraint that the build made on a
     control group. The build's has the name Maya gives it, and the targets
-    rig_tail_connect uses, or none, which an older build could leave.
+    rig_tail_connect uses, or none.
 
     Arguments
         constraint (str): The constraint

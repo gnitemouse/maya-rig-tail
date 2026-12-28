@@ -62,7 +62,8 @@ ADDING TO IT
 THINGS TO WATCH FOR
 
     A proxy keeps the name and labels it was made with.
-    add_override_to_control sets them again on older rigs.
+    add_override_to_control sets them again, so a rebuild relabels a proxy
+    made with other labels.
 
 Functions:
     active: whether the Main Controller is built with these settings
@@ -282,7 +283,7 @@ def add_override_to_control(rigname, control):
     rt_maya.add_attribute_enum(control, override, rt_constants.INHERIT_NICE,
                               pxy=f'{cog_ctrl}.{override}')
     # A proxy keeps the nice name and enum labels it was made with, even
-    # after its master is relabeled, so an older proxy gets them again here
+    # after its master is relabeled, so it gets them again here
     if cmds.attributeQuery(override, n=control, ex=1):
         cmds.addAttr(f'{control}.{override}', e=1, nn=rt_constants.INHERIT_NICE,
                      en=rt_constants.OVERRIDE_ENUM)

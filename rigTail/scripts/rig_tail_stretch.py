@@ -895,7 +895,7 @@ def connect_stretch_to_ik_controls(rigname, stretch_remap, typ=rt_constants.TYPE
 
     # The set's name and the group's place in it decide which node drives
     # which group, so a set that gains or loses a role renames its whole
-    # row. Anything this pass didn't write belongs to an older layout and
+    # row. Anything this pass didn't write belongs to another layout and
     # would stay, driving nothing.
     stale = [node for node in cmds.ls(f'{typ}_{rigname}_spread_*') or []
              if node not in built and node != factor]

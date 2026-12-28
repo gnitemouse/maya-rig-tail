@@ -46,7 +46,7 @@ THINGS TO WATCH FOR
     Joint Chain Builder do. The next build stores the pose the joints are in
     then, so clearing it on a posed rig makes that pose the rest pose.
 
-    A rest pose stored by a build before v1.1 has no body frame. It is
+    A rest pose stored by an early v1.1 build has no body frame. It is
     worked out from the base control group, which the build placed on the
     first joint's rest pose (anchor_rest_pose). The build calls it before it
     changes anything.

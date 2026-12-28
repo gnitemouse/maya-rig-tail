@@ -952,8 +952,8 @@ def _rescue_from_root(root_grp, parts, joint_ids=()):
     root, so deleting the rig root group can't take them with it.
 
     Everything directly under the geometry and skeleton groups is moved,
-    not only the cached BN chains. On a rig from an older build they can
-    also hold meshes and joints of the rest of the character. Then comes
+    not only the cached BN chains. They can also hold meshes and joints of
+    the rest of the character. Then comes
     everything else directly under the root that the build didn't make, and
     last any kept chain that is elsewhere in the hierarchy.
 
@@ -1416,10 +1416,8 @@ def cleanup_rigname(rigname, fk, ik, utility_nodes=None, keep=()):
     if fk:
         curve_fk = rt_naming.fstr(rigname, rt_constants.CURVE, rt_constants.TYPE_FK)
         spline_grp_fk = rt_naming.fstr(rigname, rt_constants.SPLINE_GRP, rt_constants.TYPE_FK)
-        cluster_grp_fk = rt_naming.fstr(rigname, rt_constants.CLUSTER_GRP, rt_constants.TYPE_FK)
         rt_maya.remove(curve_fk)
         rt_maya.remove(spline_grp_fk)
-        rt_maya.remove(cluster_grp_fk)
 
     if ik:
         curve_ik = rt_naming.fstr(rigname, rt_constants.CURVE, rt_constants.TYPE_IK)
@@ -1707,8 +1705,7 @@ def cleanup_dangling_curveinfo():
     A curveInfo whose curve is gone prints 'No valid NURBS curve' every time
     the graph evaluates. cmds.ikHandle makes one on the temporary curve of a
     spline solver. rt_maya.remove_nodes deletes it with the curve
-    (rt_maya.curveinfo_consumers), and this clears the ones that older
-    builds left in the scene.
+    (rt_maya.curveinfo_consumers), and this clears any that are left.
 
     A curveInfo with no input curve does nothing, whoever made it, so a
     sweep of the whole scene is safe.

@@ -196,8 +196,7 @@ def rig_tail_fk(rigname, typ=rt_constants.TYPE_FK):
     scale_grp = rt_naming.fstr(rigname, rt_constants.SCALE_GRP)
     rt_maya.create_group(spline_grp_fk, parent=rig_systems_grp)
     rt_maya.create_group(scale_grp, parent=rig_systems_grp)
-    # No FK cluster group, since nothing deforms the FK curve. Cleanup still
-    # removes the empty one that older scenes have.
+    # No FK cluster group, since nothing deforms the FK curve
 
     # Create curve
     curve_fk = rt_curve.create_curve(rigname, jnt_pos, typ)

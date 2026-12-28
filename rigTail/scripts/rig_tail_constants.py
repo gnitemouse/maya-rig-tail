@@ -911,9 +911,7 @@ def load_config(filepath=None):
 
         # IKFK, switch, divider (JSON stores tuples as lists)
         IKFK = config.get('IKFK', IKFK)
-        # Older configs only saved IKFK_MODES; use it as the full list
-        IKFK_MODES_ALL = list(config.get(
-            'IKFK_MODES_ALL', config.get('IKFK_MODES', IKFK_MODES_ALL)))
+        IKFK_MODES_ALL = list(config.get('IKFK_MODES_ALL', IKFK_MODES_ALL))
         IKFK_MODES = list(config.get('IKFK_MODES', IKFK_MODES_ALL))
         IKFK_SWITCH = tuple(config.get('IKFK_SWITCH', IKFK_SWITCH))
         IKFK_DIVIDER = tuple(config.get('IKFK_DIVIDER', IKFK_DIVIDER))
