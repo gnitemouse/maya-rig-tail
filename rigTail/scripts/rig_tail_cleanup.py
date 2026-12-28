@@ -113,7 +113,6 @@ Functions:
         setup_rig: create the root, cog, base controls and groups
         set_root: set ROOT and match the root group in the scene to it
         find_existing_root_grp: the rig root group in the scene
-        rename_components: rename nodes from older versions
     Chains:
         detect_joints_bn: find the BN chain of every rig part
         detect_joints_fk_ik: find the FK and IK chains of one part
@@ -1790,9 +1789,8 @@ def setup_rig(fk, ik):
     groups from the top level of the scene (_own_top_level).
 
     It runs after cleanup and before any rig part is built, so every later
-    phase can count on the hierarchy being there to parent into. Older IK
-    component names are renamed here (rename_components), and RIGPARTS is
-    checked before anything is created.
+    phase can count on the hierarchy being there to parent into. RIGPARTS
+    is checked before anything is created.
 
     Arguments
         fk (bool): Set up FK components
@@ -1859,9 +1857,6 @@ def setup_rig(fk, ik):
                 rt_maya.parent_to(joint, skeleton_grp)
         else:
             logger.trace(f"Group exists '{group}'")
-
-    if ik: # Replace names
-        rename_components()
 
     rt_connect.connect_root(fk, ik)
     rt_connect.connect_cog(fk, ik)
@@ -2530,84 +2525,3 @@ def _migrate_rigpart_state(old, new, old_token):
     if rt_constants.ROOT == old:
         rt_constants.ROOT = new
         lb['root'] = new
-
-
-def rename_components():
-    '''
-    Rename IK controls and attributes that have older names to the current
-    convention, so a rig built by an earlier version rebuilds.
-
-    Only nodes whose names have an older marker are touched: several
-    replacements ('Handle' -> 'handle', 'Sml' -> '_sml', ...) would
-    otherwise break names that already follow the current convention,
-    such as clusterHandle and splineHandle.
-
-    The replacements are written into the code, so check them against the
-    naming convention when it changes.
-    '''
-    replace_names = {
-        'srt': 'grp',
-        'spineRig1_': '',
-        'spineRig': '',
-        'splineIk': 'ik',
-        'Handle': 'handle',
-        'Effector': 'effector',
-        'ikSplineCurve': 'ikspline_crv',
-        'fkSpline': 'ik',
-        'spineSpline': 'spline',
-        'floatSpline': 'float',
-        'cntrlBase': 'bot',
-        'cntrlMid': 'mid',
-        'rotMid': 'mid_rot',
-        'cntrlTop': 'top',
-        'Sml': '_sml',
-        '__' : '_',
-        'hierarchySwitch': 'switch'
-        }
-    # Substrings that only appear in older names; nodes without one
-    # already follow the current convention and are left alone
-    legacy_markers = ('spineRig', 'splineIk', 'ikSplineCurve', 'fkSpline',
-                      'spineSpline', 'floatSpline', 'cntrlBase', 'cntrlMid',
-                      'rotMid', 'cntrlTop', 'hierarchySwitch')
-
-    def legacy_rename(node):
-        if not any(marker in node for marker in legacy_markers):
-            return
-        node_name = node
-        for old_name, new_name in replace_names.items():
-            node_name = node_name.replace(old_name, new_name)
-        # Renames can change names listed earlier, such as the shapes of a
-        # renamed transform, so check that the node still exists
-        if node != node_name and cmds.objExists(node):
-            logger.trace(f"Rename legacy node '{node}' -> '{node_name}'")
-            cmds.rename(node, node_name)
-
-    # Ask Maya for the nodes that have an older marker, instead of listing
-    # every node in the scene and testing each one in Python. This runs on
-    # every IK build, and a character scene can have tens of thousands of
-    # nodes, of which only a few ever match.
-    marker_patterns = [f'*{marker}*' for marker in legacy_markers]
-
-    # Remove old IKFK switch attributes; add any others here.
-    # One attribute-pattern ls per switch instead of an attributeQuery on
-    # every transform in the scene. An attribute's long name can't contain
-    # spaces, so a name such as 'IKFK Switch' never needs listing.
-    old_switches = ['hierarchySwitch']
-    for old_switch in old_switches:
-        carriers = cmds.ls(f'*.{old_switch}', o=True, r=True) or []
-        for node in cmds.ls(carriers, type='transform'):
-            cmds.deleteAttr(node, at=old_switch)
-            rt_maya.add_attribute_enum(node, rt_constants.IKFK_DIVIDER[0], rt_constants.IKFK_DIVIDER[1], rt_constants.IKFK_DIVIDER[2])
-            rt_maya.add_attribute_enum(node, rt_constants.IKFK_SWITCH[0], rt_constants.IKFK_SWITCH[1], rt_constants.IKFK_SWITCH[2], rt_constants.IKFK_SWITCH[3])
-
-    # Rename older DAG nodes, then older utility nodes. Maya narrows both
-    # sets to the names that match a marker.
-    util_nodes = ['condition', 'multiplyDivide', 'plusMinusAverage',
-                  'curveInfo', 'pointOnCurveInfo', 'blendTwoAttr',
-                  'multDoubleLinear', 'pointMatrixMult', 'setRange', 'clamp',
-                  'remapValue']
-    legacy_nodes = list(cmds.ls(*marker_patterns, dag=True) or [])
-    legacy_nodes += cmds.ls(*marker_patterns,
-                            type=resolve_node_types(util_nodes)) or []
-    for node in dict.fromkeys(legacy_nodes):
-        legacy_rename(node)
