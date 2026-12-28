@@ -11,9 +11,10 @@ USING IT
         rt_build_test.test_stretch('L_tail')          # moves the rig
         rt_build_test.fx_census()
 
-    run_all runs only the checks that change nothing. Call the others one at
-    a time, with the name of a rig part. Reload the scene after a test under
-    Builds or Repairs, and after test_wave and test_curl.
+    run_all runs only the checks that change nothing. They read the rig part
+    from its manifest, so they work on a scene that was only opened. Call
+    the others one at a time, with the name of a rig part. Reload the scene
+    after a test under Builds or Repairs, and after test_wave and test_curl.
 
     The tests are on the path only when Rig Tail runs from a checkout. Don't
     copy this file to ~/Documents/maya/scripts. Maya looks there first and
@@ -1146,10 +1147,13 @@ def test_matrix(rigname='tail'):
     baseLocal multiplies the joint's ikfk_blendMatrix by the inverse of its
     parent's. Joint 00 has the inverse of its scene parent instead.
 
-    Uses the current settings, so they have to match the rig.
+    Which effects the rig has is read from its nodes (_effects), so an
+    effect missing from every joint isn't reported, only one missing from
+    some.
 
     Return
-        bool or None: True when nothing is wrong, None without BN joints
+        bool or None: True when nothing is wrong, False when something is
+            or there is no such rig part, None without BN joints
     '''
     header = '''
 ================================================================================
@@ -1158,20 +1162,17 @@ def test_matrix(rigname='tail'):
 '''
     print(header)
 
-    if rigname not in rt_constants.JOINTS_BN:
-        print(f'x No BN joints defined for {rigname}')
-        return
-
-    joints = rt_constants.JOINTS_BN[rigname]
+    rig = _rig(rigname)
+    if rig is None:
+        return False
+    joints = rig.bn_joints
+    if not joints:
+        print(f'x No BN joints for {rigname}')
+        return None
     print(f'Found {len(joints)} BN joints\n')
 
-    fx_list = []
-    if rt_constants.EFFECTS.get('curl'):
-        fx_list.append('curl')
-    if rt_constants.EFFECTS.get('wave'):
-        fx_list.append('wave')
-    if rt_constants.EFFECTS.get('noise'):
-        fx_list.append('noise')
+    pre = _prefix(rig)
+    fx_list, stretchy = _effects(rig)
 
     issues = []
     warnings = []
@@ -1220,7 +1221,7 @@ def test_matrix(rigname='tail'):
         NN = rt_naming.get_index_from_name(jnt)
 
         # --- blendMatrix ---
-        blend_mtx = f'{rigname}_{NN:02d}_ikfk_blendMatrix'
+        blend_mtx = f'{pre}_{NN:02d}_ikfk_blendMatrix'
         if not cmds.objExists(blend_mtx):
             issues.append(f'Joint {NN:02d}: Missing ikfk_blendMatrix')
         else:
@@ -1231,7 +1232,7 @@ def test_matrix(rigname='tail'):
                 print(f'  Jnt {NN:02d}: blendMatrix <- {input_conn[0]}')
 
         # --- baseLocal_multMatrix ---
-        baselocal = f'{rigname}_{NN:02d}_baseLocal_multMatrix'
+        baselocal = f'{pre}_{NN:02d}_baseLocal_multMatrix'
         if not cmds.objExists(baselocal):
             issues.append(f'Joint {NN:02d}: Missing baseLocal_multMatrix')
         else:
@@ -1239,9 +1240,9 @@ def test_matrix(rigname='tail'):
                 parent = cmds.listRelatives(jnt, p=True) or []
                 inverse = f'{parent[0]}.worldInverseMatrix' if parent else None
             else:
-                inverse = f'{rigname}_{NN:02d}_driverParentInv_inverseMatrix.outputMatrix'
-                parent_blend = f'{rigname}_{NN - 1:02d}_ikfk_blendMatrix.outputMatrix'
-                got = source(f'{rigname}_{NN:02d}_driverParentInv_inverseMatrix.inputMatrix')
+                inverse = f'{pre}_{NN:02d}_driverParentInv_inverseMatrix.outputMatrix'
+                parent_blend = f'{pre}_{NN - 1:02d}_ikfk_blendMatrix.outputMatrix'
+                got = source(f'{pre}_{NN:02d}_driverParentInv_inverseMatrix.inputMatrix')
                 if got != parent_blend:
                     issues.append(f'Joint {NN:02d}: driverParentInv should read '
                                   f'{parent_blend}, got {got}')
@@ -1250,7 +1251,7 @@ def test_matrix(rigname='tail'):
 
         # --- FX composeMatrix nodes ---
         for fx_name in fx_list:
-            fx_compose = f'{rigname}_{NN:02d}_{fx_name}_composeMatrix'
+            fx_compose = f'{pre}_{NN:02d}_{fx_name}_composeMatrix'
             if not cmds.objExists(fx_compose):
                 issues.append(f'Joint {NN:02d}: Missing {fx_name}_composeMatrix')
                 continue
@@ -1268,14 +1269,14 @@ def test_matrix(rigname='tail'):
                 )
 
         # --- offsetParentMatrix ---
-        plugs = [f'{rigname}_{NN:02d}_{fx}_composeMatrix.outputMatrix'
+        plugs = [f'{pre}_{NN:02d}_{fx}_composeMatrix.outputMatrix'
                  for fx in fx_list]
         plugs.append(f'{baselocal}.matrixSum')
-        if i > 0 and rt_constants.EFFECTS.get('stretchy'):
-            plugs.append(f'{rigname}_{NN - 1:02d}_squashInv_composeMatrix.outputMatrix')
+        if i > 0 and stretchy:
+            plugs.append(f'{pre}_{NN - 1:02d}_squashInv_composeMatrix.outputMatrix')
         expected = plugs[0]
         if len(plugs) > 1:
-            final_mult = f'{rigname}_{NN:02d}_final_multMatrix'
+            final_mult = f'{pre}_{NN:02d}_final_multMatrix'
             expected = f'{final_mult}.matrixSum'
             if not cmds.objExists(final_mult):
                 issues.append(f'Joint {NN:02d}: Missing final_multMatrix')
@@ -1314,26 +1315,25 @@ def test_matrix(rigname='tail'):
     print()
 
     # === ALIGNMENT CHECK ===
-    if rigname in rt_constants.JOINTS_IK:
-        section = '''POSITION ALIGNMENT CHECK (BN vs IK world positions):
+    ref_joints, ref_type = _driver_chain(rig)
+    if ref_joints:
+        section = f'''POSITION ALIGNMENT CHECK (BN vs {ref_type} world positions):
 --------------------------------------------------------------------------------'''
         print(section)
         max_misalign = 0
         worst_joint = 0
 
-        for i, (bn_jnt, ik_jnt) in enumerate(
-            zip(joints, rt_constants.JOINTS_IK[rigname])
-        ):
+        for i, (bn_jnt, ref_jnt) in enumerate(zip(joints, ref_joints)):
             bn_pos = cmds.xform(bn_jnt, q=1, ws=1, t=1)
-            ik_pos = cmds.xform(ik_jnt, q=1, ws=1, t=1)
-            dist = sum((bn_pos[j] - ik_pos[j])**2 for j in range(3)) ** 0.5
+            ref_pos = cmds.xform(ref_jnt, q=1, ws=1, t=1)
+            dist = sum((bn_pos[j] - ref_pos[j])**2 for j in range(3)) ** 0.5
 
             if dist > max_misalign:
                 max_misalign = dist
                 worst_joint = i
 
             if dist > 0.5:
-                warnings.append(f'Joint {i:02d}: BN misaligned from IK by {dist:.3f} units')
+                warnings.append(f'Joint {i:02d}: BN misaligned from {ref_type} by {dist:.3f} units')
 
         print(f'  Max misalignment: {max_misalign:.4f} units at joint {worst_joint:02d}')
         if max_misalign < 0.01:
@@ -1371,18 +1371,22 @@ def test_local_trs(rigname='tail'):
 
     The whole pose arrives through offsetParentMatrix, so anything left
     on a local channel is added on top of it and moves the joint off
-    where the rig put it.
+    where the rig put it. The squash drives scale, so only a scale that
+    nothing drives has to be 1.
 
     Return
-        bool: True when every joint passes
+        bool or None: True when every joint passes, False when one
+            doesn't or there is no such rig part, None without BN joints
     '''
     print('\n=== LOCAL TRS CHECK ===\n')
 
-    if rigname not in rt_constants.JOINTS_BN:
+    rig = _rig(rigname)
+    if rig is None:
+        return False
+    joints = rig.bn_joints
+    if not joints:
         print(f'× No BN joints for {rigname}')
         return None
-
-    joints = rt_constants.JOINTS_BN[rigname]
     all_good = True
 
     for i, jnt in enumerate(joints):
@@ -1393,7 +1397,10 @@ def test_local_trs(rigname='tail'):
 
         trans_ok = all(abs(t) < 0.001 for t in trans)
         rot_ok = all(abs(r) < 0.001 for r in rot)
-        scale_ok = all(abs(s - 1.0) < 0.001 for s in scale)
+        scale_ok = all(abs(s - 1.0) < 0.001
+                       or cmds.listConnections(f'{jnt}.scale{ax}', s=True, d=False)
+                       or cmds.listConnections(f'{jnt}.scale', s=True, d=False)
+                       for s, ax in zip(scale, 'XYZ'))
 
         if not (trans_ok and rot_ok and scale_ok):
             all_good = False
@@ -1453,32 +1460,30 @@ def test_fx_order(rigname='tail'):
 
     Return
         bool or None: True if every joint has the right order, False if
-            any has the wrong one, None when there is nothing to check
+            any has the wrong one or there is no such rig part, None when
+            there is nothing to check
     '''
     print('\n=== FX MULTIPLY ORDER CHECK ===\n')
 
-    if rigname not in rt_constants.JOINTS_BN:
+    rig = _rig(rigname)
+    if rig is None:
+        return False
+    joints = rig.bn_joints
+    if not joints:
         print(f'x No BN joints for {rigname}')
         return None
 
-    fx_list = []
-    if rt_constants.EFFECTS.get('curl'):
-        fx_list.append('curl')
-    if rt_constants.EFFECTS.get('wave'):
-        fx_list.append('wave')
-    if rt_constants.EFFECTS.get('noise'):
-        fx_list.append('noise')
-
+    fx_list = _effects(rig)[0]
     if not fx_list:
-        print('  No FX enabled, nothing to check')
+        print('  The rig has no effects, nothing to check')
         return None
 
-    joints = rt_constants.JOINTS_BN[rigname]
+    pre = _prefix(rig)
     bad = 0
 
     for jnt in joints:
         NN = rt_naming.get_index_from_name(jnt)
-        final_mult = f'{rigname}_{NN:02d}_final_multMatrix'
+        final_mult = f'{pre}_{NN:02d}_final_multMatrix'
         if not cmds.objExists(final_mult):
             continue
 
@@ -2641,14 +2646,39 @@ def _driver_chain(rig):
     return (fk, 'FK') if fk else ([], None)
 
 
+FX_ORDER = ('curl', 'wave', 'noise')
+
+
+def _prefix(rig):
+    '''What the rig part's network node names start with: its rig name,
+    behind its namespace.'''
+    return f'{rig.namespace}:{rig.rigname}' if rig.namespace else rig.rigname
+
+
+def _effects(rig):
+    '''
+    The effects this rig part was built with, read from its nodes. The
+    manifest doesn't record them, and the current settings may not match.
+
+    Return
+        tuple: (effect names in FX_ORDER, whether it has the squash)
+    '''
+    pre = _prefix(rig)
+    indices = [rt_naming.get_index_from_name(j) for j in rig.bn_joints]
+
+    def built(kind):
+        return any(cmds.objExists(f'{pre}_{i:02d}_{kind}_composeMatrix')
+                   for i in indices)
+    return [fx for fx in FX_ORDER if built(fx)], built('squashInv')
+
+
 def _fx_plugs(rig, bn_jnt):
     '''The output plugs of a BN joint's effect matrices, in the order the
     network multiplies them.'''
-    prefix = f'{rig.namespace}:' if rig.namespace else ''
     index = rt_naming.get_index_from_name(bn_jnt)
     out = []
-    for fx in ('curl', 'wave', 'noise'):
-        node = f'{prefix}{rig.rigname}_{index:02d}_{fx}_composeMatrix'
+    for fx in FX_ORDER:
+        node = f'{_prefix(rig)}_{index:02d}_{fx}_composeMatrix'
         if cmds.objExists(node):
             out.append(f'{node}.outputMatrix')
     return out
@@ -2683,13 +2713,14 @@ def test_matrix_opm(rigname='tail', count=0, tolerance=1e-3):
             values
 
     Return
-        bool or None: True when every joint matches, None when there is
-            no rig part or no chain to compare with
+        bool or None: True when every joint matches, False when one
+            doesn't or there is no such rig part, None when there is no
+            chain to compare with
     '''
     print(f'\n=== OFFSET PARENT MATRIX CHECK (COUNT: {count}) ===\n')
     rig = _rig(rigname)
     if rig is None:
-        return None
+        return False
     bn = rig.bn_joints
     drivers, label = _driver_chain(rig)
     if not bn or len(drivers) != len(bn):
@@ -2732,14 +2763,14 @@ def test_alignment(rigname='tail', count=0):
 
     Return
         bool or None: True when the worst misalignment is within
-            tolerance, False when it is not, None when there is no rig
-            part or nothing to compare with
+            tolerance, False when it is not or there is no such rig part,
+            None when there is nothing to compare with
     '''
     print(f'\n=== ALIGNMENT CHECK (COUNT: {count}) ===\n')
 
     rig = _rig(rigname)
     if rig is None:
-        return None
+        return False
     bn_joints = rig.bn_joints
     ref_joints, ref_type = _driver_chain(rig)
     if not bn_joints or not ref_joints:
@@ -3751,24 +3782,29 @@ def check_expression_flags(rigname='tail'):
     '''
     print('\n=== EXPRESSION FLAGS CHECK ===\n')
 
-    joints = rt_constants.JOINTS_BN.get(rigname, [])
-    if len(joints) < 3:
+    rig = _rig(rigname)
+    if rig is None:
+        return False
+    if len(rig.bn_joints) < 3:
         print('✗ Not enough joints')
         return
 
-    # time1.outTime itself
+    # time1.outTime itself, with the current frame put back after
     print('DIRECT TIME CHECK:')
+    now = cmds.currentTime(q=True)
     for frame in [1, 10, 20]:
         cmds.currentTime(frame, edit=True)
         time_val = cmds.getAttr('time1.outTime')
         print(f'  Frame {frame}: time1.outTime = {time_val}')
+    cmds.currentTime(now, edit=True)
     print()
 
-    expressions = [expr for expr in (f'{rigname}_wave_expression',
-                                     f'{rigname}_noise_expression')
+    pre = _prefix(rig)
+    expressions = [expr for expr in (f'{pre}_wave_expression',
+                                     f'{pre}_noise_expression')
                    if cmds.objExists(expr)]
 
-    loop_expr = f'{rigname}_loop_time_expression'
+    loop_expr = f'{pre}_loop_time_expression'
     if cmds.objExists(loop_expr):
         expressions.append(loop_expr)
 
@@ -3810,11 +3846,14 @@ def check_expression_flags(rigname='tail'):
         print()
 
 def test_joint_orient(rigname='tail', joints_bn=None, joints_ik=None, count=10):
-    '''Print the joint orientations of the BN and IK chains.'''
-    if joints_bn is None:
-        joints_bn = rt_constants.JOINTS_BN.get(rigname, [])
-    if joints_ik is None:
-        joints_ik = rt_constants.JOINTS_IK.get(rigname, [])
+    '''Print the joint orientations of the BN and IK chains, the rig
+    part's own unless they are given.'''
+    if joints_bn is None or joints_ik is None:
+        rig = _rig(rigname)
+        if rig is None:
+            return False
+        joints_bn = rig.bn_joints if joints_bn is None else joints_bn
+        joints_ik = rig.ik_joints if joints_ik is None else joints_ik
 
     print('--- Joint Orient Diagnostic for', rigname, '---')
     for i, bn in enumerate(joints_bn[:count]):
