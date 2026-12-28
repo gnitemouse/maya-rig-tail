@@ -15,6 +15,7 @@ the code, start with the guide at the top of each module.
 | Fix joint orientation, or mirror one side to the other | [Tail Setup](#tail-setup) | **TailSetup** shelf button |
 | **Build the rig** | | |
 | Build or rebuild the controls | [Tail Builder](#tail-builder) | **TailBuild** shelf button |
+| Rebuild an animated rig and keep its keys, constraints and shapes | [Rebuilding a rig](#rebuilding-a-rig) | **Build Rig**, and the **Keep** options in Tail Builder |
 | Choose which tails to build, and their order | [Rig parts](#rig-parts) | **Edit Rig Parts**, in Tail Setup or Tail Builder |
 | Remove a rig | [Removing a rig](#removing-a-rig) | **Remove Rig**, in Tail Builder |
 | **Animate** | | |
@@ -29,7 +30,6 @@ the code, start with the guide at the top of each module.
 | **Adjust the setup** | | |
 | Turn one tail to face the right way | [Roll Chain](#roll-chain) | **Roll Chain** in Tail Setup |
 | Bend a tail with a few sliding controls | [Variable FK](#variable-fk) | **FK** in Tail Builder |
-| Keep keys, constraints and edited shapes through a rebuild | [Tail Builder](#tail-builder) | The **Keep** options in Tail Builder |
 | Keep painted weights through a rebuild | [Geometry binding](#geometry-binding) | **Keep Weights** in Tail Builder |
 | Change a name, a default or a control size | [Settings](#settings) | **Configuration Editor** in Tail Builder |
 
@@ -43,9 +43,9 @@ the code, start with the guide at the top of each module.
 | FK chain, IK chain | Copies of the BN chain that the build makes. The controls move these, and the BN chain follows whichever the current mode uses |
 | Root, cog, base control | The control hierarchy. The root and the cog are shared by all tails, and each tail has its own base control |
 | Dial | An attribute in the channel box that the build adds to a control, such as **Curl X** |
-| Light rebuild | A build that keeps the tail's nodes and connects them again. See [Tail Builder](#tail-builder) for when it happens |
-| Full teardown | A build that deletes the tail's nodes and makes new ones, except the controls that the new layout still has |
-| Rest pose | The BN chain's pose at the first build, stored on the joints with where the rig was. Later builds start from it, moved along with the rig |
+| Light rebuild | A build that keeps the tail's nodes and connects them again. See [Rebuilding a rig](#rebuilding-a-rig) for when it happens |
+| Full teardown | A build that deletes the tail's curves and node networks and makes new ones. It keeps the controls that the new settings still have |
+| Rest pose | The BN chain's pose at the first build, stored on the joints. Later builds and **Remove Rig** put the chain back in it, moved along with the rig if you moved the whole rig |
 | Manifest | A node on each built tail that records its controls, joints and modes. Tail Picker and the animation functions use it to find a tail, also in a referenced scene |
 
 ## Tools
@@ -223,11 +223,16 @@ chains. Run it again whenever the skeleton, the model or a setting changes.
 | To | Do this |
 |---|---|
 | Choose which tails to build | Click **Edit Rig Parts**. See [Rig parts](#rig-parts) |
-| Build, or update a rig | Set the options and click **Build Rig** |
-| Rebuild every included tail from scratch | Click **Force Rebuild** |
+| Build, or update a rig | Set the options and click **Build Rig**. See [Rebuilding a rig](#rebuilding-a-rig) |
+| Make a full teardown of every included tail | Click **Force Rebuild** |
+| Choose what a rebuild keeps on the controls | Tick the **Keep** options. See [Rebuilding a rig](#rebuilding-a-rig) |
 | Delete the rig and keep the skeleton | Click **Remove Rig**. See [Removing a rig](#removing-a-rig) |
 | Keep a setup for another scene | Click **Save Config**, and **Load Config** in the other scene |
 | Change names, control counts or sizes | Use the buttons under **Configuration Editor**. See [Settings](#settings) |
+
+Before a build, the window asks if the build would delete work on the
+controls, or add joints without weights to a painted mesh. **Cancel** changes
+nothing.
 
 One undo reverses a whole **Build Rig** or **Force Rebuild** click. On a large
 rig the undo can take a while.
@@ -243,74 +248,18 @@ rig the undo can take a while.
 | **Wave**, **Curl**, **Noise**, **Loop** | The dials of that effect. See [Animation effects](#animation-effects) |
 | **All Tails (Attrs on Cog)** | One set of dials for all tails. See [Main Controller](#main-controller) |
 | **Bind Geometry**, **Keep Weights** | See [Geometry binding](#geometry-binding) |
-| **Keep Keys**, **Keep Constraints**, **Keep Shapes** | What a rebuild keeps on the controls. See below |
+| **Keep Keys**, **Keep Constraints**, **Keep Shapes** | What a rebuild keeps on the controls. See [Rebuilding a rig](#rebuilding-a-rig) |
 
 FK or IK has to stay ticked.
 
-**Light rebuild or full teardown**
-
-**Build Rig** decides for each tail. It makes a full teardown when any of these
-is true, and a light rebuild otherwise:
-
-- The BN chain's joint count or positions changed since the last build.
-- `NUM_CTRL_FK`, `NUM_CTRL_IK`, **Indiv FK**, **FK** or **IK** changed since the
-  last build.
-- The tail wasn't built since Maya started or since you clicked **TailReload**,
-  so there is nothing to compare it with.
-
-**What a rebuild keeps**
-
-A light rebuild and a full teardown keep the same things. **Build Rig** and
-**Force Rebuild** both follow the **Keep** options, which are all on by default.
-
-| Option | What it keeps | When it is off |
-|---|---|---|
-| **Keep Weights** | Painted skin weights | See [Geometry binding](#geometry-binding) |
-| **Keep Keys** | On the tail's controls: the pose, the dials, the visibility, their keys, driven keys and animation layers, and the space each control is in. The tail's mode, with its keys | The controls are back at rest, with default dials, space and mode |
-| **Keep Constraints** | The constraints you added to the tail's controls and their groups, with their offsets. Also a target you added to a constraint that the build made on a group, with its offset and weight | They are deleted. The control keeps the pose they gave it if **Keep Keys** is on |
-| **Keep Shapes** | The curves and colors of all controls | Every control gets a new shape, except the types with **Preserve** ticked in **Edit Constants: Control Size** |
-
-These are kept with any option:
-
-- The root and cog: pose, keys, the visibility options, ALL TAILS dials and
-  Inherit.
-- Where you moved the whole rig: the top group, and the **Offset Parent
-  Matrix** of the root and cog. The tails are rebuilt where the rig is now.
-- Connections from other nodes into the controls, such as an expression, also
-  from another control through a node.
-- Everything else on a control: attributes you added, objects under it, sets,
-  display layers, rotate order, and what is connected or constrained to it.
-- Driven keys on other rigging in the scene.
-
-Turning a build option off removes its dials and their keys at the next build.
-The exception is an excluded tail, which a build doesn't touch.
-
-The window asks before a build that would delete such work, and lists it.
-
 **Limits**
 
-- A control that the new settings don't have is deleted with everything on it,
-  and a warning lists it. This happens with a lower `NUM_CTRL_FK` or
-  `NUM_CTRL_IK`, a shorter chain, or an option that is off. Objects under the
-  control move out and stay in place.
-- With other control counts, a control with the same name can be at another place
-  on the tail. It keeps its values, and they give another pose. The same goes for
-  joints that have moved.
-- A link that reads an FK or IK joint breaks at a rebuild. Read the BN joints
-  instead.
+- The build stops if two BN chains have the same rig part name, or if an
+  included rig part has no joints.
 - Constraints on the BN joints are deleted. The rig drives those joints.
-- If a mode switch or the visibility of a control is locked, or driven by anything
-  but ordinary keys, a rebuild leaves it alone, with a warning.
-- The question before a build doesn't cover painted weights with **Keep Weights**
-  off.
 - Undo doesn't bring back the old default of a dial if the build changed it. The
   dial's value does come back. [Posing](#posing)'s **Reset** then uses the new
   default.
-- The build stops if two BN chains have the same rig part name, or if an
-  included rig part has no joints.
-- When the bound geometry has no weights for some of the joints, the window
-  asks before it builds. The new joints don't move the mesh until you paint
-  them.
 
 **Settings**
 
@@ -491,6 +440,99 @@ Nothing else moves a tail:
 
 If a tail is excluded, the cog keeps its current order until that tail is
 included in a build again.
+
+### Rebuilding a rig
+
+Builds a tail again over its old rig, and keeps the work on its controls. Use
+it whenever the skeleton, the model or a setting changes, also on a rig that
+is already animated.
+
+**Where to find it**
+
+| Place | What to use |
+|---|---|
+| Tail Builder | **Build Rig** or **Force Rebuild**, with **Keep Weights**, **Keep Keys**, **Keep Constraints** and **Keep Shapes** |
+| Script | `rig_tail.rig_tail_multiple()` rebuilds with the current settings. `rig_tail_keep.losses()` lists what it would delete |
+
+**Light rebuild or full teardown**
+
+**Build Rig** decides for each tail. It makes a full teardown when any of these
+is true, and a light rebuild otherwise:
+
+- The BN chain's joint count or positions changed since the last build.
+- `NUM_CTRL_FK`, `NUM_CTRL_IK`, **Indiv FK**, **FK** or **IK** changed since the
+  last build.
+- The tail wasn't built since Maya started or since you clicked **TailReload**,
+  so there is nothing to compare it with.
+
+**Force Rebuild** makes a full teardown of every included tail. Both kinds keep
+the same work, and both follow the **Keep** options.
+
+**What a rebuild keeps**
+
+The **Keep** options are all on by default.
+
+| Option | What it keeps | When it is off |
+|---|---|---|
+| **Keep Weights** | Painted skin weights | See [Geometry binding](#geometry-binding) |
+| **Keep Keys** | On the tail's controls: the pose, the dials, the visibility, their keys, driven keys and animation layers, and the space each control is in. The tail's mode, with its keys | The controls are back at rest, with default dials, space and mode |
+| **Keep Constraints** | The constraints you added to the tail's controls and their groups, with their offsets. Also a target you added to a constraint that the build made on a group, with its offset and weight | They are deleted. The control keeps the pose they gave it if **Keep Keys** is on |
+| **Keep Shapes** | The curves and colors of all controls | Every control gets a new shape, except the types with **Preserve** ticked in **Edit Constants: Control Size** |
+
+These are kept with any option:
+
+- The root and cog: pose, keys, the visibility options, ALL TAILS dials and
+  Inherit.
+- Where you moved the whole rig: the top group, and the **Offset Parent
+  Matrix** of the root and cog. The tails are rebuilt where the rig is now.
+- Connections from other nodes into the controls, such as an expression. That
+  includes another control that drives one through a node.
+- Everything else on a control: attributes you added, objects under it, sets,
+  display layers, rotate order, and what is connected or constrained to it.
+- Driven keys on other rigging in the scene.
+
+Turning a build option off removes its dials and their keys at the next build.
+An excluded tail keeps them, because a build doesn't touch it.
+
+Before a build that would delete such work, the window lists it and asks. One
+undo brings the work back.
+
+**Limits**
+
+- A control that the new settings don't have is deleted with everything on it,
+  and a warning lists it. This happens with a lower `NUM_CTRL_FK` or
+  `NUM_CTRL_IK`, a shorter chain, or an option that is off. Objects under the
+  control move out and stay in place.
+- With other control counts, a control with the same name can be at another
+  place on the tail. It keeps its values, and they give another pose. The same
+  goes for joints that have moved.
+- A link that reads an FK or IK joint breaks at a rebuild. Read the BN joints
+  instead.
+- If a mode switch or the visibility of a control is locked, or driven by
+  anything but ordinary keys, a rebuild leaves it alone, with a warning.
+- The question before a build doesn't cover painted weights with **Keep
+  Weights** off.
+
+**Settings**
+
+| Setting | Where | Effect |
+|---|---|---|
+| `KEEP_KEYS`, `KEEP_CONSTRAINTS`, `KEEP_SHAPES` | **Keep Keys**, **Keep Constraints**, **Keep Shapes** in Tail Builder | Decide what a rebuild keeps. A config file without them turns them on |
+| `KEEP_WEIGHTS` | **Keep Weights** in Tail Builder | See [Geometry binding](#geometry-binding) |
+| `PRESERVE_CTRL` | **Preserve** in **Edit Constants: Control Size** | With **Keep Shapes** off, keeps the shapes of that kind of control |
+| `JOINT_POS_TOLERANCE` | The config file, or a script | How far a joint can move and still count as unchanged |
+| `FORCE_REBUILD` | **Force Rebuild** turns it on for one build | Makes a full teardown of every included tail. It is never saved in a config |
+
+**Functions** (`rig_tail_keep`)
+
+| Function | What it does |
+|---|---|
+| `losses(fk, ik, parts=None)` | Returns the work on the controls that a build with the current settings would delete, by reason. Changes nothing |
+| `keeps(option)` | Returns whether a Keep option, such as `'KEEP_KEYS'`, is on |
+| `keeping()` | The context that a build runs in. Its `set_aside(fk, ik, parts=None)` takes keys and constraints off the controls, and they go back at the end, also after an error |
+
+To learn how a rebuild keeps the work or to change it, read the guide at the
+top of [`rig_tail_keep.py`](rigTail/scripts/rig_tail_keep.py).
 
 ### Removing a rig
 
@@ -1082,10 +1124,10 @@ A match is one undo step. It sets keys only on channels that are already
 animated: one on the current frame, and one on the frame before. The second
 holds the old motion, so the frames before the match stay as they were.
 
-If the **IKFK Switch** is keyed to another mode later on, the up-vector controls
-hold the matched pose up to that frame, and get a key there with their old value.
-Every mode uses them, and their old keys were made for the other one. The same
-goes for the tail's own **Stretch**, if the match changes it.
+Every mode uses the up-vector controls and the tail's own **Stretch**, so their
+keys after the match were made for the old mode. If the **IKFK Switch** is keyed
+to another mode later on, the match holds these channels at the matched pose up
+to that frame, and keys their old value there.
 
 **How close the match is**
 
@@ -1110,9 +1152,9 @@ goes for the tail's own **Stretch**, if the match changes it.
 - After the match, the tail can move away from its old motion, up to the next
   keys. Those keys were made for the old mode. Go to each later pose, set it
   again in the new mode, and key it.
-- Up-vector keys between the match and the next mode change are left as they are,
-  and the up-vector controls move towards them. Delete those keys, or set them
-  again in the new mode. **Stretch** does the same.
+- Keys on the up-vector controls or **Stretch** between the match and the next
+  mode change stay, and the tail moves towards them. Delete those keys, or set
+  them again in the new mode.
 - When the switch goes back to a mode that has its own animation, the tail jumps
   to that animation. To go back without a jump, delete the switch's key on that
   frame and match back to the mode there.
@@ -1121,8 +1163,9 @@ goes for the tail's own **Stretch**, if the match changes it.
   in an animated shot.
 - If a curve is set to repeat before or after its keys, such as with Cycle, the
   new keys are repeated too, and earlier frames can change. Bake the curve first.
-- A rig that was built by an older version may need one rebuild before it can
-  match out of FK. The match says so and changes nothing.
+- Matching out of FK needs the rest frames that a build stores in the tail's
+  manifest. A tail without them can't match out of FK. The match says so and
+  changes nothing.
 
 **Functions** (`rig_tail_matchpose`)
 
@@ -1224,7 +1267,7 @@ default is Base. Objects from `SPACES_EXTRA` come after World in every list.
 
 A new setting takes effect at the next build, and for `SPACES_EXTRA` a light
 rebuild is enough. A rebuild keeps the space each control is in while **Keep
-Keys** is on in Tail Builder.
+Keys** is on. See [Rebuilding a rig](#rebuilding-a-rig).
 
 **Functions** (`rig_tail_space`)
 
@@ -1355,7 +1398,7 @@ in the other. **Save Config** saves what is on screen in both.
 | `EFFECTS` | **Stretchy**, **Wave**, **Curl**, **Noise**, **Loop** | See [Stretch and squash](#stretch-and-squash) and [Animation effects](#animation-effects) |
 | `MAIN_CONTROLLER` | **All Tails (Attrs on Cog)** | See [Main Controller](#main-controller) |
 | `BIND_GEOMETRY`, `KEEP_WEIGHTS` | **Bind Geometry**, **Keep Weights** | See [Geometry binding](#geometry-binding) |
-| `KEEP_KEYS`, `KEEP_CONSTRAINTS`, `KEEP_SHAPES` | **Keep Keys**, **Keep Constraints**, **Keep Shapes** | See [Tail Builder](#tail-builder) |
+| `KEEP_KEYS`, `KEEP_CONSTRAINTS`, `KEEP_SHAPES` | **Keep Keys**, **Keep Constraints**, **Keep Shapes** | See [Rebuilding a rig](#rebuilding-a-rig) |
 | **Tail Setup** | | |
 | `ORIENT_JOINTS`, `ORIENT_UP_MODE`, `ORIENT_AIM_AXIS`, `ORIENT_UP_AXIS` | Tail Setup | See [Orienting](#orienting) |
 | `MIRROR_ORIENT`, `MIRROR_JOINTS`, `MIRROR_SOURCE_SIDE`, `MIRROR_AXIS`, `MIRROR_BEHAVIOR` | Tail Setup | See [Mirroring](#mirroring) and [Mirror behavior](#mirror-behavior) |
@@ -1370,8 +1413,8 @@ in the other. **Save Config** saves what is on screen in both.
 | **Script or config file only** | | |
 | `SPACES_EXTRA` | | See [Space switching](#space-switching) |
 | `COLOR_SKELETON`, `BN_COLOR`, `IK_COLOR`, `FK_COLOR` | | Whether the joint chains are colored, and how. The color names are the keys of `COLOR_OVERRIDE` |
-| `JOINT_POS_TOLERANCE` | | How far a joint can move and still count as unchanged. See [Tail Builder](#tail-builder) |
-| `FORCE_REBUILD` | **Force Rebuild** does this for one build | Rebuilds every included tail from scratch. It is never saved in a config |
+| `JOINT_POS_TOLERANCE` | | How far a joint can move and still count as unchanged. See [Rebuilding a rig](#rebuilding-a-rig) |
+| `FORCE_REBUILD` | **Force Rebuild** turns it on for one build | Makes a full teardown of every included tail. It is never saved in a config |
 
 **Functions** (`rig_tail_constants`)
 
@@ -1594,6 +1637,10 @@ rigTail\test\run_suite.ps1 -Version 2027 -Tests compile,picker -Out $env:TEMP\ri
 | `rig_tail_space_test` | Space switching | Makes its own |
 | `rig_tail_picker_test` | Tail Picker | Makes its own |
 
+`rig_tail_bench` isn't a test. It times the slow tools on a fixed rig, such as
+a build, match and switch, and playback, and compares the results of two runs.
+The top of the file says how to run it.
+
 **Run one module**
 
 Every module has `run_all()`. Run the commands below from the repo's top
@@ -1732,7 +1779,7 @@ such as `GRP`, `CTRL` and `JNT`.
 | Function | What it does |
 |---|---|
 | `capture_rest_pose(rignames=None)` | Stores the rest pose of joints that have none yet |
-| `anchor_rest_pose(rignames)` | Stores where the rig was for a rest pose that an older build stored without it |
+| `anchor_rest_pose(rignames)` | Stores where the rig was, for a rest pose that was stored without it |
 | `body_frame()` | Returns where the cog is with the root and cog at zero. The rest pose moves with it |
 | `rest_matrix(jnt, now=None)`, `rest_matrices(rigname, joints=None)` | Return the stored rest pose where the rig is now |
 | `base_turn(aim)` | Returns the turn a base control group gets on top of the first joint |
@@ -1772,7 +1819,7 @@ A `RigPart` gives you:
 | `resolved_plug(rigname, attr)` | Returns the plug to read for a dial. It follows Inherit. Read a shared dial through it, never from the base control. See [Main Controller](#main-controller) |
 | `ikfk_driver(rigname)` | Returns the plug to read for the mode |
 | `active()` | Returns whether the Main Controller is built with the current settings |
-| `routed_attr_specs(fk, ik)` | Returns the dials that the cog can share |
+| `routed_attr_specs(fk, ik, effects=None)` | Returns the dials that the cog can share, for the effects that are on, or for the `effects` given |
 
 #### rig_tail_layout.py
 
@@ -1782,14 +1829,6 @@ A `RigPart` gives you:
 | `declare(node, attr)` | Records one attribute. `rt_maya.add_attribute_enum` and `rt_maya.ensure_attr` call it |
 | `sweep(skip=())` | Deletes the dials of options that are off |
 | `relay()` | Puts attributes back in order, with their values, keys and connections |
-
-#### rig_tail_keep.py
-
-| Function | What it does |
-|---|---|
-| `keeping()` | Goes around a build. Its `set_aside(fk, ik, parts=None)` takes keys and constraints off the controls, and they are put back at the end |
-| `losses(fk, ik, parts=None)` | Returns the hand-made work that a build with the current settings would delete, by reason |
-| `keeps(option)` | Returns whether an option such as `'KEEP_KEYS'` is on |
 
 #### logger_config.py
 

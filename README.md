@@ -116,12 +116,13 @@ your tails in **Edit Rig Parts**, choose the options, then click **Build Rig**.
   or all of them, with a switch for each tail.
 - Stretch, twist, curl, wave and noise are dials in the channel box. One set on
   the cog can drive every tail.
-- A rebuild keeps painted weights, keys, constraints and control shapes. Each has
-  a **Keep** option that you can turn off.
+- A rebuild keeps painted weights, keys, constraints and control shapes, so you
+  can rebuild an animated rig. Each has a **Keep** option that you can turn off.
 - A tail that you untick in **Edit Rig Parts** is left alone.
 
-For every option and what a rebuild keeps, see
-[Tail Builder](rig_tail_documentation.md#tail-builder) in the documentation.
+For every option, see [Tail Builder](rig_tail_documentation.md#tail-builder) in
+the documentation, and for what a rebuild keeps, see
+[Rebuilding a rig](rig_tail_documentation.md#rebuilding-a-rig).
 
 ## Tail Picker
 
