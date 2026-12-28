@@ -1066,6 +1066,7 @@ class _VariableFk:
         self._queries = {}
         self._user = {}
         self._compiled = {}
+        self._long = {}
         self._pass = 0
 
         fk_world = [_world(j) for j in self.fk]
@@ -1246,16 +1247,27 @@ class _VariableFk:
 
         # An unconnected stored channel (joint_pos, a group's translate) holds
         # still; a computed output of a node the controls reach does not
-        long_node = (cmds.ls(node, long=True) or [node])[0]
-        if long_node in self._affected:
+        if node not in self._long:
+            self._long[node] = (cmds.ls(node, long=True) or [node])[0]
+        if self._long[node] in self._affected:
             sel = om.MSelectionList()
             sel.add(plug)
             if not om.MFnAttribute(sel.getPlug(0).attribute()).storable:
                 raise _Unmodelled(f'unsupported {kind}.{attr}')
         value = cmds.getAttr(plug)
-        if cmds.getAttr(plug, type=True) == 'doubleAngle':
+        if self._type(node, kind, attr, plug) == 'doubleAngle':
             value = math.radians(value)
         return (lambda: value), False
+
+    def _type(self, node, kind, attr, plug):
+        '''getAttr's type of a plug, cached by node type like _query.'''
+        if node not in self._user:
+            self._user[node] = set(cmds.listAttr(node, userDefined=True) or [])
+        base = attr.split('.')[-1].split('[')[0]
+        key = (node if base in self._user[node] else kind, attr, 'type')
+        if key not in self._queries:
+            self._queries[key] = cmds.getAttr(plug, type=True)
+        return self._queries[key]
 
     def _query(self, node, kind, attr, flag):
         '''attributeQuery's children or parent of attr, cached by node type;
