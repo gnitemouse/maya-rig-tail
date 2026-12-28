@@ -142,11 +142,10 @@ def scene_order():
     cog = rt_naming.fstr('', rt_constants.COG_CTRL)
     if not cmds.objExists(cog):
         return []
-    retired = rt_constants.ALL_PREFIX.rstrip('_')
     out = []
     for attr in cmds.listAttr(cog, ud=True) or []:
         rigname = rt_naming.get_rigname(attr, rt_constants.IKFK)
-        if rigname and rigname != retired and rigname not in out:
+        if rigname and rigname not in out:
             out.append(rigname)
     return out
 
