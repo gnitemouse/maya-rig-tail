@@ -235,6 +235,8 @@ FIT_FROM_FK_ITERATIONS = 16
 # iterations each step before the last gets (see _fit_from_fk)
 FIT_FROM_FK_STAGES = 5
 FIT_FROM_FK_STAGE_ITERATIONS = 3
+# Iterations with the Jacobian measured afresh, after the last step's fit
+FIT_FROM_FK_POLISH = 2
 FIT_REACH_BONES = 2.0
 FIT_STEP = 1e-3
 FIT_STEP_DEGREES = 1e-2
@@ -629,6 +631,10 @@ def _fit_from_fk(rig, cap, dst, written, skipped):
         x = _levenberg_marquardt(residual, x, steps, FIT_FROM_FK_ITERATIONS
                                  if last else FIT_FROM_FK_STAGE_ITERATIONS, reach,
                                  update=True)
+        if last:
+            # A Jacobian measured at the answer finishes what the updated
+            # one got close to
+            x = _levenberg_marquardt(residual, x, steps, FIT_FROM_FK_POLISH, reach)
     residual(x)
 
 
