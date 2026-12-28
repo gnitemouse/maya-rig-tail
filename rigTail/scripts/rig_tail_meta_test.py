@@ -19,6 +19,8 @@ Usage:
     rt_meta_test.test_remove_keeps_skeleton()     # nor moves or deletes the BN joints
     rt_meta_test.test_remove_keeps_other_rigging() # nor takes rigging that shares its groups
     rt_meta_test.test_dashboard_routing()         # mode plug follows the override flag
+    rt_meta_test.test_single_tail()               # one tail of a rig, the others left alone
+    rt_meta_test.test_single_settings()           # rig parts and names after it
     rt_meta_test.test_referenced_namespaces()     # two references, found apart
     rt_meta_test.test_reference_isolation()       # no rig node escapes its namespace
     rt_meta_test.test_shared_node_migration()     # an older rig's shared nodes go on rebuild
@@ -323,6 +325,202 @@ def rig_mode_after(rig):
     return rig.mode()
 
 
+PAIR = ('L_tail', 'R_tail')
+COG = 'cog_ctrl'
+
+
+def _build_pair(meshes=False):
+    '''
+    A new rig with two tails in IK. With meshes, each tail also has a bound
+    mesh with the tail's own name.
+    '''
+    # The first build of a session, so that no test reads another's caches
+    _forget_builds()
+    rt_fixture.build_fixture(
+        PAIR, main_controller=True, force=True,
+        effects=('stretchy', 'wave', 'curl', 'noise', 'loop'))
+    _set_ik()
+    for part in PAIR if meshes else ():
+        mesh = cmds.polyCylinder(n=part, sy=8, h=20, ax=(0, 0, 1))[0]
+        cmds.xform(mesh, ws=True, t=cmds.xform(
+            f'BN_{part}_05_jnt', q=True, ws=True, t=True))
+        cmds.skinCluster(rt_constants.JOINTS_BN[part], mesh, tsb=True)
+        cmds.parent(mesh, 'geometry')
+
+
+def _forget_builds():
+    for name in ('JOINTS_BN', 'JOINTS_FK', 'JOINTS_IK', 'JOINTS_FX'):
+        getattr(rt_constants, name).clear()
+    rt_constants.LAST_BUILD = dict(
+        rigparts=[], root='', joints_pos={}, num_ctrl_fk=None, num_ctrl_ik=None,
+        indiv_fk=None, build_mode=None)
+
+
+def _set_ik():
+    '''
+    Every tail to IK, through ALL IKFK. A build puts this switch back to its
+    default, whichever tails it builds.
+    '''
+    modes = cmds.attributeQuery('all_ikfk', n=COG, listEnum=True)[0].split(':')
+    cmds.setAttr(f'{COG}.all_ikfk', modes.index('IK'))
+
+
+def _bend(part, angle):
+    cmds.setAttr(f'IK_{part}_ik_03_ctrl.rotateX', angle)
+
+
+def _places(part):
+    '''World matrices of a tail's joints and controls, by name.'''
+    rt_fixture.evaluate()
+    nodes = cmds.ls(f'BN_{part}_*_jnt', f'*{part}*_ctrl', type='transform')
+    return {n: cmds.xform(n, q=True, ws=True, m=True) for n in nodes}
+
+
+def _farthest(before, after):
+    '''(largest matrix difference, node) between two _places results.'''
+    return max((max(abs(x - y) for x, y in zip(m, after[n])), n)
+               for n, m in before.items())
+
+
+def _settings():
+    '''The settings a build of one tail must not change, and the cog.'''
+    from rig_tail_cleanup import find_existing_root_grp
+    return dict(parts=list(rt_constants.RIGPARTS),
+                excluded=list(rt_constants.RIGPARTS_EXCLUDE),
+                root=rt_constants.ROOT, top=find_existing_root_grp(),
+                cog=sorted(cmds.listAttr(COG, ud=True)))
+
+
+def test_single_tail(force=False):
+    '''
+    rig_tail_single on either tail of a pair changes nothing of the rig. The
+    L_tail controls are mirrored, which depends on finding R_tail in RIGPARTS.
+
+    A build resets the pose of the tail it builds and the ALL IKFK switch, so
+    the test sets both again before it compares.
+    '''
+    import rig_tail as rt
+    c = _Checks('ONE TAIL OF A PAIR')
+    with rt_fixture.isolated_constants():
+        for part in PAIR:
+            for full in (False, True):
+                for angle in (0, 25):
+                    _build_pair(meshes=True)
+                    name = (f"{part}, {'full' if full else 'light'}, "
+                            f"{'posed' if angle else 'at rest'}")
+                    for p in PAIR:
+                        _bend(p, angle)
+                    before = {p: _places(p) for p in PAIR}
+                    points = {p: cmds.xform(f'{p}.vtx[*]', q=True, ws=True, t=True)
+                              for p in PAIR}
+                    rig = _settings()
+                    rt_constants.FORCE_REBUILD = full
+                    try:
+                        rt.rig_tail_single(root=part)
+                    except RuntimeError as err:
+                        c.check(f'{name}: builds', False, str(err).strip())
+                        continue
+                    c.check(f'{name}: settings, top group and cog', _settings() == rig,
+                            str([k for k, v in _settings().items() if v != rig[k]]))
+                    if not cmds.objExists(f'{COG}.all_ikfk'):
+                        continue
+                    _set_ik()
+                    _bend(part, angle)
+                    for p in PAIR:
+                        off, node = _farthest(before[p], _places(p))
+                        c.check(f'{name}: {p} stays where it is', off < 0.001,
+                                f'{off:.2e} at {node}')
+                        now = cmds.xform(f'{p}.vtx[*]', q=True, ws=True, t=True)
+                        off = max(abs(x - y) for x, y in zip(points[p], now))
+                        c.check(f'{name}: the mesh of {p} too', off < 0.001, f'{off:.2e}')
+                    # The Main Controller still drives both tails
+                    before = {p: _places(p) for p in PAIR}
+                    if c.check(f'{name}: ALL TAILS is there',
+                               cmds.objExists(f'{COG}.all_curlZ')):
+                        cmds.setAttr(f'{COG}.all_curlZ', 5)
+                        for p in PAIR:
+                            c.check(f'{name}: ALL TAILS moves {p}',
+                                    _farthest(before[p], _places(p))[0] > 0.01)
+        cmds.file(new=True, force=True)
+    return c.result()
+
+
+def test_single_settings(force=False):
+    '''Which rig parts and names a build of one tail leaves behind.'''
+    import rig_tail as rt
+    c = _Checks('SETTINGS AFTER A BUILD OF ONE TAIL')
+
+    def left(label, parts, root, excluded=()):
+        found = _settings()
+        c.check(label, (found['parts'], found['root'], found['top'], found['excluded'])
+                == (list(parts), root, root, list(excluded)),
+                str({k: v for k, v in found.items() if k != 'cog'}))
+
+    with rt_fixture.isolated_constants():
+        rt_fixture.build_fixture(('C_tail',), force=True)
+        before = _places('C_tail')
+        rt.rig_tail_single(root='C_tail')
+        left('one tail: the rig is named after it', ['C_tail'], 'C_tail')
+        off, node = _farthest(before, _places('C_tail'))
+        c.check('one tail: it stays where it is', off < 0.001, f'{off:.2e} at {node}')
+
+        cmds.file(new=True, force=True)
+        _forget_builds()
+        rt_constants.RIGPARTS = list(PAIR)
+        rt_constants.MAIN_CONTROLLER = True
+        for part in PAIR:
+            rt_fixture._make_chain(part, 12)
+        rt.rig_tail_single(root='L_tail')
+        left('no rig yet: the rig is named after the tail', ['L_tail'], 'L_tail')
+        c.check('no rig yet: only that tail is built',
+                [r.rigname for r in rt_meta.find_rigs('')] == ['L_tail'])
+        rt.rig_tail_single(root='R_tail')
+        left('a second tail joins the rig', PAIR, 'L_tail')
+        c.check('and both are built',
+                [r.rigname for r in rt_meta.find_rigs('')] == list(PAIR))
+
+        _build_pair()
+        name = rt_fixture.FIXTURE_ROOT
+        rt_constants.RIGPARTS_EXCLUDE = ['R_tail']
+        rt.rig_tail_single(root='L_tail')
+        left('an excluded tail stays excluded', PAIR, name, ['R_tail'])
+        rt.rig_tail_single(root='R_tail')
+        left('the tail itself is included again', PAIR, name)
+        real = rt.rt_connect.connect_rig_tail
+
+        def stop(fk, ik):
+            raise RuntimeError('stopped by the test')
+
+        rt.rt_connect.connect_rig_tail = stop
+        try:
+            rt.rig_tail_single(root='L_tail')
+        except RuntimeError as err:
+            c.check('the build stopped', str(err) == 'stopped by the test', str(err))
+        finally:
+            rt.rt_connect.connect_rig_tail = real
+        left('a build that stops excludes nothing', PAIR, name)
+
+        # A new session, with the settings of another scene
+        _build_pair()
+        before = {p: _places(p) for p in PAIR}
+        _forget_builds()
+        rt_constants.RIGPARTS, rt_constants.ROOT = ['tail_a', 'tail_b'], 'other'
+        rt.rig_tail_single(root='L_tail')
+        left('a new session takes the parts and name of the rig', PAIR, name)
+        _set_ik()
+        for p in PAIR:
+            off, node = _farthest(before[p], _places(p))
+            c.check(f'and {p} stays where it is', off < 0.001, f'{off:.2e} at {node}')
+        # A rig from before manifests
+        for part in PAIR:
+            rt_meta.remove_manifest(part)
+        rt_constants.RIGPARTS = list(PAIR)
+        rt.rig_tail_single(root='L_tail')
+        left('a rig without manifests keeps its parts and name', PAIR, name)
+        cmds.file(new=True, force=True)
+    return c.result()
+
+
 def test_referenced_namespaces(force=False):
     '''
     The animator's case: the rig file referenced twice. Each reference's
@@ -524,6 +722,8 @@ def run_all(force=False):
         'skeleton': test_remove_keeps_skeleton(True),
         'other rigging': test_remove_keeps_other_rigging(True),
         'dashboard': test_dashboard_routing(True),
+        'single tail': test_single_tail(True),
+        'single settings': test_single_settings(True),
         'references': test_referenced_namespaces(True),
         'isolation': test_reference_isolation(True),
         'migration': test_shared_node_migration(True),

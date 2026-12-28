@@ -801,7 +801,7 @@ Entry points and build orchestration.
 | Function | Purpose |
 |----------|---------|
 | `build_rig_tail(fk, ik)` | Run the full pipeline over the active rig parts |
-| `rig_tail_single(root, fk=True, ik=True, start_jnt=None, end_jnt=None)` | Build one tail from one chain |
+| `rig_tail_single(root, fk=True, ik=True, start_jnt=None, end_jnt=None)` | Build one tail from one chain and leave the others alone. On a rig without other tails, the rig takes its name too |
 | `rig_tail_multiple(root, fk=True, ik=True)` | Build every part in `RIGPARTS` |
 | `rig_tail_selected(root, fk=True, ik=True)` | Build the parts of the selected joints |
 | `rig_tail_fk(rigname, typ='fk')` | FK system for one part |
@@ -1272,7 +1272,7 @@ main window through `get_maya_window()`.
 | `rig_tail_chain_test` | `run_math()`, `run_scene(chain='C_tail')`, `run_all()` |
 | `rig_tail_setup_test` | `run_math()`, `run_scene(base='fintail', chain='C_tail')`, `check_mirror(base='fintail')`, `check_skin(rigname='C_tail')`, `run_all()` |
 | `rig_tail_build_test` | `run_all(rigname='tail')`, `report_bend(rigparts)`, `probe(stage, rigname)`, `measure_rebuild_degradation(rigparts, rebuilds=2)`, `test_build_exclusion(rigname)`, `test_remove_rig(tolerance=0.001)`, `profile_build(...)`, `profile_cmds()` |
-| `rig_tail_meta_test` | `run_all(force=False)`, `test_manifest_contents()`, `test_rebuild_refresh()`, `test_remove_rig()`, `test_remove_keeps_skeleton()`, `test_remove_keeps_other_rigging()`, `test_dashboard_routing()`, `test_referenced_namespaces()`, `test_reference_isolation()`, `test_reader_containment()` |
+| `rig_tail_meta_test` | `run_all(force=False)`, `test_manifest_contents()`, `test_rebuild_refresh()`, `test_remove_rig()`, `test_remove_keeps_skeleton()`, `test_remove_keeps_other_rigging()`, `test_dashboard_routing()`, `test_single_tail()`, `test_single_settings()`, `test_referenced_namespaces()`, `test_reference_isolation()`, `test_reader_containment()` |
 
 `rig_tail_build_test` also carries per-system checks (`test_matrix`,
 `test_ikfk_drive`, `test_override_routing`, `test_stretch`,

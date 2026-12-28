@@ -84,6 +84,7 @@ import rig_tail_anim as rt_anim
 import rig_tail_connect as rt_connect
 # rig_tail_cleanup: teardown + build-structure setup
 import rig_tail_cleanup as rt_cleanup
+import rig_tail_meta as rt_meta
 # rig_tail_setup (the pre-build Setup phase, orient/mirror) is NOT imported
 # here. The build never calls it -- only the setup_tails delegate below
 # does -- so it is imported there instead. That keeps the Build tool
@@ -302,14 +303,52 @@ def restore_bn_for_build(rignames=None):
 def rig_tail_single(root=None, fk=True, ik=True, start_jnt=None, end_jnt=None):
     '''
     Rig a single tail from a single joint chain.
-    Example
-        rt.rig_tail_test('tail', root='tail_spline_grp', fk=True, ik=True)
-        rt.rig_tail_test('tail', root='tail_spline_grp', fk=False, ik=True)
+
+    On a rig that has other tails, only this one is built. RIGPARTS, ROOT and
+    the top group stay as they are, and the other tails are left alone, as if
+    they were excluded. A tail that is new to the rig joins RIGPARTS.
+
+    Without other tails, root is also the name of the rig: RIGPARTS becomes
+    [root].
+
+    Arguments
+        root (str): Name of the rig part
+        fk (bool): Build FK components
+        ik (bool): Build IK components
+        start_jnt (str): First joint of the chain; None finds it by name
+        end_jnt (str): Last joint of the chain; None finds it by name
     '''
-    rt_constants.RIGPARTS = [root]
+    guard_unique_rigparts([root])
+    rig_name = root
+    # A rig from before manifests is found by its base controls
+    others = {rig.rigname for rig in rt_meta.find_rigs('')}
+    others |= {p for p in rt_constants.RIGPARTS
+               if cmds.objExists(rt_naming.fstr(p, rt_constants.BASECTRL))}
+    others.discard(root)
+    if others:
+        # The build reads the whole of RIGPARTS: a mirrored tail finds its
+        # partner there, and the Main Controller needs two or more parts.
+        # A list with none of the scene's tails was left by another scene
+        if not others & set(rt_constants.RIGPARTS):
+            rt_constants.RIGPARTS = sorted(others | {root})
+        if root not in rt_constants.RIGPARTS:
+            rt_constants.RIGPARTS.append(root)
+        # Not named after the tail: another node, such as the tail's mesh,
+        # can have that name and would be taken for the top group
+        rig_name = rt_cleanup.find_existing_root_grp() or rt_constants.ROOT
+    else:
+        rt_constants.RIGPARTS = [root]
     # Named outright, so build it even if the roster had it excluded
     rt_cache.include_parts([root])
-    guard_unique_rigparts([root])
+    excluded = rt_constants.RIGPARTS_EXCLUDE
+    rt_constants.RIGPARTS_EXCLUDE = [p for p in rt_constants.RIGPARTS if p != root]
+    try:
+        _build_single(root, rig_name, fk, ik, start_jnt, end_jnt)
+    finally:
+        rt_constants.RIGPARTS_EXCLUDE = excluded
+
+def _build_single(rigname, rig_name, fk, ik, start_jnt, end_jnt):
+    '''The phases of rig_tail_single, with the other parts excluded.'''
     # build_performance_scope: viewport refresh suspended, evaluation
     # manager in DG mode, one undo chunk -- the build runs much faster
     # with no behaviour change (see rig_tail_maya)
@@ -317,9 +356,9 @@ def rig_tail_single(root=None, fk=True, ik=True, start_jnt=None, end_jnt=None):
     with rt_maya.build_performance_scope(), \
             rt_maya.build_timer('rig_tail_single') as timer:
         with timer.phase('cleanup'):
-            rt_cleanup.set_root(root)
-            restore_bn_for_build([root])
-            rt_cleanup.set_joints(root, start_jnt, end_jnt)
+            rt_cleanup.set_root(rig_name)
+            restore_bn_for_build([rigname])
+            rt_cleanup.set_joints(rigname, start_jnt, end_jnt)
             rt_cleanup.cleanup_rig(fk, ik)
         with timer.phase('setup'):
             rt_cleanup.setup_rig(fk, ik)
@@ -338,7 +377,7 @@ def rig_tail_multiple(root=None, fk=True, ik=True):
         ik (bool): Build IK components
     '''
     guard_unique_rigparts()
-    # See rig_tail_single for the performance scope and timer rationale
+    # See _build_single for the performance scope and timer rationale
     with rt_maya.build_performance_scope(), \
             rt_maya.build_timer('rig_tail_multiple') as timer:
         with timer.phase('cleanup'):
@@ -374,7 +413,7 @@ def rig_tail_selected(root=None, fk=True, ik=True):
         [r for r in (rt_naming.get_rigname(j, rt_constants.JOINT)
                      for j in selected if cmds.objectType(j, i='joint')) if r])
 
-    # See rig_tail_single for the performance scope and timer rationale
+    # See _build_single for the performance scope and timer rationale
     with rt_maya.build_performance_scope(), \
             rt_maya.build_timer('rig_tail_selected') as timer:
         with timer.phase('cleanup'):
