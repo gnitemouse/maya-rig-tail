@@ -875,8 +875,9 @@ def capture_bn_poses(parts, rest=True):
     The world matrix of each BN joint, for restoring the skeleton later.
 
     The rest pose, not the live one, wherever a rest pose is stored
-    (rig_tail_restpose). With the live matrices, Remove Rig on a posed rig
-    would freeze the skeleton in that pose. The live matrix is used for a
+    (rig_tail_restpose), moved along with the rig since it was stored. With
+    the live matrices, Remove Rig on a posed rig would freeze the skeleton
+    in that pose. The live matrix is used for a
     joint with nothing stored: a chain that has never been built, or one
     that Joint Chain Builder re-spaced.
 
@@ -891,28 +892,26 @@ def capture_bn_poses(parts, rest=True):
     '''
     try:
         import rig_tail_restpose as rt_rest
-        rest_attr = rt_rest.REST_ATTR
     except Exception as err:
         logger.warning(f'Could not load the rest pose module, capturing live: {err}')
-        rest_attr = None
+        rt_rest = None
 
     poses = {}
     stored = 0
     for rigname in parts:
-        for jnt in rt_constants.JOINTS_BN.get(rigname, []):
-            path = unique_path(jnt)
+        paths = [unique_path(j) for j in rt_constants.JOINTS_BN.get(rigname, [])]
+        matrices = [None] * len(paths)
+        if rest and rt_rest:
+            try:
+                matrices = rt_rest.rest_matrices(rigname, paths)
+            except RuntimeError as err:
+                logger.warning(f"{rigname}: Could not read the rest pose: {err}")
+        for path, matrix in zip(paths, matrices):
             if not path:
                 continue
-            matrix = None
-            if rest and rest_attr and cmds.attributeQuery(rest_attr, node=path,
-                                                          exists=True):
-                try:
-                    matrix = cmds.getAttr(f'{path}.{rest_attr}')
-                    stored += 1
-                except RuntimeError as err:
-                    logger.warning(f"Could not read the rest pose on '{path}': {err}")
-                    matrix = None
-            if matrix is None:
+            if matrix is not None:
+                stored += 1
+            else:
                 matrix = cmds.xform(path, q=True, ws=True, matrix=True)
             poses[path] = _rigid(matrix)
     logger.debug(f'Captured {len(poses)} BN poses ({stored} from the stored rest)')

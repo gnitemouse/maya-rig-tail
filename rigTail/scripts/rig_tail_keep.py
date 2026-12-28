@@ -33,7 +33,8 @@ HOW A REBUILD KEEPS THINGS
        and sets the control to its defaults.
     2. A constraint that a person made moves under the stand-in too. It has
        another name while it is there, so nothing in the build takes it for
-       one of its own.
+       one of its own. A target that a person added to a constraint of the
+       build is taken off it, and added to the new one at the end.
     3. The build runs. It uses the same control nodes again, also in a full
        teardown (rig_tail_cleanup.cleanup_rigname). Everything on a control
        that isn't listed here therefore stays without any help: added
@@ -45,7 +46,8 @@ WHAT EACH OPTION COVERS
 
     KEEP_KEYS          values and keys of the controls' channels and dials,
                        driven keys, Space, and the mode of the tail
-    KEEP_CONSTRAINTS   constraints on the controls and on their groups
+    KEEP_CONSTRAINTS   constraints on the controls and on their groups, and
+                       targets added to the build's constraints on the groups
     KEEP_SHAPES        curves and colors. rig_tail_control reads this one
                        (keeps_shapes), since shapes need no setting aside
 
@@ -55,7 +57,9 @@ WHAT EACH OPTION COVERS
 
     The ALL TAILS dials and the Inherit flags on the cog are always kept,
     and so is the pose of the root and the cog. Tails that aren't being
-    built use them too.
+    built use them too. Where the whole rig was moved is kept as well: the
+    top group, and the offsetParentMatrix of the root and cog. The build
+    runs with them at rest, as when the rig was first built.
 
 ADDING TO IT
 
@@ -63,8 +67,8 @@ ADDING TO IT
     knows it. Otherwise add it to OWN_DIALS.
 
     A new constraint that the build puts on a control group: add its targets
-    to _is_build_constraint. It would otherwise be taken for a person's, and
-    come back next to the new one at every rebuild.
+    to _added_targets. It would otherwise be taken for a person's, and come
+    back next to the new one at every rebuild.
 
     A control with another default shape: change LOOKS as well.
 
@@ -78,6 +82,10 @@ THINGS TO WATCH FOR
     just written down.
 
     put_back runs after rig_tail_layout.relay, which makes attributes again.
+
+    A compound that is connected as a whole, such as rotate from a
+    multiplyDivide, moves to the stand-in without its axes. Each axis is
+    connected through the compound, so writing it back would fail.
 
     A pose is put back as numbers. If the control counts change, a control
     with the same name can be at another place on the tail, and the same
@@ -257,36 +265,87 @@ def _delete_keys(plug):
         cmds.delete(curve)
 
 
-def _is_build_constraint(constraint, ctrl, kind, controls):
+def _added_targets(constraint, ctrl, kind, controls):
     '''
-    Whether the build made a constraint on a control group: it has the name
-    Maya gives it, and exactly the targets rig_tail_connect uses, or none,
-    which an older build could leave. With a target added to it, it counts
-    as a person's.
+    The targets a person added to a constraint that the build made on a
+    control group. The build's has the name Maya gives it, and the targets
+    rig_tail_connect uses, or none, which an older build could leave.
 
     Arguments
         constraint (str): The constraint
         ctrl (str): The control under the group
         kind (str): The control's type
         controls (dict): built_controls of the rig part
+
+    Return
+        list or None: the added targets, empty when there are none. None
+            when the build didn't make the constraint
     '''
     group, _ = controls[ctrl]
     if not re.fullmatch(re.escape(group) + r'_parentConstraint\d+',
                         rt_maya.leaf(constraint)):
-        return False
-    targets = [rt_maya.leaf(t) for t in
-               cmds.parentConstraint(constraint, q=True, targetList=True) or []]
+        return None
+    targets = cmds.parentConstraint(constraint, q=True, targetList=True) or []
     if not targets:
-        return True
+        return []
     if kind == 'fk':
         # The last SDK group of its joint, whose number is NUM_CTRL_FK
-        return len(targets) == 1 and targets[0].endswith(f'_{rt_constants.SDK}')
+        ours = [t for t in targets if t.endswith(f'_{rt_constants.SDK}')]
+        return [t for t in targets if t not in ours] if len(ours) == 1 else None
     # The IK and Float target of the end up-vector control is the last of
     # its row, so its number depends on NUM_CTRL_IK. Only the row counts
-    row = sorted(controls[t][1] if t in controls else '' for t in targets)
-    if kind == 'upvec':
-        return row == ['float', 'ik', 'spline']
-    return kind == 'spline' and row == ['spline', 'spline']
+    ours = [t for t in targets if rt_maya.leaf(t) in controls]
+    row = sorted(controls[rt_maya.leaf(t)][1] for t in ours)
+    if row != {'upvec': ['float', 'ik', 'spline'],
+               'spline': ['spline', 'spline']}.get(kind):
+        return None
+    return [t for t in targets if t not in ours]
+
+
+def _is_build_constraint(constraint, ctrl, kind, controls):
+    '''Whether the build made a constraint on a control group, with or
+    without targets that a person added.'''
+    return _added_targets(constraint, ctrl, kind, controls) is not None
+
+
+def _extended_constraints(ctrl, controls):
+    '''
+    The build's constraints on a control group that a person added targets
+    to.
+
+    Return
+        list: (constraint, [added targets]) per constraint
+    '''
+    group, kind = controls[ctrl]
+    if not cmds.objExists(group):
+        return []
+    out = []
+    for constraint in _own_constraints(group):
+        added = _added_targets(constraint, ctrl, kind, controls)
+        if added:
+            out.append((constraint, added))
+    return out
+
+
+def _target_plugs(constraint, target):
+    '''
+    The plugs of one target of a parentConstraint.
+
+    Return
+        tuple: (the target's plug, its weight plug) as
+            '<constraint>.target[i]' and '<constraint>.<alias>'
+    '''
+    targets = cmds.parentConstraint(constraint, q=True, targetList=True) or []
+    aliases = cmds.parentConstraint(constraint, q=True, weightAliasList=True) or []
+    path = cmds.ls(target, long=True)[0]
+    weight = next(a for t, a in zip(targets, aliases)
+                  if cmds.ls(t, long=True)[0] == path)
+    for i in cmds.getAttr(f'{constraint}.target', multiIndices=True) or []:
+        src = cmds.listConnections(f'{constraint}.target[{i}].targetParentMatrix',
+                                   s=True, d=False) or []
+        if src and cmds.ls(src[0], long=True)[0] == path:
+            return f'{constraint}.target[{i}]', f'{constraint}.{weight}'
+    raise RuntimeError(f'{target} is not a target of {constraint}')
 
 
 def _own_constraints(node):
@@ -412,7 +471,7 @@ def _work_on(rigname, ctrl, controls):
     kind = controls[ctrl][1]
     out = _animation_on(ctrl)
     added = {rt_maya.leaf(c) for c in _added_constraints(ctrl, controls)}
-    if added:
+    if added or _extended_constraints(ctrl, controls):
         out.append('constraints')
     prefixes = rt_cleanup._part_prefixes([rigname]) + (f'{rigname}_',)
     if any(rt_maya.leaf(c) not in added
@@ -477,6 +536,10 @@ def losses(fk, ik, parts=None):
             if not keeps('KEEP_CONSTRAINTS'):
                 for constraint in _added_constraints(ctrl, controls):
                     lose('Keep Constraints is off', rt_maya.leaf(constraint))
+                for constraint, targets in _extended_constraints(ctrl, controls):
+                    for target in targets:
+                        lose('Keep Constraints is off', f'{rt_maya.leaf(target)} '
+                             f'as a target of {rt_maya.leaf(constraint)}')
             if not rt_control.keeps_shapes(kind) and _shape_edited(ctrl, _look(rigname, ctrl, kind)):
                 lose('Keep Shapes is off', ctrl)
         mode = rt_ctrlall.ikfk_driver(rigname)
@@ -514,6 +577,7 @@ class Kept:
     def __init__(self):
         self._channels = []
         self._constraints = []
+        self._targets = []
         self._stand_ins = {}
         self._gone = []
 
@@ -550,6 +614,7 @@ class Kept:
         for rigname in controls:
             rt_cleanup.free_children(rigname, wanted[rigname])
 
+        self._hold_frame()
         if cmds.objExists(cog):
             self._hold_cog(cog, controls)
         for rigname, found in controls.items():
@@ -558,6 +623,23 @@ class Kept:
                     self._hold_control(rigname, ctrl, found)
                 else:
                     self._note_gone(rigname, ctrl, found)
+
+    def _hold_frame(self):
+        '''
+        Where the whole rig was moved to: the top group, and the
+        offsetParentMatrix of the root and cog. The build places its parts
+        in world space as though the rig were where it was first built, so
+        it runs with these at rest, and the rig moves back with them at the
+        end. The rest pose is read in the same frame
+        (rig_tail_restpose.body_frame).
+        '''
+        top = rt_naming.fstr('', rt_constants.ROOT_GRP)
+        if cmds.objExists(top) and cmds.nodeType(top) == 'transform':
+            self._hold(top, COMPOUNDS + tuple(CHANNELS) + (OPM,))
+        for template in (rt_constants.ROOT_CTRL, rt_constants.COG_CTRL):
+            node = rt_naming.fstr('', template)
+            if cmds.objExists(node):
+                self._hold(node, (OPM,))
 
     def _hold_cog(self, cog, controls):
         '''The pose of the root and cog, and the cog's attributes.'''
@@ -590,6 +672,7 @@ class Kept:
         if added and not keeps('KEEP_CONSTRAINTS'):
             cmds.delete(added)
             added = []
+        extended = _extended_constraints(ctrl, controls)
 
         if cmds.objExists(group):
             self._hold(group, _added_sources(rigname, group, added),
@@ -598,6 +681,12 @@ class Kept:
         self._hold_visibility(ctrl)
         for constraint in added:
             self._hold_constraint(constraint)
+        # Taken off, so that the build knows the constraint for its own. Once
+        # a person's constraints are moved, the group has no other
+        # parentConstraint for the edit to find
+        for constraint, targets in extended:
+            for target in targets:
+                self._hold_target(constraint, target, keeps('KEEP_CONSTRAINTS'))
 
     def _hold_visibility(self, ctrl):
         '''
@@ -633,9 +722,13 @@ class Kept:
         '''
         uuid = cmds.ls(node, uuid=True)[0]
         made = []
+        # Compounds with a connection of their own. Their axes follow it
+        driven = set()
         for attr in attrs:
             plug = f'{node}.{attr}'
             compound = attr in COMPOUNDS
+            if attr in CHANNELS and attr.rstrip('XYZ') in driven:
+                continue
             value = None if compound else (values or {}).get(attr, cmds.getAttr(plug))
             if not keep:
                 if not compound:
@@ -644,6 +737,8 @@ class Kept:
             source, slot = _source(plug), None
             lock = not compound and cmds.getAttr(plug, lock=True)
             if source:
+                if compound:
+                    driven.add(attr)
                 slot = self._slot(node, attr)
                 if lock:
                     cmds.setAttr(plug, lock=False)
@@ -658,10 +753,17 @@ class Kept:
                 labels=None if compound else _labels(node, attr)))
             # One at a time, so that put_back has it if the next one fails
             self._channels.append(made[-1])
-        # Once nothing drives the compounds any more
-        for channel in made if pose else []:
+        # Once nothing drives the compounds any more. The axes of a driven
+        # compound come back with its connection, so only their defaults are
+        # written
+        if not pose:
+            return
+        for channel in made:
             if channel['attr'] not in COMPOUNDS:
                 _write(f"{node}.{channel['attr']}", channel['default'])
+        for attr in CHANNELS:
+            if attr.rstrip('XYZ') in driven:
+                _write(f'{node}.{attr}', _default(node, attr))
 
     def _slot(self, node, attr):
         '''The plug on a node's stand-in that takes an attribute's connection.'''
@@ -694,6 +796,34 @@ class Kept:
         moved = cmds.parent(constraint, self._stand_in(node), r=True)[0]
         cmds.rename(moved, f'{HOLDER}_constraint_{len(self._constraints):03d}')
 
+    def _hold_target(self, constraint, target, keep):
+        '''
+        A target that a person added to a constraint of the build. It is
+        taken off the constraint, and with keep, its offset and weight are
+        written down and what drives the weight moves to a stand-in.
+        '''
+        group = cmds.listRelatives(constraint, p=True, f=True)[0]
+        slot = None
+        if keep:
+            plug, weight = _target_plugs(constraint, target)
+            if not keeps('KEEP_KEYS'):
+                _delete_keys(weight)
+            source = _source(weight)
+            if source:
+                slot = self._slot(constraint, weight.rsplit('.', 1)[1])
+                cmds.disconnectAttr(source, weight)
+                cmds.connectAttr(source, slot)
+            self._targets.append(dict(
+                group=cmds.ls(group, uuid=True)[0],
+                target=cmds.ls(target, uuid=True)[0],
+                name=f'{rt_maya.leaf(target)} as a target of {rt_maya.leaf(constraint)}',
+                translate=cmds.getAttr(f'{plug}.targetOffsetTranslate')[0],
+                rotate=cmds.getAttr(f'{plug}.targetOffsetRotate')[0],
+                weight=cmds.getAttr(weight), slot=slot))
+        else:
+            _delete_keys(_target_plugs(constraint, target)[1])
+        cmds.parentConstraint(target, group, e=True, remove=True)
+
     def _note_gone(self, rigname, ctrl, controls):
         '''A control that the new layout doesn't have. Its curves would stay
         behind when it is deleted.'''
@@ -709,11 +839,17 @@ class Kept:
         '''
         Put everything back that set_aside took, and delete the stand-ins.
         Logs one warning with the controls and the dials that are gone.
+
+        Something that can't go back is logged, and the rest still goes
+        back. Undo returns the scene to how it was before the build.
         '''
         for channel in self._channels:
-            self._put_back_channel(channel)
+            self._try(self._put_back_channel, channel, channel['name'])
+        # Before a person's own constraints come back to the groups
+        for target in self._targets:
+            self._try(self._put_back_target, target, target['name'])
         for constraint in self._constraints:
-            self._put_back_constraint(constraint)
+            self._try(self._put_back_constraint, constraint, constraint['name'])
         if cmds.objExists(HOLDER):
             # Disconnected first, so the delete takes nothing along
             rt_maya.disconnect_nodes(list(self._stand_ins.values()))
@@ -722,6 +858,14 @@ class Kept:
             logger.warning('Not in the new layout, so what was on it is gone: '
                            + '; '.join(self._gone))
         self.__init__()
+
+    @staticmethod
+    def _try(put, held, name):
+        '''Put one thing back, and log it if that fails.'''
+        try:
+            put(held)
+        except Exception as error:
+            logger.warning(f"Couldn't put back {name}: {error}")
 
     def _put_back_channel(self, channel):
         '''One attribute: its value, then its keys or connection.'''
@@ -764,6 +908,24 @@ class Kept:
         for i, value in enumerate(cmds.keyframe(curve, q=True, valueChange=True) or []):
             cmds.keyframe(curve, e=True, index=(i, i),
                           valueChange=_by_label(value, old, new))
+
+    def _put_back_target(self, held):
+        '''An added target, on the constraint that the build made now.'''
+        group = cmds.ls(held['group'], long=True)
+        target = cmds.ls(held['target'], long=True)
+        source = _source(held['slot']) if held['slot'] else None
+        if not group or not target or not cmds.listRelatives(
+                group[0], type='parentConstraint'):
+            self._gone.append(held['name'])
+            if source and _is_curve(source.split('.', 1)[0]):
+                cmds.delete(source.split('.', 1)[0])
+            return
+        constraint = cmds.parentConstraint(target[0], group[0], weight=held['weight'])[0]
+        plug, weight = _target_plugs(constraint, target[0])
+        cmds.setAttr(f'{plug}.targetOffsetTranslate', *held['translate'])
+        cmds.setAttr(f'{plug}.targetOffsetRotate', *held['rotate'])
+        if source:
+            cmds.connectAttr(source, weight, f=True)
 
     def _put_back_constraint(self, held):
         '''A constraint, under its own name. One that the build made on the
@@ -829,11 +991,12 @@ def _body_is_posed(root, cog, parts):
 
     A base control group is placed on the first BN joint, under the cog. A
     build with the cog posed would place it there from the wrong side, and
-    the tail would come loose when the cog goes back. Where the cog was is
-    not stored, so it is worked out: each base group is compared with the
-    stored rest pose of its joint. When zero isn't the answer either, as
-    when the body was moved by hand to a new place, False is returned and
-    the build takes the cog as it is.
+    the tail would come loose when the cog goes back. Each base group is
+    compared with the rest pose of its joint, which moves with the top
+    group and the offsetParentMatrix of the root and cog
+    (rig_tail_restpose.body_frame). When zero isn't the answer either, as
+    when the joints were moved since the build, False is returned and the
+    build takes the cog as it is.
 
     Arguments
         root (str): Root control
@@ -856,8 +1019,8 @@ def _body_is_posed(root, cog, parts):
         joints = rt_constants.JOINTS_BN.get(rigname) or []
         base = rt_naming.fstr(rigname, rt_constants.BASECTRL)
         group = rt_naming.fstr(rigname, rt_constants.BASECTRL_GRP)
-        if not joints or not cmds.objExists(group) or not cmds.attributeQuery(
-                rt_rest.REST_ATTR, n=joints[0], ex=True):
+        stored = rt_rest.rest_matrix(joints[0], now=at_zero) if joints else None
+        if not stored or not cmds.objExists(group):
             continue
         aim = rt_math.get_local_orientation(joints)
         if aim not in rt_constants.ROT_AXIS_DICT:
@@ -866,11 +1029,7 @@ def _body_is_posed(root, cog, parts):
         placed = f'{base}_space_rest_multMatrix.matrixIn[0]'
         local = om.MMatrix(cmds.xform(group, q=True, os=True, matrix=True)) \
             * matrix(placed if cmds.objExists(placed) else f'{group}.{OPM}')
-        turn = om.MEulerRotation(
-            [om.MAngle(v, om.MAngle.kDegrees).asRadians()
-             for v in rt_constants.ROT_AXIS_DICT[aim]]).asMatrix()
-        rest = turn * om.MMatrix(rt_cleanup._rigid(
-            cmds.getAttr(f'{joints[0]}.{rt_rest.REST_ATTR}')))
+        rest = rt_rest.base_turn(aim) * om.MMatrix(rt_cleanup._rigid(stored))
         if (local * now).isEquivalent(rest, 1e-3):
             continue
         if not (local * at_zero).isEquivalent(rest, 1e-3):

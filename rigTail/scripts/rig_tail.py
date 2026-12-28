@@ -308,6 +308,9 @@ def prepare_rebuild(kept, fk, ik):
     # scene, as set_joints_auto does again after it.
     with rt_maya.timed('cleanup.detect_bn'):
         rt_cleanup.detect_joints_bn()
+    # A rest pose stored before the body frame was is anchored from the base
+    # control groups, while they are where the last build put them
+    rt_rest.anchor_rest_pose(rt_cache.active_parts())
     with rt_maya.timed('cleanup.set_aside'):
         kept.set_aside(fk, ik)
     restore_bn_for_build()

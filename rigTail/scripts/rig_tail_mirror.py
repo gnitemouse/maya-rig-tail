@@ -507,13 +507,8 @@ def _axis_rows(node):
     scale (the squash network drives BN scaleY/Z) would otherwise weigh
     more than its neighbors.
     '''
-    m = None
-    if cmds.attributeQuery(rt_rest.REST_ATTR, node=node, exists=True):
-        m = cmds.getAttr(f'{node}.{rt_rest.REST_ATTR}')
-        # Some callers read a matrix attribute back as [[16 floats]]
-        if m and isinstance(m[0], (list, tuple)):
-            m = list(m[0])
-    if not m or len(m) != 16:
+    m = rt_rest.rest_matrix(node)
+    if not m:
         m = cmds.xform(node, q=True, ws=True, matrix=True)
     rows = ([m[0], m[1], m[2]],
             [m[4], m[5], m[6]],

@@ -435,7 +435,7 @@ def _clear_rest_pose(joints):
     '''
     try:
         import rig_tail_restpose as rt_rest
-        attr = rt_rest.REST_ATTR
+        attrs = (rt_rest.REST_ATTR, rt_rest.FRAME_ATTR)
     except Exception as err:
         logger.warning(f'Chain Builder: could not load the rest pose module: {err}')
         return
@@ -443,11 +443,11 @@ def _clear_rest_pose(joints):
         try:
             if not cmds.objExists(jnt):
                 continue
-            if not cmds.attributeQuery(attr, node=jnt, exists=True):
-                continue
-            cmds.setAttr(f'{jnt}.{attr}', lock=False)
-            cmds.deleteAttr(f'{jnt}.{attr}')
-            logger.trace(f'Cleared rest pose on {jnt}')
+            for attr in attrs:
+                if cmds.attributeQuery(attr, node=jnt, exists=True):
+                    cmds.setAttr(f'{jnt}.{attr}', lock=False)
+                    cmds.deleteAttr(f'{jnt}.{attr}')
+                    logger.trace(f'Cleared {attr} on {jnt}')
         except Exception as err:
             logger.warning(f"Chain Builder: could not clear rest pose on '{jnt}': {err}")
 

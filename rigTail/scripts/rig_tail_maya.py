@@ -2137,7 +2137,9 @@ def keep_weights():
 
 def find_skincluster(node):
     '''
-    First skinCluster in a node's history.
+    The skinCluster that deforms a node itself, the last one applied when it
+    has several. One that skins the target of a blendShape doesn't count
+    (see mesh_skinclusters).
 
     Arguments
         node (str): Geometry transform or shape
@@ -2147,7 +2149,7 @@ def find_skincluster(node):
     '''
     if not cmds.objExists(node):
         return None
-    skins = cmds.ls(cmds.listHistory(node), type='skinCluster') or []
+    skins = mesh_skinclusters(node)
     return skins[0] if skins else None
 
 
@@ -2502,12 +2504,13 @@ def mesh_skinclusters(node):
     can be skinned meshes of their own; those skinClusters aren't listed.
 
     Arguments
-        node (str): Geometry or curve transform
+        node (str): Geometry or curve transform, or its shape
 
     Return
         list: skinCluster nodes, the last one applied first
     '''
-    shapes = set(cmds.listRelatives(node, s=1, ni=1, f=1) or [])
+    shapes = set(cmds.listRelatives(node, s=1, ni=1, f=1)
+                 or cmds.ls(node, shapes=True, long=True) or [])
     return [skin for skin in cmds.ls(cmds.listHistory(node), type='skinCluster') or []
             if shapes & set(cmds.ls(cmds.skinCluster(skin, q=1, geometry=1), long=1))]
 

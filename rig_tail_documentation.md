@@ -45,7 +45,7 @@ the code, start with the guide at the top of each module.
 | Dial | An attribute in the channel box that the build adds to a control, such as **Curl X** |
 | Light rebuild | A build that keeps the tail's nodes and connects them again. See [Tail Builder](#tail-builder) for when it happens |
 | Full teardown | A build that deletes the tail's nodes and makes new ones, except the controls that the new layout still has |
-| Rest pose | The BN chain's pose at the first build, stored on the joints. Later builds start from it |
+| Rest pose | The BN chain's pose at the first build, stored on the joints with where the rig was. Later builds start from it, moved along with the rig |
 | Manifest | A node on each built tail that records its controls, joints and modes. Tail Picker and the animation functions use it to find a tail, also in a referenced scene |
 
 ## Tools
@@ -267,14 +267,17 @@ A light rebuild and a full teardown keep the same things. **Build Rig** and
 |---|---|---|
 | **Keep Weights** | Painted skin weights | See [Geometry binding](#geometry-binding) |
 | **Keep Keys** | On the tail's controls: the pose, the dials, the visibility, their keys, driven keys and animation layers, and the space each control is in. The tail's mode, with its keys | The controls are back at rest, with default dials, space and mode |
-| **Keep Constraints** | The constraints you added to the tail's controls and their groups, with their offsets | They are deleted. The control keeps the pose they gave it if **Keep Keys** is on |
+| **Keep Constraints** | The constraints you added to the tail's controls and their groups, with their offsets. Also a target you added to a constraint that the build made on a group, with its offset and weight | They are deleted. The control keeps the pose they gave it if **Keep Keys** is on |
 | **Keep Shapes** | The curves and colors of all controls | Every control gets a new shape, except the types with **Preserve** ticked in **Edit Constants: Control Size** |
 
 These are kept with any option:
 
 - The root and cog: pose, keys, the visibility options, ALL TAILS dials and
   Inherit.
-- Connections from other nodes into the controls, such as an expression.
+- Where you moved the whole rig: the top group, and the **Offset Parent
+  Matrix** of the root and cog. The tails are rebuilt where the rig is now.
+- Connections from other nodes into the controls, such as an expression, also
+  from another control through a node.
 - Everything else on a control: attributes you added, objects under it, sets,
   display layers, rotate order, and what is connected or constrained to it.
 - Driven keys on other rigging in the scene.
@@ -1731,7 +1734,11 @@ such as `GRP`, `CTRL` and `JNT`.
 | Function | What it does |
 |---|---|
 | `capture_rest_pose(rignames=None)` | Stores the rest pose of joints that have none yet |
-| `rest_positions(rigname, joints)` | Returns the stored positions |
+| `anchor_rest_pose(rignames)` | Stores where the rig was for a rest pose that an older build stored without it |
+| `body_frame()` | Returns where the cog is with the root and cog at zero. The rest pose moves with it |
+| `rest_matrix(jnt, now=None)`, `rest_matrices(rigname, joints=None)` | Return the stored rest pose where the rig is now |
+| `base_turn(aim)` | Returns the turn a base control group gets on top of the first joint |
+| `rest_positions(rigname, joints)` | Returns the stored positions, where the rig is now |
 | `curve_source_positions(rigname, joints)` | Returns the positions to build the IK curve from: the stored ones, or the current ones if none are stored |
 | `clear_rest_pose(rignames=None)` | Removes the stored rest pose |
 

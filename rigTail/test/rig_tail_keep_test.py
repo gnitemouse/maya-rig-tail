@@ -24,11 +24,14 @@ Functions:
         blendShapes
     test_keys: poses, keys, dials, driven keys, Space, mode, layers
     test_links: connections from other nodes, with every option off
+    test_linked_controls: a control that drives another through a node
     test_changed_counts: a rebuild with other control counts
     test_constraints: constraints on controls and on their groups
+    test_added_targets: a target added to a constraint of the build
     test_shapes: edited curves and colors
     test_root_toggles: the visibility toggles on the root
     test_posed_body: a rebuild while the root and cog are posed
+    test_moved_rig: a rebuild after the whole rig was moved
     test_selected: a build of the selected tail keeps the other tails too
     test_single: a build of one tail leaves the others and the rig's
         settings alone
@@ -55,6 +58,8 @@ import rig_tail_keep as rt_keep
 import rig_tail_layout as rt_layout
 import rig_tail_maya as rt_maya
 import rig_tail_mirror as rt_mirror
+import rig_tail_naming as rt_naming
+import rig_tail_restpose as rt_rest
 import rig_tail_space as rt_space
 import rig_tail_test_fixture as rt_fixture
 from rig_tail_removal_test import Checks, Log, _lost, _responds, _state
@@ -414,6 +419,23 @@ def test_mesh_history(force=False):
           len(found) == 1 and _uuid(found[0]) != skin
           and 'blendShape' in history(geo), found)
     rt_constants.KEEP_WEIGHTS = True
+
+    # The target of a blendShape with a skin of its own
+    _new()
+    geo = mesh()
+    cmds.select(clear=True)
+    other = cmds.joint(n='other_jnt')
+    target_skin = cmds.skinCluster(other, 'bulge', n='bulge_skin', tsb=True)[0]
+    check("a target's skin isn't the mesh's", rt_maya.find_skincluster(geo) is None,
+          rt_maya.find_skincluster(geo))
+    check('nor counted as one the joints are missing from',
+          not rt_maya.joints_missing_from_skin('L_tail'),
+          rt_maya.joints_missing_from_skin('L_tail'))
+    _build(bind_geometry=True, force_rebuild=True)
+    found = rt_maya.mesh_skinclusters(geo)
+    check('the mesh is bound', len(found) == 1 and found[0] != target_skin, found)
+    check("and the target's skin is left alone",
+          rt_maya.mesh_skinclusters('bulge') == [target_skin])
     return check.ok()
 
 
@@ -547,6 +569,34 @@ def test_links(force=False):
     return check.ok()
 
 
+def test_linked_controls(force=False):
+    '''A control that drives another through a node, by a whole compound.'''
+    check = Checks('CONTROLS LINKED THROUGH A NODE')
+    for driver, driven in (('IK_L_tail_ik_04_ctrl', 'IK_L_tail_ik_02_ctrl'),
+                           ('IK_L_tail_ik_02_ctrl', 'IK_L_tail_ik_04_ctrl')):
+        for full, word in KINDS:
+            _new()
+            word = f'{word}, {driver} drives {driven}'
+            link = cmds.createNode('multiplyDivide', n='link')
+            cmds.setAttr(f'{link}.input2', 0.5, 0.5, 0.5)
+            cmds.connectAttr(f'{driver}.rotate', f'{link}.input1')
+            cmds.connectAttr(f'{link}.output', f'{driven}.rotate')
+            cmds.setAttr(f'{driver}.rotate', 10, 20, 30)
+            before = _motion(PAIR)
+            for i in (1, 2):
+                _build(force_rebuild=full)
+                label = f'{word}, rebuild {i}'
+                check(f'{label}: nothing is left set aside',
+                      not cmds.objExists(rt_keep.HOLDER))
+                check(f'{label}: the link drives it', cmds.listConnections(
+                    f'{driven}.rotate', s=True, d=False, scn=True) == [link])
+                check(f'{label}: the pose stays',
+                      _close(cmds.getAttr(f'{driver}.rotate')[0], (10, 20, 30)))
+                drift = _drift(before, _motion(PAIR))
+                check(f'{label}: the same motion', drift[0] < 1e-3, drift)
+    return check.ok()
+
+
 def test_changed_counts(force=False):
     '''Controls that stay keep their keys; those that go are listed.'''
     check = Checks('OTHER CONTROL COUNTS')
@@ -614,9 +664,17 @@ def test_constraints(force=False):
             cmds.orientConstraint(targets[1], 'L_tail_02_ctrl_grp', mo=True)[0],
             cmds.parentConstraint(targets[2], 'L_tail_base_ctrl_grp', mo=True,
                                   n='my_constraint')[0],
-            cmds.parentConstraint(targets[3], 'IK_L_tail_spline_mid_ctrl_grp', mo=True)[0],
             cmds.orientConstraint(targets[3], 'L_tail_03_ctrl_grp', mo=True)[0],
         ]
+        # Maya adds this target to the build's constraint on the group,
+        # which a rebuild makes again
+        mid = 'IK_L_tail_spline_mid_ctrl_grp'
+        cmds.parentConstraint(targets[3], mid, mo=True)
+
+        def on_mid():
+            found = cmds.listRelatives(mid, type='parentConstraint') or []
+            return len(found) == 1 and targets[3] in (
+                cmds.parentConstraint(found[0], q=True, targetList=True) or [])
         for i, node in enumerate(targets):
             cmds.setAttr(f'{node}.rotate', 5 * i + 5, 10, 0)
             cmds.setAttr(f'{node}.translateX', i + 0.5)
@@ -632,6 +690,7 @@ def test_constraints(force=False):
                   [c for c, u in ids.items() if _uuid(c) != u])
             check(f'{label}: with their targets',
                   all(cmds.listAttr(c, ud=True) == a for c, a in offsets.items()))
+            check(f"{label}: the target added to the build's", on_mid())
             check(f'{label}: no others', len(cmds.ls(type='constraint')) == count,
                   f"{count} -> {len(cmds.ls(type='constraint'))}")
             drift = _drift(before, _motion(PAIR))
@@ -643,7 +702,7 @@ def test_constraints(force=False):
         _options(False, 'KEEP_CONSTRAINTS')
         rest = cmds.getAttr(f'{on_control}.translate')[0]
         _build(force_rebuild=full)
-        check(f'{word}, off: all gone', not cmds.ls(list(ids.values())))
+        check(f'{word}, off: all gone', not cmds.ls(list(ids.values())) and not on_mid())
         check(f'{word}, off: the channel keeps its value',
               _close(rest, cmds.getAttr(f'{on_control}.translate')[0]))
         check(f'{word}, off: the keys stay',
@@ -660,6 +719,68 @@ def test_constraints(force=False):
         check(f'{word}, Keep Keys off: the constraint stays and the keys go',
               cmds.objExists(mine) and cmds.isConnected(
                   f'{mine}.constraintTranslateX', 'IK_L_tail_ik_04_ctrl.translateX'))
+    return check.ok()
+
+
+def test_added_targets(force=False):
+    '''A target that a person added to a constraint of the build.'''
+    check = Checks("TARGETS ADDED TO THE BUILD'S CONSTRAINTS")
+    ctrl = 'L_tail_upvec_end_ctrl'
+    fk_mode = rt_constants.ikfk_fk_mode_index()
+
+    def targets(group):
+        found = cmds.listRelatives(group, type='parentConstraint') or []
+        if len(found) != 1:
+            return found, {}
+        names = [n.split('|')[-1] for n in
+                 cmds.parentConstraint(found[0], q=True, targetList=True)]
+        aliases = cmds.parentConstraint(found[0], q=True, weightAliasList=True)
+        return found[0], dict(zip(names, aliases))
+
+    for full, word in KINDS:
+        _new()
+        group = rt_control.built_controls('L_tail')[ctrl][0]
+        prop = cmds.spaceLocator(n='prop')[0]
+        cmds.setAttr(f'{prop}.translate', 1, 4, 2)
+        constraint = cmds.parentConstraint(prop, group, mo=True)[0]
+        weight = targets(group)[1][prop]
+        for frame, value in ((1, 0.25), (20, 0.75)):
+            cmds.setKeyframe(f'{constraint}.{weight}', t=frame, v=value)
+        cmds.setAttr(f'{prop}.translateX', 3)
+        before = _motion(PAIR)
+        for i in (1, 2):
+            _build(force_rebuild=full)
+            label = f'{word}, rebuild {i}'
+            constraint, found = targets(group)
+            check(f'{label}: one constraint, with the target added',
+                  len(found) == 4 and prop in found, (constraint, found))
+            check(f'{label}: its weight keeps its keys', prop in found and cmds.keyframe(
+                f'{constraint}.{found[prop]}', q=True, valueChange=True) == [0.25, 0.75])
+            drift = _drift(before, _motion(PAIR))
+            check(f'{label}: the same motion', drift[0] < 1e-3, drift)
+
+        _build(num_ctrl_ik=3, force_rebuild=full)
+        constraint, found = targets(group)
+        ours = ['IK_L_tail_spline_top_ctrl', 'IK_L_tail_ik_03_ctrl', 'IK_L_tail_float_03_ctrl']
+        check(f'{word}, other counts: the new targets and the added one',
+              sorted(found) == sorted(ours + [prop]), found)
+        for mode in range(3):
+            if mode == fk_mode or sorted(found) != sorted(ours + [prop]):
+                continue
+            cmds.setAttr(f'{COG}.L_tail_ikfk', mode)
+            got = [cmds.getAttr(f'{constraint}.{found[t]}') for t in ours]
+            check(f'{word}, other counts, mode {mode}: the weights of the build',
+                  got == [1 if j == mode else 0 for j in range(3)], got)
+
+        _options(False, 'KEEP_CONSTRAINTS')
+        lost = rt_keep.losses(fk=True, ik=True).get('Keep Constraints is off', [])
+        check(f'{word}, off: it is listed',
+              any(item.startswith(f'{prop} as a target of') for item in lost), lost)
+        _build(num_ctrl_ik=3, force_rebuild=full)
+        constraint, found = targets(group)
+        check(f'{word}, off: it is gone', sorted(found) == sorted(ours), found)
+        check(f'{word}, off: and its keys', not cmds.ls(f'{constraint.split("|")[-1]}_prop*',
+                                                        type='animCurve'))
     return check.ok()
 
 
@@ -769,6 +890,67 @@ def test_posed_body(force=False):
         cmds.setAttr(f'{COG}.L_tail_ikfk', rt_constants.IKFK_SWITCH[3])
         drift = _drift(rest, _motion(PAIR))
         check(f'{word}: at zero the tail is where it was built', drift[0] < 1e-3, drift)
+    return check.ok()
+
+
+def test_moved_rig(force=False):
+    '''A rebuild after the whole rig was moved: the tails stay with it.'''
+    check = Checks('RIG MOVED')
+    place = cmds.createNode('transform')
+    cmds.setAttr(f'{place}.translate', 2, 0, 5)
+    cmds.setAttr(f'{place}.rotate', 0, 30, 0)
+    offset = cmds.getAttr(f'{place}.matrix')
+    cmds.delete(place)
+
+    def move_top():
+        # The fixture sets ROOT
+        top = rt_naming.fstr('', rt_constants.ROOT_GRP)
+        cmds.setAttr(f'{top}.translate', 2, 0, 5)
+        cmds.setAttr(f'{top}.rotateY', 30)
+
+    def posed():
+        move_top()
+        for frame, value in ((1, 10), (20, 60)):
+            cmds.setKeyframe(COG, attribute='rotateY', t=frame, v=value)
+
+    def built_before():
+        # A rest pose stored before the frame was
+        for joint in [j for p in PAIR for j in rt_constants.JOINTS_BN[p]]:
+            cmds.setAttr(f'{joint}.{rt_rest.FRAME_ATTR}', lock=False)
+            cmds.deleteAttr(f'{joint}.{rt_rest.FRAME_ATTR}')
+        move_top()
+
+    moves = (('the top group', move_top),
+             ('the offset of the root', lambda: cmds.setAttr(
+                 f'{ROOT}.offsetParentMatrix', offset, type='matrix')),
+             ('the offset of the cog', lambda: cmds.setAttr(
+                 f'{COG}.offsetParentMatrix', offset, type='matrix')),
+             ('the top group, with the cog posed', posed),
+             ('a rig built before the frame was stored', built_before))
+    for name, move in moves:
+        for full, word in KINDS:
+            _new()
+            move()
+            before = _motion(PAIR)
+            for i in (1, 2):
+                _build(force_rebuild=full)
+                drift = _drift(before, _motion(PAIR))
+                check(f'{word}, {name}, rebuild {i}: the tails stay with it',
+                      drift[0] < 1e-3, drift)
+
+    # Remove Rig leaves the skeleton where the rig is
+    _new()
+    moved = (2, 0, 5)
+    cmds.setAttr(f"{rt_naming.fstr('', rt_constants.ROOT_GRP)}.translate", *moved)
+    joints = [j for p in PAIR for j in rt_constants.JOINTS_BN[p]]
+    # The rest pose, not the live one, which the spline has smoothed a
+    # little at the tip
+    rest = {j: cmds.getAttr(f'{j}.{rt_rest.REST_ATTR}')[12:15] for j in joints}
+    rt_cleanup.remove_rig()
+    off = [j for j in joints if not _close(
+        [r + m for r, m in zip(rest[j], moved)],
+        cmds.xform(j, q=True, ws=True, t=True))]
+    check('Remove Rig: the skeleton stays where the rig was moved to', not off, off)
     return check.ok()
 
 
@@ -1113,8 +1295,9 @@ def test_config(force=False):
 
 
 TESTS = (test_like_new, test_controls_stay, test_children, test_mesh_history,
-         test_keys, test_links, test_changed_counts, test_constraints, test_shapes,
-         test_root_toggles, test_posed_body, test_selected, test_single,
+         test_keys, test_links, test_linked_controls, test_changed_counts,
+         test_constraints, test_added_targets, test_shapes,
+         test_root_toggles, test_posed_body, test_moved_rig, test_selected, test_single,
          test_single_names, test_single_roster, test_new_session, test_undo, test_failed_build, test_losses, test_config)
 
 
