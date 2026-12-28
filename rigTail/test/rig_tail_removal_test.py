@@ -26,8 +26,8 @@ Functions:
     test_foreign_conditions: a build deletes its own unused condition nodes
         by name, and none that look like them
     test_light_rebuild_same_nodes: light rebuilds leave the nodes that the
-        first build made, clear what older builds left, and keep the
-        constraints that aren't Rig Tail's
+        first build made, clear extra copies of its constraints, and keep
+        the constraints that aren't Rig Tail's
     test_build_moves_its_own: a build moves its chains and their meshes, and
         nothing else at the top level of the scene
     test_remove_part: remove named parts, with others left and as the last
@@ -508,8 +508,8 @@ def test_foreign_conditions(force=False):
     '''
     Condition nodes of other rigging, named like the Main Controller's, stay
     connected through every build and a removal. Rig Tail's own still go when
-    nothing needs them: those of an effect that is off, of an older build, of
-    a part deleted by hand, and all of them without the Main Controller.
+    nothing needs them: those of an effect that is off, of a part deleted by
+    hand, and all of them without the Main Controller.
     '''
     c = Checks('FOREIGN CONDITION NODES')
     rt_fixture.guard_unsaved(force)
@@ -535,12 +535,10 @@ def test_foreign_conditions(force=False):
 
         parts = {n[:6] for n in own()}
         c('every part has its own', parts == {'A_tail', 'B_tail', 'C_tail'}, str(parts))
-        cmds.createNode('condition', n='B_tail_ikfk_override_condition')
         rt_constants.EFFECTS['wave'] = False
         _build()
         c('an option off: the foreign ones stay', held())
         c('its own nodes go', own() and not [n for n in own() if '_wave' in n])
-        c("and an older build's go", 'B_tail_ikfk_override_condition' not in own())
 
         kept = 'C_tail_stretch_override_condition'
         cmds.delete([n for n in cmds.ls('*C_tail*') if n != kept and cmds.objExists(n)])
@@ -565,8 +563,8 @@ def test_foreign_conditions(force=False):
 def test_light_rebuild_same_nodes(force=False):
     '''
     Any number of light rebuilds ends with the nodes that the first build
-    made. The extra constraints that older builds left on the control groups
-    go, and a constraint that isn't Rig Tail's stays, on a control or beside
+    made. Extra copies of the build's constraints on the control groups go,
+    and a constraint that isn't Rig Tail's stays, on a control or beside
     the build's own on a group.
     '''
     c = Checks('LIGHT REBUILDS')

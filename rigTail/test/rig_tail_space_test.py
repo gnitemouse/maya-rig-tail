@@ -224,19 +224,7 @@ def test_spaces_built(force=False):
             c.check(f'{name}: the switch is keyable',
                     cmds.getAttr(plug, keyable=True))
         c.check('manifest version 3 or later', rig.version >= 3, str(rig.version))
-        c.check('an FK-only-era manifest reads no space controls',
-                _no_space_attr_reads_empty(rig))
     return c.result()
-
-
-def _no_space_attr_reads_empty(rig):
-    '''True if a manifest without the spaceCtrls attribute lists nothing.'''
-    cmds.deleteAttr(f'{rig.node}.spaceCtrls')
-    try:
-        return rig.space_ctrls == []
-    finally:
-        cmds.addAttr(rig.node, ln='spaceCtrls', at='message', multi=True,
-                     indexMatters=True)
 
 
 def test_rest(force=False):

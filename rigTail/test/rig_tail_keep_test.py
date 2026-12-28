@@ -851,7 +851,7 @@ def test_root_toggles(force=False):
         for attr, value in mine.items():
             cmds.setAttr(f'{ROOT}.{attr}', value)
         cmds.setKeyframe(f'{ROOT}.controls', t=1, v=0)
-        # A rig of an older build can have them in another order
+        # Put out of order, as an edit by hand can leave them
         order = cmds.listAttr(ROOT, ud=True)
         cmds.deleteAttr(f'{ROOT}.geo')
         cmds.addAttr(ROOT, ln='geo', nn='Geometry', at='enum', en='Hide:Show', k=True)
