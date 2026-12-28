@@ -327,7 +327,7 @@ RELOAD_INSPECT = '''#rt_meta.find_rigs()                                     # e
 RELOAD_INSPECT_PICKER = ('#rt_picker.show_ui()'
                          '                                     # the Tail Picker window\n')
 
-RELOAD_TEST_BUILD = '''#rt_build_test.run_all('squid')                          # full test sweep
+RELOAD_TEST_BUILD = '''#rt_build_test.run_all('C_fintail')                      # every read-only check of one tail
 #rt_build_test.report_bend(rt_constants.RIGPARTS)        # per-chain bend angles
 #rt_build_test.probe('after build', 'C_fintail')         # quick joint probe
 #rt_build_test.measure_rebuild_degradation(rt_constants.RIGPARTS, rebuilds=2)

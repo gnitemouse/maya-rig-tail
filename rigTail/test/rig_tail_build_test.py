@@ -1084,9 +1084,15 @@ def run_all(rigname='tail'):
         None  -> RAN         (printed only, no verdict)
         raise -> ERROR
 
+    A name that isn't a rig part in the scene stops it before any check,
+    with a warning that lists the rig parts there.
+
     Return
         bool: True when no check fails or raises
     '''
+    if _rig(rigname) is None:
+        print('  RESULT: NOT RUN')
+        return False
     checks = [
         test_local_trs,      # BN local TRS is identity
         test_fx_order,       # FX before baseLocal in final_multMatrix
@@ -2597,87 +2603,153 @@ def test_indiv_fk_gain(rigname='tail', amount=10.0, tolerance=1e-3):
     return not fails
 
 
-def test_matrix_opm(rigname='tail', count=0):
+def _rig(rigname):
     '''
-    Compare the offsetParentMatrix of BN joints 1 to 3 with the matrix
-    expected in parent space (ik_world * parent_world.inverse()).
+    The built rig part with this name, read from its manifest, so a check
+    works in a session that hasn't built anything. None, with a warning
+    that lists the rig parts in the scene, when there is no such part.
+    '''
+    try:
+        rig = rt_meta.find_rig(rigname)
+    except ValueError as err:
+        print(f'⚠️  {err}')
+        return None
+    if rig is None:
+        names = ', '.join(r.rigname for r in rt_meta.find_rigs()) or 'none'
+        print(f"⚠️  No rig part named '{rigname}' in the scene. "
+              f'Built rig parts: {names}')
+    return rig
+
+
+def _driver_chain(rig):
+    '''
+    The chain the BN joints follow in the rig's current mode, as the
+    ikfk_blendMatrix weights it (rig_tail_matrix): FK from the FK mode on,
+    IK below it, the one chain of a single-chain build.
+
+    Return
+        tuple: (joints, 'FK' or 'IK'); ([], None) without either chain
+    '''
+    fk, ik = rig.fk_joints, rig.ik_joints
+    if fk and ik and rig.modes:
+        mode = rig.mode()
+        if mode is not None and mode >= rig.mode_index('fk'):
+            return fk, 'FK'
+        return ik, 'IK'
+    if ik:
+        return ik, 'IK'
+    return (fk, 'FK') if fk else ([], None)
+
+
+def _fx_plugs(rig, bn_jnt):
+    '''The output plugs of a BN joint's effect matrices, in the order the
+    network multiplies them.'''
+    prefix = f'{rig.namespace}:' if rig.namespace else ''
+    index = rt_naming.get_index_from_name(bn_jnt)
+    out = []
+    for fx in ('curl', 'wave', 'noise'):
+        node = f'{prefix}{rig.rigname}_{index:02d}_{fx}_composeMatrix'
+        if cmds.objExists(node):
+            out.append(f'{node}.outputMatrix')
+    return out
+
+
+def _world(node):
+    return om.MMatrix(cmds.getAttr(f'{node}.worldMatrix[0]'))
+
+
+def test_matrix_opm(rigname='tail', count=0, tolerance=1e-3):
+    '''
+    Compare the offsetParentMatrix of every BN joint with the matrix worked
+    out from the joints it follows:
+
+        effects * driver world * inverse(driver parent world) * inverse(parent scale)
+
+    The driver is the FK or IK joint of the current mode (_driver_chain).
+    The first joint uses the inverse of its BN parent's world matrix. The
+    effects are read from their composeMatrix nodes, and the parent scale
+    is the squash on the BN parent, which the network has to undo.
 
     The order matters and is easy to get backwards: MMatrix uses row
     vectors, so a child's world matrix is local * parent, and the local
-    matrix is world * parent.inverse(). Reversing the two doesn't only lose
-    precision. It turns the parent's own translation into the child's frame
-    instead of measuring between them, and returns an offset of the wrong
-    length.
+    matrix is world * parent.inverse(). Reversing the two turns the
+    parent's own translation into the child's frame instead of measuring
+    between them, and returns an offset of the wrong length.
+
+    Arguments
+        rigname (str): Rig part
+        count (int): Label for the printout
+        tolerance (float): Largest difference allowed in any of the 16
+            values
 
     Return
-        bool: True if every translation error is within tolerance
+        bool or None: True when every joint matches, None when there is
+            no rig part or no chain to compare with
     '''
-    print(f'\n=== MANUAL MATRIX CHECK: (COUNT: {count}) ===\n')
+    print(f'\n=== OFFSET PARENT MATRIX CHECK (COUNT: {count}) ===\n')
+    rig = _rig(rigname)
+    if rig is None:
+        return None
+    bn = rig.bn_joints
+    drivers, label = _driver_chain(rig)
+    if not bn or len(drivers) != len(bn):
+        print(f'× No driver chain that matches the {len(bn)} BN joints')
+        return None
 
-    max_error = 0.0
-    for joint_idx in range(1,4):
-        ik_jnt = f'IK_{rigname}_{joint_idx:02d}_jnt'
-        bn_jnt = f'BN_{rigname}_{joint_idx:02d}_jnt'
-        bn_parent = f'BN_{rigname}_{joint_idx-1:02d}_jnt'
-
-        # World matrices
-        ik_world = om.MMatrix(cmds.getAttr(f'{ik_jnt}.worldMatrix[0]'))
-        parent_world = om.MMatrix(cmds.getAttr(f'{bn_parent}.worldMatrix[0]'))
-        parent_inv = parent_world.inverse()
-
-        # Expected local matrix (parent space)
-        expected_local = ik_world * parent_inv
-        # Actual offsetParentMatrix
-        opm = om.MMatrix(cmds.getAttr(f'{bn_jnt}.offsetParentMatrix'))
-        print_matrix(opm, f'{bn_jnt}.offsetParentMatrix')
-
-        # Extract translations
-        def t(m):
-            return [m[12], m[13], m[14]]
-
-        expected_trans = t(expected_local)
-        actual_trans = t(opm)
-        trans_error = sum((expected_trans[i] - actual_trans[i])**2 for i in range(3)) ** 0.5
-        max_error = max(max_error, trans_error)
-
-        if trans_error > 0.001:
-            print('❌ offsetParentMatrix mismatch')
-            print('   Matrix wiring or bind offset is incorrect')
+    worst = (-1.0, '')
+    fails = 0
+    for i, (bn_jnt, driver) in enumerate(zip(bn, drivers)):
+        expected = om.MMatrix()
+        for plug in _fx_plugs(rig, bn_jnt):
+            expected *= om.MMatrix(cmds.getAttr(plug))
+        expected *= _world(driver)
+        if i:
+            expected *= _world(drivers[i - 1]).inverse()
+            squash = om.MTransformationMatrix()
+            squash.setScale(cmds.getAttr(f'{bn[i - 1]}.scale')[0], om.MSpace.kTransform)
+            expected *= squash.asMatrix().inverse()
         else:
-            print('✅ offsetParentMatrix correct')
-            print('   Bind offset + parent-space math validated')
-        print(f'Expected OPM translation: {[round(v, 4) for v in expected_trans]}')
-        print(f'Actual   OPM translation: {[round(v, 4) for v in actual_trans]}')
-        print(f'Translation error: {trans_error:.6f}\n')
-
-    return max_error <= 0.001
+            parent = cmds.listRelatives(bn_jnt, p=True, f=True)
+            if parent:
+                expected *= _world(parent[0]).inverse()
+        opm = om.MMatrix(cmds.getAttr(f'{bn_jnt}.offsetParentMatrix'))
+        error = max(abs(opm[k] - expected[k]) for k in range(16))
+        worst = max(worst, (error, bn_jnt))
+        if error > tolerance:
+            fails += 1
+            print(f'  ❌ {bn_jnt}: off by up to {error:.6f}')
+    print(f'  {len(bn)} joints against {label}, worst {worst[0]:.6f} at {worst[1]}')
+    print('RESULT:', 'PASS' if not fails else f'FAIL ({fails})')
+    return not fails
 
 def test_alignment(rigname='tail', count=0):
     '''
-    Compare BN world positions against their IK (or FK) reference joints.
+    Compare BN world positions with the FK or IK joints of the current
+    mode (_driver_chain).
+
+    Curl, wave and noise turn the BN joints away from that chain on
+    purpose, so the check is skipped while any of them does.
 
     Return
         bool or None: True when the worst misalignment is within
-            tolerance, False when it is not, None when there is nothing
-            to compare against
+            tolerance, False when it is not, None when there is no rig
+            part or nothing to compare with
     '''
     print(f'\n=== ALIGNMENT CHECK (COUNT: {count}) ===\n')
 
-    if rigname not in rt_constants.JOINTS_BN:
-        print(f'× No BN joints for {rigname}')
+    rig = _rig(rigname)
+    if rig is None:
         return None
-
-    bn_joints = rt_constants.JOINTS_BN[rigname]
-    ik_joints = rt_constants.JOINTS_IK[rigname]
-    fk_joints = rt_constants.JOINTS_FK[rigname]
-    opm_conn = list()
-
-    if not ik_joints and not fk_joints:
-        print('× No IK or FK joints to compare')
+    bn_joints = rig.bn_joints
+    ref_joints, ref_type = _driver_chain(rig)
+    if not bn_joints or not ref_joints:
+        print('× No BN joints, or no IK or FK joints to compare with')
         return None
-
-    ref_joints = ik_joints if ik_joints else fk_joints
-    ref_type = 'IK' if ik_joints else 'FK'
+    identity = om.MMatrix()
+    if any(not om.MMatrix(cmds.getAttr(plug)).isEquivalent(identity, 1e-9)
+           for jnt in bn_joints for plug in _fx_plugs(rig, jnt)):
+        print('  skipped: curl, wave or noise turns the joints now')
+        return None
 
     print(f'Comparing BN vs {ref_type}:\n')
     max_dist = 0
