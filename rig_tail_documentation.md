@@ -30,7 +30,7 @@ the code, start with the guide at the top of each module.
 | **Adjust the setup** | | |
 | Turn one tail to face the right way | [Roll Chain](#roll-chain) | **Roll Chain** in Tail Setup |
 | Bend a tail with a few sliding controls | [Variable FK](#variable-fk) | **FK** in Tail Builder |
-| Keep painted weights through a rebuild | [Geometry binding](#geometry-binding) | **Keep Weights** in Tail Builder |
+| Keep painted weights through a rebuild | [Geometry binding](#geometry-binding) | **Weights** in the **Keep** row of Tail Builder |
 | Change a name, a default or a control size | [Settings](#settings) | **Configuration Editor** in Tail Builder |
 
 ## Terms
@@ -246,11 +246,17 @@ rig the undo can take a while.
 | **IK** | The SplineIK, IK and Float modes. See [Modes](#modes) |
 | **Stretchy** | The stretch, squash and thickness dials. See [Stretch and squash](#stretch-and-squash) |
 | **Wave**, **Curl**, **Noise**, **Loop** | The dials of that effect. See [Animation effects](#animation-effects) |
+| **Bind Geometry** | The skinCluster on each tail's mesh. See [Geometry binding](#geometry-binding) |
 | **All Tails (Attrs on Cog)** | One set of dials for all tails. See [Main Controller](#main-controller) |
-| **Bind Geometry**, **Keep Weights** | See [Geometry binding](#geometry-binding) |
-| **Keep Keys**, **Keep Constraints**, **Keep Shapes** | What a rebuild keeps on the controls. See [Rebuilding a rig](#rebuilding-a-rig) |
 
 FK or IK has to stay ticked.
+
+The boxes in the **Keep** row don't build anything. They choose what a rebuild
+keeps: **Weights**, **Constraints**, **Keys** and **Shapes**. This document
+calls them by the row and the box, such as **Keep Weights**. **Weights** is
+gray while **Bind Geometry** is off, because the build then leaves the mesh
+alone. The others don't depend on another option. See
+[Rebuilding a rig](#rebuilding-a-rig).
 
 **Limits**
 
@@ -451,7 +457,7 @@ is already animated.
 
 | Place | What to use |
 |---|---|
-| Tail Builder | **Build Rig** or **Force Rebuild**, with **Keep Weights**, **Keep Keys**, **Keep Constraints** and **Keep Shapes** |
+| Tail Builder | **Build Rig** or **Force Rebuild**, with the boxes in the **Keep** row |
 | Script | `rig_tail.rig_tail_multiple()` rebuilds with the current settings. `rig_tail_keep.losses()` lists what it would delete |
 
 **Light rebuild or full teardown**
@@ -475,8 +481,8 @@ The **Keep** options are all on by default.
 | Option | What it keeps | When it is off |
 |---|---|---|
 | **Keep Weights** | Painted skin weights | See [Geometry binding](#geometry-binding) |
-| **Keep Keys** | On the tail's controls: the pose, the dials, the visibility, their keys, driven keys and animation layers, and the space each control is in. The tail's mode, with its keys | The controls are back at rest, with default dials, space and mode |
 | **Keep Constraints** | The constraints you added to the tail's controls and their groups, with their offsets. Also a target you added to a constraint that the build made on a group, with its offset and weight | They are deleted. The control keeps the pose they gave it if **Keep Keys** is on |
+| **Keep Keys** | On the tail's controls: the pose, the dials, the visibility, their keys, driven keys and animation layers, and the space each control is in. The tail's mode, with its keys | The controls are back at rest, with default dials, space and mode |
 | **Keep Shapes** | The curves and colors of all controls | Every control gets a new shape, except the types with **Preserve** ticked in **Edit Constants: Control Size** |
 
 These are kept with any option:
@@ -517,7 +523,7 @@ undo brings the work back.
 
 | Setting | Where | Effect |
 |---|---|---|
-| `KEEP_KEYS`, `KEEP_CONSTRAINTS`, `KEEP_SHAPES` | **Keep Keys**, **Keep Constraints**, **Keep Shapes** in Tail Builder | Decide what a rebuild keeps. A config file without them turns them on |
+| `KEEP_CONSTRAINTS`, `KEEP_KEYS`, `KEEP_SHAPES` | **Keep Constraints**, **Keep Keys**, **Keep Shapes** in Tail Builder | Decide what a rebuild keeps. A config file without them turns them on |
 | `KEEP_WEIGHTS` | **Keep Weights** in Tail Builder | See [Geometry binding](#geometry-binding) |
 | `PRESERVE_CTRL` | **Preserve** in **Edit Constants: Control Size** | With **Keep Shapes** off, keeps the shapes of that kind of control |
 | `JOINT_POS_TOLERANCE` | The config file, or a script | How far a joint can move and still count as unchanged |
@@ -1057,7 +1063,7 @@ what happens to a mesh and its weights.
 
 | Place | What to use |
 |---|---|
-| Tail Builder | **Bind Geometry** and **Keep Weights** |
+| Tail Builder | **Bind Geometry**, and **Weights** in the **Keep** row |
 
 **Options**
 
@@ -1398,7 +1404,7 @@ in the other. **Save Config** saves what is on screen in both.
 | `EFFECTS` | **Stretchy**, **Wave**, **Curl**, **Noise**, **Loop** | See [Stretch and squash](#stretch-and-squash) and [Animation effects](#animation-effects) |
 | `MAIN_CONTROLLER` | **All Tails (Attrs on Cog)** | See [Main Controller](#main-controller) |
 | `BIND_GEOMETRY`, `KEEP_WEIGHTS` | **Bind Geometry**, **Keep Weights** | See [Geometry binding](#geometry-binding) |
-| `KEEP_KEYS`, `KEEP_CONSTRAINTS`, `KEEP_SHAPES` | **Keep Keys**, **Keep Constraints**, **Keep Shapes** | See [Rebuilding a rig](#rebuilding-a-rig) |
+| `KEEP_CONSTRAINTS`, `KEEP_KEYS`, `KEEP_SHAPES` | **Keep Constraints**, **Keep Keys**, **Keep Shapes** | See [Rebuilding a rig](#rebuilding-a-rig) |
 | **Tail Setup** | | |
 | `ORIENT_JOINTS`, `ORIENT_UP_MODE`, `ORIENT_AIM_AXIS`, `ORIENT_UP_AXIS` | Tail Setup | See [Orienting](#orienting) |
 | `MIRROR_ORIENT`, `MIRROR_JOINTS`, `MIRROR_SOURCE_SIDE`, `MIRROR_AXIS`, `MIRROR_BEHAVIOR` | Tail Setup | See [Mirroring](#mirroring) and [Mirror behavior](#mirror-behavior) |

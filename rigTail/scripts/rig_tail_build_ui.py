@@ -161,9 +161,7 @@ class RigTailUI(QtWidgets.QDialog):
         self.setup_ui()
         self.load_current_values()
         # Fit the height to the content so no empty space is left under the
-        # buttons. Opens wider than the minimum width: the geometry and cog
-        # toggles nearly fill a row of the minimum width on their own, and
-        # would then sit with no gap to group them.
+        # buttons.
         self.resize(560, self.sizeHint().height())
 
     def setup_ui(self):
@@ -380,12 +378,11 @@ class RigTailUI(QtWidgets.QDialog):
         options_layout.addLayout(features_layout)
         options_layout.addSpacing(8)
 
-        toggles_layout = QtWidgets.QHBoxLayout()
-        self.chk_main = QtWidgets.QCheckBox('All Tails (Attrs on Cog)')
-        self.chk_main.setEnabled(len(rt_constants.RIGPARTS) > 1)
-        self.chk_main.setToolTip(
-            'Drive every tail from one ALL section on the cog, with a '
-            'per-tail Override to opt out. Needs 2+ rig parts.')
+        # Bind Geometry comes first, so that it is right above the box that
+        # it grays out: Weights, in the Keep row.
+        rig_layout = QtWidgets.QHBoxLayout()
+        rig_label = QtWidgets.QLabel('Rig:')
+        rig_label.setMinimumWidth(100)
         self.chk_bind = QtWidgets.QCheckBox('Bind Geometry')
         self.chk_bind.setToolTip(
             'Bind each mesh named after a rig part to that part\'s BN '
@@ -393,44 +390,49 @@ class RigTailUI(QtWidgets.QDialog):
             'meshes another department owns or a model that is not '
             'final. The rig still builds and drives its joints.')
         self.chk_bind.toggled.connect(self.on_bind_geometry_changed)
-        self.style_checkbox(self.chk_main)
-        self.style_checkbox(self.chk_bind)
-        toggles_layout.addStretch(1)
-        toggles_layout.addWidget(self.chk_main)
-        toggles_layout.addStretch(1)
-        toggles_layout.addWidget(self.chk_bind)
-        toggles_layout.addStretch(1)
-        options_layout.addLayout(toggles_layout)
+        self.chk_main = QtWidgets.QCheckBox('All Tails (Attrs on Cog)')
+        self.chk_main.setEnabled(len(rt_constants.RIGPARTS) > 1)
+        self.chk_main.setToolTip(
+            'Drive every tail from one ALL TAILS section on the cog, with a '
+            'per-tail Inherit to opt out. Needs 2+ rig parts.')
+        rig_layout.addWidget(rig_label)
+        for box in (self.chk_bind, self.chk_main):
+            self.style_checkbox(box)
+            rig_layout.addWidget(box)
+        rig_layout.addStretch()
+        options_layout.addLayout(rig_layout)
         options_layout.addSpacing(8)
 
         # What a rebuild keeps. Build Rig and Force Rebuild both follow
-        # these. Keep Weights only means something while the build binds, so
-        # it is grayed out with Bind Geometry off.
+        # these. Weights only means something while the build binds, so it is
+        # grayed out with Bind Geometry off.
         keep_layout = QtWidgets.QHBoxLayout()
-        self.chk_keep = QtWidgets.QCheckBox('Keep Weights')
+        keep_label = QtWidgets.QLabel('Keep:')
+        keep_label.setMinimumWidth(100)
+        self.chk_keep = QtWidgets.QCheckBox('Weights')
         self.chk_keep.setToolTip(
             'Add rig joints to existing skinClusters at weight 0, so '
             'painted weights survive. Off rebinds from scratch. Only '
             'applies while Bind Geometry is on.')
-        self.chk_keep_keys = QtWidgets.QCheckBox('Keep Keys')
-        self.chk_keep_keys.setToolTip(
-            'Keep the pose, keys, dials, driven keys, Space and IKFK mode '
-            'of the controls. Off puts the controls back at rest.')
-        self.chk_keep_constraints = QtWidgets.QCheckBox('Keep Constraints')
+        self.chk_keep_constraints = QtWidgets.QCheckBox('Constraints')
         self.chk_keep_constraints.setToolTip(
             'Keep the constraints you added to controls and their groups. '
             'Off deletes them.')
-        self.chk_keep_shapes = QtWidgets.QCheckBox('Keep Shapes')
+        self.chk_keep_keys = QtWidgets.QCheckBox('Keys')
+        self.chk_keep_keys.setToolTip(
+            'Keep the pose, keys, dials, driven keys, Space and IKFK mode '
+            'of the controls. Off puts the controls back at rest.')
+        self.chk_keep_shapes = QtWidgets.QCheckBox('Shapes')
         self.chk_keep_shapes.setToolTip(
             'Keep the curves and colors of the controls. Control sizes then '
             'only count for new controls. Off builds them again, except the '
             'types ticked Preserve in Edit Constants: Control Size.')
-        keep_layout.addStretch(1)
-        for box in (self.chk_keep, self.chk_keep_keys,
-                    self.chk_keep_constraints, self.chk_keep_shapes):
+        keep_layout.addWidget(keep_label)
+        for box in (self.chk_keep, self.chk_keep_constraints,
+                    self.chk_keep_keys, self.chk_keep_shapes):
             self.style_checkbox(box)
             keep_layout.addWidget(box)
-            keep_layout.addStretch(1)
+        keep_layout.addStretch()
         options_layout.addLayout(keep_layout)
 
         options_group.setLayout(options_layout)
