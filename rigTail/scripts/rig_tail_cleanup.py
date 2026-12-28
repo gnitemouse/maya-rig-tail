@@ -373,8 +373,13 @@ def cleanup_rig(fk, ik):
         own_curves = part_sdk_curves(anim_curves, rt_cache.active_parts())
         other_curves = [c for c in anim_curves if c not in own_curves
                         and cmds.listConnections(c, s=False, d=True)]
-        if own_curves:
-            cmds.delete(list(own_curves))
+        # The wave's curves stay with the rest of its network: the light
+        # teardown keeps it, and the full teardown and
+        # cleanup_disabled_effects delete it by name. Deleting them here
+        # would also take the wave's expression along
+        doomed = [c for c in own_curves if not _is_wave_curve(c)]
+        if doomed:
+            cmds.delete(doomed)
 
     global _DEFER_CONVERSION_SWEEP
     _DEFER_CONVERSION_SWEEP = True
@@ -1651,6 +1656,11 @@ def cleanup_anim_effects(rigname, fk, ik):
     rt_maya.remove_nodes([n for n in nodes if n not in set(expressions)])
 
     cleanup_dangling_unit_conversions()
+
+def _is_wave_curve(curve):
+    '''Whether a curve is one of the wave effect's ({rigname}_wave_...).'''
+    return '_wave_' in curve.split('|')[-1] and curve.endswith('_animCurveUU')
+
 
 def part_sdk_curves(anim_curves, parts):
     '''

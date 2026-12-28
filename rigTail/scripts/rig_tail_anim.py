@@ -182,7 +182,8 @@ def _expression_is_current(expr, code, plugs):
     '''
     if not cmds.ls(expr, type='expression'):
         return False
-    if cmds.expression(expr, q=True, s=True) != code:
+    # Maya stores the code without its last newline
+    if cmds.expression(expr, q=True, s=True).rstrip() != code.rstrip():
         return False
     drivers = cmds.listConnections(plugs, s=True, d=False, scn=True) or []
     return len(drivers) == len(plugs) and set(drivers) == {expr}
@@ -297,19 +298,37 @@ def sin_span_curve(name):
         name (str): Node name
 
     Return
-        str: The curve node
+        tuple: (the curve node, True when it was made just now)
     '''
-    if cmds.objExists(name):
-        return name
+    step = TWO_PI / SIN_CYCLE_SAMPLES
+    keys = [(SIN_SPAN_START + i * step, math.sin(SIN_SPAN_START + i * step))
+            for i in range(SIN_CYCLE_SAMPLES * SIN_SPAN_CYCLES + 1)]
+    if _keyed_as(name, keys):
+        return name, False
 
     cmds.createNode('animCurveUU', n=name)
-    step = TWO_PI / SIN_CYCLE_SAMPLES
-    total = SIN_CYCLE_SAMPLES * SIN_SPAN_CYCLES
-    for i in range(total + 1):
-        at = SIN_SPAN_START + i * step
-        cmds.setKeyframe(name, float=at, value=math.sin(at))
+    for at, value in keys:
+        cmds.setKeyframe(name, float=at, value=value)
     cmds.keyTangent(name, e=True, itt='auto', ott='auto')
-    return name
+    return name, True
+
+
+def _keyed_as(name, keys):
+    '''
+    Whether a curve exists with these (input, value) keys. One that doesn't
+    match, as from an older build, is deleted, so the caller can make it
+    again under its name.
+    '''
+    if not cmds.objExists(name):
+        return False
+    floats = cmds.keyframe(name, q=True, floatChange=True) or []
+    values = cmds.keyframe(name, q=True, valueChange=True) or []
+    if len(floats) == len(keys) and all(
+            abs(f - a) < 1e-6 and abs(v - b) < 1e-6
+            for f, v, (a, b) in zip(floats, values, keys)):
+        return True
+    rt_maya.remove_nodes([name])
+    return False
 
 
 def step_curve(name, breakpoints):
@@ -328,7 +347,7 @@ def step_curve(name, breakpoints):
     Return
         str: The curve node
     '''
-    if cmds.objExists(name):
+    if _keyed_as(name, breakpoints):
         return name
 
     cmds.createNode('animCurveUU', n=name)
@@ -588,7 +607,10 @@ def build_wave(rigname, basectrl, joints, loop_time=None, signs=None):
                        f'{amp}.input1{rot_axis}')
         cmds.setAttr(f'{amp}.input2{rot_axis}', 3.0 * signs[rot_axis])
 
-    sin_template = sin_span_curve(f'{rigname}_wave_sinSpan_animCurveUU')
+    sin_template, remade = sin_span_curve(f'{rigname}_wave_sinSpan_animCurveUU')
+    if remade:
+        # The joints' copies of an older template go with it
+        rt_maya.remove_nodes(cmds.ls(f'{rigname}_wave_*_sin_animCurveUU') or [])
 
     driven = 0
     for idx, jnt in enumerate(joints[1:], 1):
@@ -618,8 +640,8 @@ def build_wave(rigname, basectrl, joints, loop_time=None, signs=None):
         ensure_connect(t_speed_wrapped, f'{phase}.input1D[1]')
 
         # Duplicated from the template rather than keyed again: the keys
-        # are identical for every joint, and cleanup_rig deletes these
-        # curves, so they are made again on every build
+        # are identical for every joint. A rebuild keeps them, like the
+        # rest of the network
         sin_node = f'{rigname}_wave_{NN:02d}_sin_animCurveUU'
         if not cmds.objExists(sin_node):
             cmds.duplicate(sin_template, n=sin_node)
