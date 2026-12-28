@@ -125,6 +125,9 @@ HOLDER = 'rigTailKeep'
 COMPOUNDS = ('translate', 'rotate', 'scale', 'shear')
 CHANNELS = [f'{attr}{axis}' for attr in COMPOUNDS[:3] for axis in 'XYZ'] \
     + ['shearXY', 'shearXZ', 'shearYZ']
+# Their defaults, which are the same on every node. Most of what Keep holds
+# is one of these, so knowing them saves thousands of queries a build
+CHANNEL_DEFAULTS = {a: 1.0 if a.startswith('scale') else 0.0 for a in CHANNELS}
 OPM = 'offsetParentMatrix'
 # Dials of the controls that rig_tail_layout.build_dial doesn't list.
 # num_joints and orig_position are left out: the build works them out
@@ -200,6 +203,8 @@ def _default(node, attr):
     '''The default value of an attribute.'''
     if attr == OPM:
         return list(om.MMatrix())
+    if attr in CHANNEL_DEFAULTS:
+        return CHANNEL_DEFAULTS[attr]
     return cmds.attributeQuery(attr, n=node, listDefault=True)[0]
 
 
@@ -212,6 +217,8 @@ def _differs(a, b):
 
 def _labels(node, attr):
     '''The labels of an enum attribute, or None for any other.'''
+    if attr in CHANNEL_DEFAULTS or attr == OPM:
+        return None
     if not cmds.attributeQuery(attr, n=node, enum=True):
         return None
     return cmds.attributeQuery(attr, n=node, listEnum=True)[0].split(':')
@@ -872,7 +879,7 @@ class Kept:
         source = _source(channel['slot']) if channel['slot'] else None
         node = (cmds.ls(channel['uuid']) or [None])[0]
         attr, value = channel['attr'], channel['value']
-        if node is None or not cmds.attributeQuery(attr, n=node, ex=True):
+        if node is None or not cmds.objExists(f'{node}.{attr}'):
             # The dial of an option that is off now
             if source or (value is not None and _differs(value, channel['default'])):
                 self._gone.append(channel['name'])

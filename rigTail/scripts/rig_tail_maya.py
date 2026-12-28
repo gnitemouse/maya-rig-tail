@@ -1634,7 +1634,7 @@ def add_attribute_enum(plug, ln, nn, en=None, dv=0, pxy=None):
         node, node_attr = plug, ln
         plug = f"{node}.{ln}"
 
-    exists = bool(cmds.attributeQuery(node_attr, n=node, ex=1))
+    exists = cmds.objExists(f'{node}.{node_attr}')
     if exists and node_attr != ln:
         cmds.setAttr(plug, l=0)
         cmds.renameAttr(plug, ln)
@@ -1701,7 +1701,7 @@ def ensure_attr(node, ln, **kwargs):
     Return
         bool: True if the attribute was added
     """
-    added = not cmds.attributeQuery(ln, n=node, ex=1)
+    added = not cmds.objExists(f'{node}.{ln}')
     if added:
         cmds.addAttr(node, ln=ln, **kwargs)
     rt_layout.declare(node, ln)

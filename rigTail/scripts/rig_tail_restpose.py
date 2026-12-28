@@ -91,7 +91,7 @@ FRAME_ATTR = 'restFrame'
 
 def _read(node, attr):
     '''A matrix attribute as an MMatrix, or None when the node has none.'''
-    if not cmds.attributeQuery(attr, node=node, exists=True):
+    if not cmds.objExists(f'{node}.{attr}'):
         return None
     m = cmds.getAttr(f'{node}.{attr}')
     # Some callers read a matrix attribute back as [[16 floats]]
