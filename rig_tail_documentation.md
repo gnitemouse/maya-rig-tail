@@ -319,7 +319,7 @@ The build options, `RIGPARTS` and `ROOT` (**Root Name**) are described under
 | Function | What it does |
 |---|---|
 | `rig_tail_multiple(root=None, fk=True, ik=True)` | Builds every included rig part. `root` is the name of the rig's top group |
-| `rig_tail_single(root=None, fk=True, ik=True, start_jnt=None, end_jnt=None)` | Builds one tail. `root` is its rig part name |
+| `rig_tail_single(root=None, fk=True, ik=True, start_jnt=None, end_jnt=None)` | Builds one tail and leaves the others alone. `root` is its rig part name. On a rig without other tails, the rig takes that name too |
 | `rig_tail_selected(root=None, fk=True, ik=True)` | Builds the tails whose first joints are selected, and every other included tail |
 | `main()` | Opens the window |
 

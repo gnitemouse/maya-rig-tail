@@ -30,6 +30,10 @@ Functions:
     test_root_toggles: the visibility toggles on the root
     test_posed_body: a rebuild while the root and cog are posed
     test_selected: a build of the selected tail keeps the other tails too
+    test_single: a build of one tail leaves the others and the rig's
+        settings alone
+    test_single_names: the same with a mesh named like the tail
+    test_single_roster: the rig parts and names after a build of one tail
     test_new_session: a first build after a reload
     test_undo: one undo takes back a rebuild
     test_failed_build: a build that stops gives everything back
@@ -43,6 +47,7 @@ import tempfile
 import maya.cmds as cmds
 
 import rig_tail as rt
+import rig_tail_cache as rt_cache
 import rig_tail_cleanup as rt_cleanup
 import rig_tail_constants as rt_constants
 import rig_tail_control as rt_control
@@ -52,7 +57,7 @@ import rig_tail_maya as rt_maya
 import rig_tail_mirror as rt_mirror
 import rig_tail_space as rt_space
 import rig_tail_test_fixture as rt_fixture
-from rig_tail_removal_test import Checks, Log
+from rig_tail_removal_test import Checks, Log, _lost, _responds, _state
 from rig_tail_setup_test import _run_setup_on
 
 COG = 'cog_ctrl'
@@ -789,6 +794,152 @@ def test_selected(force=False):
     return check.ok()
 
 
+def _setup_of_rig():
+    '''What a build of one tail must not change: the settings and the cog.'''
+    return dict(parts=list(rt_constants.RIGPARTS),
+                excluded=list(rt_constants.RIGPARTS_EXCLUDE),
+                root=rt_constants.ROOT,
+                top=rt_cleanup.find_existing_root_grp(),
+                cog=cmds.listAttr(COG, ud=True),
+                flags=[cmds.getAttr(f'{COG}.{p}_override') for p in PAIR])
+
+
+def test_single(force=False):
+    '''
+    rig_tail_single on either tail of a pair. L_tail is the mirrored one, so
+    its controls depend on finding R_tail in RIGPARTS.
+    '''
+    check = Checks('ONE TAIL OF A PAIR')
+    for full, word in KINDS:
+        for part, other in (PAIR, PAIR[::-1]):
+            for posed in (False, True):
+                rigs = _new()
+                name = f"{word}, {part}, {'posed' if posed else 'at rest'}"
+                for p in PAIR:
+                    cmds.setAttr(f'{COG}.{p}_ikfk', 1)
+                cmds.setAttr(f'{COG}.{other}_override', 1)
+                if posed:
+                    rt_fixture.animate(rigs[part], 'IK')
+                    _dress_static(other)
+                before, keys = _motion(PAIR), rt_fixture.key_state(_controls(PAIR))
+                rig, untouched = _setup_of_rig(), _state(other)
+                rt_constants.FORCE_REBUILD = full
+                for i in range(2):
+                    rt.rig_tail_single(root=part)
+                    drift = _drift(before, _motion(PAIR))
+                    check(f'{name}, build {i + 1}: the same motion', drift[0] < 1e-3, drift)
+                check(f'{name}: the same keys',
+                      rt_fixture.key_state(_controls(PAIR)) == keys)
+                now = _setup_of_rig()
+                check(f'{name}: the same settings, top group and cog', now == rig,
+                      [(k, rig[k], now[k]) for k in rig if now[k] != rig[k]])
+                gone, cut = _lost(untouched, _state(other))
+                check(f'{name}: {other} is not touched', not gone and not cut,
+                      (gone[:4], cut[:2]))
+                if not posed:
+                    for p in PAIR:
+                        dials = _responds(p)
+                        check(f'{name}: the dials move {p}', all(dials.values()), dials)
+    return check.ok()
+
+
+def test_single_names(force=False):
+    '''A mesh with the tail's name isn't taken for the top group.'''
+    check = Checks('A MESH NAMED LIKE THE TAIL')
+    for full, word in KINDS:
+        _new()
+        for part in PAIR:
+            mesh = cmds.polyCylinder(n=part, sy=8, h=20, ax=(0, 0, 1))[0]
+            cmds.xform(mesh, ws=True, t=_world(f'BN_{part}_05_jnt')[12:15])
+            cmds.skinCluster(rt_constants.JOINTS_BN[part], mesh, tsb=True)
+            cmds.parent(mesh, 'geometry')
+            cmds.setAttr(f'{COG}.{part}_ikfk', 1)
+            cmds.setAttr(f'IK_{part}_ik_03_ctrl.rotateX', 25)
+        points = {p: cmds.xform(f'{p}.vtx[*]', q=True, ws=True, t=True) for p in PAIR}
+        rt_constants.FORCE_REBUILD = full
+        for part in PAIR:
+            rt.rig_tail_single(root=part)
+            rt_fixture.evaluate()
+            check(f'{word}, {part}: the meshes stay where they are', all(
+                _close(points[p], cmds.xform(f'{p}.vtx[*]', q=True, ws=True, t=True))
+                for p in PAIR))
+            check(f'{word}, {part}: the top group too', cmds.listRelatives(
+                'geometry', p=True) == [rt_fixture.FIXTURE_ROOT])
+    return check.ok()
+
+
+def test_single_roster(force=False):
+    '''Which rig parts and names a build of one tail leaves behind.'''
+    check = Checks('SETTINGS AFTER A BUILD OF ONE TAIL')
+
+    def settings(label, parts, root, excluded=()):
+        found = (rt_constants.RIGPARTS, rt_constants.ROOT, rt_constants.RIGPARTS_EXCLUDE,
+                 rt_cleanup.find_existing_root_grp())
+        check(label, found == (list(parts), root, list(excluded), root), found)
+
+    # The first build in a scene, and a rebuild of a rig with one tail
+    _new(('C_tail',))
+    before = _motion(('C_tail',))
+    for full, word in KINDS:
+        rt_constants.FORCE_REBUILD = full
+        rt.rig_tail_single(root='C_tail')
+        settings(f'one tail, {word}: the rig is named after it', ['C_tail'], 'C_tail')
+        drift = _drift(before, _motion(('C_tail',)))
+        check(f'one tail, {word}: it stays where it is', drift[0] < 1e-3, drift)
+    cmds.file(new=True, force=True)
+    _forget()
+    rt_constants.RIGPARTS = list(PAIR)
+    for part in PAIR:
+        rt_fixture._make_chain(part, 12)
+    rt.rig_tail_single(root='L_tail')
+    settings('no rig yet: the rig is named after the tail', ['L_tail'], 'L_tail')
+    check('no rig yet: only that tail is built', rt_cache.built_parts() == ['L_tail'])
+
+    # A second tail joins the rig that the first one made
+    before = _motion(('L_tail',))
+    rt.rig_tail_single(root='R_tail')
+    settings('a second tail joins the rig', PAIR, 'L_tail')
+    check('and both are built', rt_cache.built_parts() == list(PAIR))
+    drift = _drift(before, _motion(('L_tail',)))
+    check('and the first one stays where it is', drift[0] < 1e-3, drift)
+
+    # Exclusions, also after a build that stops
+    _new()
+    name = rt_fixture.FIXTURE_ROOT
+    rt_constants.RIGPARTS_EXCLUDE = ['R_tail']
+    rt.rig_tail_single(root='L_tail')
+    settings('an excluded tail stays excluded', PAIR, name, ['R_tail'])
+    rt.rig_tail_single(root='R_tail')
+    settings('the tail itself is included again', PAIR, name)
+    real = rt.rt_connect.connect_rig_tail
+
+    def stop(fk, ik):
+        raise RuntimeError('stopped by the test')
+
+    rt.rt_connect.connect_rig_tail = stop
+    try:
+        rt.rig_tail_single(root='L_tail')
+    except RuntimeError as err:
+        check('the build stopped', str(err) == 'stopped by the test', err)
+    finally:
+        rt.rt_connect.connect_rig_tail = real
+    settings('a build that stops excludes nothing', PAIR, name)
+
+    # A new session, with the settings of another scene
+    _new()
+    for part in PAIR:
+        cmds.setAttr(f'{COG}.{part}_ikfk', 1)
+        cmds.setAttr(f'IK_{part}_ik_03_ctrl.rotateX', 25)
+    before = _motion(PAIR)
+    _forget()
+    rt_constants.RIGPARTS, rt_constants.ROOT = ['tail_a', 'tail_b'], 'other'
+    rt.rig_tail_single(root='L_tail')
+    settings('a new session takes the parts and name of the rig', PAIR, name)
+    drift = _drift(before, _motion(PAIR))
+    check('and the tails stay where they are', drift[0] < 1e-3, drift)
+    return check.ok()
+
+
 def _forget():
     '''Forget the last build, as a new session does.'''
     for name in ('JOINTS_BN', 'JOINTS_FK', 'JOINTS_IK', 'JOINTS_FX'):
@@ -963,8 +1114,8 @@ def test_config(force=False):
 
 TESTS = (test_like_new, test_controls_stay, test_children, test_mesh_history,
          test_keys, test_links, test_changed_counts, test_constraints, test_shapes,
-         test_root_toggles, test_posed_body, test_selected, test_new_session,
-         test_undo, test_failed_build, test_losses, test_config)
+         test_root_toggles, test_posed_body, test_selected, test_single,
+         test_single_names, test_single_roster, test_new_session, test_undo, test_failed_build, test_losses, test_config)
 
 
 def run_all(force=False, names=None):
