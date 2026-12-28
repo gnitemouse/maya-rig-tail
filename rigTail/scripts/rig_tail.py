@@ -32,11 +32,12 @@ HOW A BUILD RUNS
 
     1. guard_unique_rigparts stops the build if two chains in the scene
        have one rig part name. Nothing has changed at that point.
-    2. Cleanup. On a rebuild, rig_tail_keep first sets aside what people
-       added to the controls. restore_bn_for_build turns the BN joints back
-       into plain joints, so that a rebuild starts from what a first build
-       has. rig_tail_cleanup then finds or makes the BN, FK and IK chains,
-       and takes down as much of the old rig as it has to.
+    2. Cleanup. prepare_rebuild finds the BN chains and has rig_tail_keep
+       set aside what people added to the controls. It then turns the BN
+       joints back into plain joints (restore_bn_for_build), so that a
+       rebuild starts from what a first build has. rig_tail_cleanup makes
+       the FK and IK chains, and takes down as much of the old rig as it
+       has to.
     3. Setup. rig_tail_cleanup.setup_rig makes the root, the cog, the base
        controls and the groups.
     4. Build. build_rig_tail stores the rest pose, then makes the curves,
@@ -44,7 +45,8 @@ HOW A BUILD RUNS
     5. Connect. rig_tail_connect wires the switch, the matrices and the
        effects, and binds the geometry.
     6. Layout. rig_tail_layout puts the channel box in order.
-    7. What was set aside goes back on the controls.
+    7. Put back. When the build leaves rig_tail_keep.keeping, what was set
+       aside goes back on the controls. It goes back after an error too.
 
     Tail Setup (rig_tail_setup) is separate and a build never runs it.
 

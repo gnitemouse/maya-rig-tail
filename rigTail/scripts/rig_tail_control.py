@@ -54,9 +54,12 @@ THE CONTROL SETS
 ADDING TO IT
 
     A new control in a set: add it where the set is made, and in
-    get_controls_ik, which other modules use to find the sets. Then connect
-    it in rig_tail_connect, and add it to the manifest in rig_tail_meta so
-    that the animation tools can find it.
+    get_controls_ik, which other modules use to find the sets. Add its name
+    to _control_names too, so that a rebuild finds it and keeps what is on
+    it (wanted_controls, built_controls). Then connect it in
+    rig_tail_connect, and add it to the manifest in rig_tail_meta so that
+    the animation tools can find it. A new type of control also needs its
+    shape and color in rig_tail_keep.LOOKS.
 
 THINGS TO WATCH FOR
 

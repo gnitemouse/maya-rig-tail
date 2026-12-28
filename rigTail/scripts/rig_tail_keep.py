@@ -6,8 +6,8 @@ Keeps the work that people did on the controls when a rig is built again.
 
 This header is a guide to the module. It follows a rebuild from the start
 to the end, says what each Keep option covers, and ends with how to add to
-it and what to watch for. For a table of what survives, see What a rebuild
-keeps in rig_tail_documentation.md.
+it and what to watch for. For a table of what a rebuild keeps, see
+Rebuilding a rig in rig_tail_documentation.md.
 
 USING IT
 
@@ -126,7 +126,7 @@ COMPOUNDS = ('translate', 'rotate', 'scale', 'shear')
 CHANNELS = [f'{attr}{axis}' for attr in COMPOUNDS[:3] for axis in 'XYZ'] \
     + ['shearXY', 'shearXZ', 'shearYZ']
 # Their defaults, which are the same on every node. Most of what Keep holds
-# is one of these, so knowing them saves thousands of queries a build
+# is one of these, so knowing them saves a query for each channel
 CHANNEL_DEFAULTS = {a: 1.0 if a.startswith('scale') else 0.0 for a in CHANNELS}
 OPM = 'offsetParentMatrix'
 # Dials of the controls that rig_tail_layout.build_dial doesn't list.

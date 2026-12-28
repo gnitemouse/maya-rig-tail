@@ -52,6 +52,7 @@ THINGS TO WATCH FOR
 Functions:
     run: measure every case and write the results
     compare: print two result files side by side
+    main: the command line, as in USING IT
 '''
 
 import argparse

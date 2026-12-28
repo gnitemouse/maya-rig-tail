@@ -19,8 +19,8 @@ HOW THE WINDOW WORKS
     1. load_current_values fills the fields from rig_tail_constants, and
        save_current_values writes them back, on a build and on close.
     2. Build Rig checks that there is something to build, writes the fields,
-       and calls rig_tail.rig_tail_multiple. It closes the window if the
-       build works.
+       and asks the two questions below. It then calls
+       rig_tail.rig_tail_multiple, and closes the window if the build works.
     3. Force Rebuild does the same with FORCE_REBUILD on. That is set for
        the one click and never saved.
     4. Remove Rig asks first, then calls rig_tail_cleanup.remove_rig.
@@ -56,12 +56,19 @@ THINGS TO WATCH FOR
 
     Get Qt from rig_tail_qt, never from PySide.
 
-    confirm_losses asks before a build deletes work on the controls. What
-    counts as work is decided in rig_tail_keep.losses.
+    Build Rig asks two questions, and Cancel on either changes nothing:
 
-    confirm_unpainted_influences asks before a build adds joints without
-    weights to a painted mesh. Such a rig looks finished, but the mesh
-    doesn't follow the new joints.
+        confirm_unpainted_influences   before a build adds joints without
+                                       weights to a painted mesh. Such a rig
+                                       looks finished, but the mesh doesn't
+                                       follow the new joints.
+        confirm_losses                 before a build deletes work on the
+                                       controls. rig_tail_keep.losses
+                                       decides what counts as work, from the
+                                       settings the fields were written to.
+
+    Build Rig and Remove Rig refuse to run on an older rig_tail or
+    rig_tail_cleanup in the session, and ask for Tail Reload.
 
 Functions:
     show_ui: open the Tail Builder, closing the one that is open
@@ -911,9 +918,10 @@ class RigTailUI(QtWidgets.QDialog):
         '''
         Apply the UI options to rig_tail_constants and build the rig.
 
-        force=True (the Force Rebuild button) tears every included part
-        down and rebuilds it even when its joints are unchanged since the
-        last build; the default keeps unchanged tails as they are.
+        force=True (the Force Rebuild button) makes a full teardown of every
+        included part, even when nothing changed since the last build. The
+        default gives an unchanged part a light rebuild. Both keep what the
+        Keep options say.
         '''
         import rig_tail as rt
 

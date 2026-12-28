@@ -114,6 +114,11 @@ HOW EACH DIRECTION IS SOLVED
         its nearest joint (restFit). That gives the controls their
         orientation, and moves them along with the joints between steps.
 
+        This fit has many unknowns, and measuring the Jacobian costs one
+        trial for each. Each step measures it once and then corrects it
+        after every iteration (update in _levenberg_marquardt). The last
+        step ends with FIT_FROM_FK_POLISH iterations that measure it afresh.
+
     Into FK without Indiv FK (_fit_variable_fk)
 
         Each variable FK control shares its rotation out over the joints
@@ -1595,9 +1600,8 @@ def _levenberg_marquardt(residual, x, steps, iterations=FIT_ITERATIONS, reach=No
 
     With update, the Jacobian is measured once and then corrected after
     each step (Broyden's update), and measured again only when a step
-    fails. Measuring it costs one residual per unknown, so this makes a
-    fit with many unknowns, such as _fit_from_fk's, about three times
-    faster.
+    fails. Measuring it costs one residual per unknown, so this saves most
+    of the residuals of a fit with many unknowns, such as _fit_from_fk's.
     '''
     r = residual(x)
     cost = _dot(r, r)

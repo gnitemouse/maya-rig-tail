@@ -75,8 +75,8 @@ WHAT COUNTS AS DRIVEN
 ADDING TO IT
 
     A new list of nodes: add it to NODE_LISTS, record it in write_manifest,
-    and give RigPart a property. nodes() returns an empty list for a
-    manifest that was written without it.
+    and give RigPart a property. A manifest that was written without it has
+    no such attribute, and nodes() raises on it until the rig is rebuilt.
 
     Raise MANIFEST_VERSION when the layout changes, and say in the comment
     next to it what the version added. A reader refuses a manifest with a
