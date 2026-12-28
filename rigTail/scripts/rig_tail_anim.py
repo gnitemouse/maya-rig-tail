@@ -89,7 +89,6 @@ Functions:
     build_noise: the noise expression
     sync_expressions: write only the expressions that need it
     remove_expressions: delete expressions without the nodes around them
-    drop_per_joint_expressions: delete expressions of an older layout
     sin_span_curve: a curve that returns the sine of its input
     step_curve: a curve that rounds its input
     wrapped_time_expression: time multiplied by speed, within one cycle
@@ -245,24 +244,6 @@ def sync_expressions(specs):
 
     logger.debug(f'{len(stale)} of {len(specs)} expressions rewritten')
     return len(stale)
-
-
-def drop_per_joint_expressions(*patterns):
-    '''
-    Delete FX expressions that an older layout made, one per joint.
-
-    The light teardown keeps the FX network, so nothing else deletes them.
-    They would hold the plugs that the build needs. Patterns must not match
-    a name in use, such as wave's phaseWrap expression, which would then be
-    rebuilt every time.
-
-    Arguments
-        patterns (str): Name patterns for the older expressions
-
-    Return
-        int: nodes deleted
-    '''
-    return remove_expressions(cmds.ls(*patterns, type='expression') or [])
 
 
 ensure_connect = rt_maya.ensure_connect
@@ -545,11 +526,6 @@ def build_wave(rigname, basectrl, joints, loop_time=None, signs=None):
     signs = signs or rt_mirror.NO_MIRROR
     wave_axes = [('X', 'waveX'), ('Y', 'waveY'), ('Z', 'waveZ')]
     span = float(len(joints) - 1)
-
-    # First, so the graph finds free plugs: an older wave expression holds
-    # the same composeMatrix inputs the graph is about to take
-    drop_per_joint_expressions(f'{rigname}_*_wave?_expression',
-                               f'{rigname}_wave_expression')
 
     # resolved_plug: the override condition output with the Main
     # Controller, the base control's attribute otherwise
@@ -923,7 +899,6 @@ def build_noise(rigname, basectrl, joints, loop_time=None, signs=None):
                          f' * $amp{axis} * {_mel_float(fall)};')
             plugs.append(f'{compose_node}.inputRotate{axis}')
 
-    drop_per_joint_expressions(f'{rigname}_*_noise_?_expression')
     if not plugs:
         logger.warning(f'{rigname}: No noise composeMatrix nodes to drive')
         return

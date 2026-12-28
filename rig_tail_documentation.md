@@ -1677,7 +1677,7 @@ such as `GRP`, `CTRL` and `JNT`.
 | For | Functions |
 |---|---|
 | Finding nodes | `existing`, `unique_path`, `leaf`, `is_end_joint`, `is_marked_stray`, `is_geometry`, `get_constraint` |
-| Creating and deleting nodes | `create_node`, `current_node_type`, `create_group`, `get_num_cv`, `sdk`, `swap_shapes`, `remove`, `remove_nodes`, `shared_node_names` |
+| Creating and deleting nodes | `create_node`, `current_node_type`, `create_group`, `get_num_cv`, `sdk`, `swap_shapes`, `remove`, `remove_nodes` |
 | Parenting and placing | `parent_to`, `is_parent`, `match_transform`, `opm`, `reset_opm`, `reset_transforms` |
 | Connections | `ensure_connect`, `break_connection`, `disconnect_all`, `disconnect_nodes`, `curveinfo_consumers` |
 | Attributes and channels | `ensure_attr`, `edit_attribute`, `add_attribute_enum`, `set_attr_value`, `remove_attribute`, `attribute_is_reusable`, `attribute_is_proxy`, `set_channel_flags`, `has_non_default_locked_attributes`, `set_joint_channels`, `finalize_joint_channels` |

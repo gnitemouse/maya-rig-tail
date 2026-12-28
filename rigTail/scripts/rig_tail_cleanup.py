@@ -1186,10 +1186,9 @@ def fk_sdk_structure_is_current(rigname):
     '''
     Whether the scene's FK SDK hierarchy matches what this build makes:
     every FK joint parented directly under its own SDK_JNT group. False
-    when the joints are unwrapped, with no earlier build, or wrapped in an
-    old layout, such as one with a different set of SDK layers from an
-    older version. The joint and control caches can't detect that on their
-    own.
+    when a joint is missing, unwrapped, or under anything else, such as a
+    group someone put in between. The joint and control caches can't
+    detect that on their own.
 
     Arguments
         rigname (str): Name of rig component
@@ -1482,10 +1481,10 @@ def cleanup_connections(rigname, fk, ik):
     set_curveinfo_fk and falloff_rotation write them again in any case, and
     the delete also removes the ones the current settings don't need.
 
-    The SDK hierarchy can only be reused if it has the layout that this
-    version builds (fk_sdk_structure_is_current). An older layout is
-    unwrapped back to a plain chain first. Building over it would wrap
-    joints twice and end in a parenting cycle.
+    The SDK hierarchy can only be reused if every FK joint is still in its
+    own stack (fk_sdk_structure_is_current). Otherwise it is unwrapped back
+    to a plain chain first. Building over it would wrap joints twice and
+    end in a parenting cycle.
 
     Arguments
         rigname (str): Name of rig component

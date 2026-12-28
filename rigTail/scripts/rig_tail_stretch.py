@@ -472,13 +472,6 @@ def create_stretch(rigname, joints, curvelen, stretch_remap, typ):
 
         # The curve's ratio is the whole IK ratio. The dial spreads the
         # controls instead (connect_stretch_to_ik_controls).
-        #
-        # Older rigs have a preserveVolume blend and a user sum here, which
-        # must go. remove_nodes, not cmds.delete: both are between the ratio
-        # node and the clamp, and a delete could spread into them.
-        rt_maya.remove_nodes(
-            [f'{typ}_{rigname}_stretch_preservevol_blendTwoAttr',
-             f'{typ}_{rigname}_stretch_user_plusMinusAverage'])
 
         # (clamp) stretch_ratio
         stretch_ratio = f'{typ}_{rigname}_stretch_ratio'
@@ -494,11 +487,6 @@ def create_stretch(rigname, joints, curvelen, stretch_remap, typ):
         # goal length to react to, and the FK curveInfo cannot supply one:
         # that curve is skinned to the FK joints, so a length driving the
         # stretch would be measuring what the stretch moved.
-
-        # A rebuild can find a doubling node from an older rig here, with
-        # nothing reading it, which would stay in the graph unused.
-        stretch_double = f'{typ}_{rigname}_stretch_double_multiplyDivide'
-        rt_maya.remove_nodes([stretch_double])
 
         # The remap scales the -10..10 dial to -0.5..0.5, and 1 plus that is
         # the same factor IK spreads its controls by (spread_factor_node),
