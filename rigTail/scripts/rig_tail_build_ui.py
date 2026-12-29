@@ -258,12 +258,6 @@ class RigTailUI(QtWidgets.QDialog):
         main_layout.addWidget(display_group)
 
         options_group = self.create_group_box('Build Options')
-        options_layout = QtWidgets.QVBoxLayout()
-        options_layout.setSpacing(8)
-
-        root_layout = QtWidgets.QHBoxLayout()
-        root_label = QtWidgets.QLabel('Root Name:')
-        root_label.setMinimumWidth(100)
         self.txt_root = QtWidgets.QLineEdit()
         self.txt_root.setPlaceholderText('e.g. tail_root_grp')
         self.txt_root.setToolTip(
@@ -275,7 +269,7 @@ class RigTailUI(QtWidgets.QDialog):
                 background-color: #3a3a3a;
                 color: #cccccc;
                 font-size: 11px;
-                border: 1px solid #4A90E2;
+                border: 1px solid #555555;
                 border-radius: 4px;
                 padding: 4px 6px;
             }
@@ -283,14 +277,7 @@ class RigTailUI(QtWidgets.QDialog):
                 border-color: #F5D041;
             }
         ''')
-        root_layout.addWidget(root_label)
-        root_layout.addWidget(self.txt_root)
-        options_layout.addLayout(root_layout)
-        options_layout.addSpacing(8)
 
-        # Build: two rows of two columns.
-        #   Row 1: FK          Indiv FK (requires FK)
-        #   Row 2: IK          Stretchy (requires IK)
         self.chk_fk = QtWidgets.QCheckBox('FK')
         self.chk_ik = QtWidgets.QCheckBox('IK')
         self.chk_indiv_fk = QtWidgets.QCheckBox('Indiv FK')
@@ -303,9 +290,6 @@ class RigTailUI(QtWidgets.QDialog):
         self.chk_ik.setChecked(rt_constants.BUILD_IK)
         self.chk_indiv_fk.setChecked(rt_constants.INDIV_FK)
         self.chk_stretchy.setChecked(True)
-        # First-column boxes share a width so the second column aligns
-        self.chk_fk.setMinimumWidth(52)
-        self.chk_ik.setMinimumWidth(52)
         self.chk_fk.toggled.connect(self.on_build_mode_changed)
         self.chk_ik.toggled.connect(self.on_build_mode_changed)
         self.chk_fk.setToolTip(
@@ -321,33 +305,7 @@ class RigTailUI(QtWidgets.QDialog):
             'Squash and stretch dials for whichever chains are built. IK '
             'also stretches on its own as its controls pull the curve; '
             'variable FK follows the slider only.')
-        self.style_checkbox(self.chk_fk)
-        self.style_checkbox(self.chk_ik)
-        self.style_checkbox(self.chk_indiv_fk, sub=True)
-        self.style_checkbox(self.chk_stretchy, sub=True)
 
-        build_row1 = QtWidgets.QHBoxLayout()
-        build_label = QtWidgets.QLabel('Build:')
-        build_label.setMinimumWidth(100)
-        build_row1.addWidget(build_label)
-        build_row1.addWidget(self.chk_fk)
-        build_row1.addWidget(self.chk_indiv_fk)
-        build_row1.addStretch()
-        options_layout.addLayout(build_row1)
-
-        build_row2 = QtWidgets.QHBoxLayout()
-        build_empty_label = QtWidgets.QLabel('')
-        build_empty_label.setMinimumWidth(100)
-        build_row2.addWidget(build_empty_label)
-        build_row2.addWidget(self.chk_ik)
-        build_row2.addWidget(self.chk_stretchy)
-        build_row2.addStretch()
-        options_layout.addLayout(build_row2)
-        options_layout.addSpacing(8)
-
-        features_layout = QtWidgets.QHBoxLayout()
-        features_label = QtWidgets.QLabel('Features:')
-        features_label.setMinimumWidth(100)
         self.chk_wave = QtWidgets.QCheckBox('Wave')
         self.chk_curl = QtWidgets.QCheckBox('Curl')
         self.chk_noise = QtWidgets.QCheckBox('Noise')
@@ -365,24 +323,7 @@ class RigTailUI(QtWidgets.QDialog):
             'Random jitter on the joints, for organic motion.')
         self.chk_loop.setToolTip(
             'Cycles wave, curl and noise seamlessly over the timeline.')
-        self.style_checkbox(self.chk_wave)
-        self.style_checkbox(self.chk_curl)
-        self.style_checkbox(self.chk_noise)
-        self.style_checkbox(self.chk_loop)
-        features_layout.addWidget(features_label)
-        features_layout.addWidget(self.chk_wave)
-        features_layout.addWidget(self.chk_curl)
-        features_layout.addWidget(self.chk_noise)
-        features_layout.addWidget(self.chk_loop)
-        features_layout.addStretch()
-        options_layout.addLayout(features_layout)
-        options_layout.addSpacing(8)
 
-        # Bind Geometry comes first, so that it is right above the box that
-        # it grays out: Weights, in the Keep row.
-        rig_layout = QtWidgets.QHBoxLayout()
-        rig_label = QtWidgets.QLabel('Rig:')
-        rig_label.setMinimumWidth(100)
         self.chk_bind = QtWidgets.QCheckBox('Bind Geometry')
         self.chk_bind.setToolTip(
             'Bind each mesh named after a rig part to that part\'s BN '
@@ -395,20 +336,10 @@ class RigTailUI(QtWidgets.QDialog):
         self.chk_main.setToolTip(
             'Drive every tail from one ALL TAILS section on the cog, with a '
             'per-tail Inherit to opt out. Needs 2+ rig parts.')
-        rig_layout.addWidget(rig_label)
-        for box in (self.chk_bind, self.chk_main):
-            self.style_checkbox(box)
-            rig_layout.addWidget(box)
-        rig_layout.addStretch()
-        options_layout.addLayout(rig_layout)
-        options_layout.addSpacing(8)
 
         # What a rebuild keeps. Build Rig and Force Rebuild both follow
         # these. Weights only means something while the build binds, so it is
         # grayed out with Bind Geometry off.
-        keep_layout = QtWidgets.QHBoxLayout()
-        keep_label = QtWidgets.QLabel('Keep:')
-        keep_label.setMinimumWidth(100)
         self.chk_keep = QtWidgets.QCheckBox('Weights')
         self.chk_keep.setToolTip(
             'Add rig joints to existing skinClusters at weight 0, so '
@@ -427,13 +358,34 @@ class RigTailUI(QtWidgets.QDialog):
             'Keep the curves and colors of the controls. Control sizes then '
             'only count for new controls. Off builds them again, except the '
             'types ticked Preserve in Edit Constants: Control Size.')
-        keep_layout.addWidget(keep_label)
-        for box in (self.chk_keep, self.chk_keep_constraints,
-                    self.chk_keep_keys, self.chk_keep_shapes):
-            self.style_checkbox(box)
-            keep_layout.addWidget(box)
-        keep_layout.addStretch()
-        options_layout.addLayout(keep_layout)
+
+        # One grid for every row, so that the boxes line up in columns.
+        # Bind Geometry comes first in its row, so that it is right above
+        # the box that it grays out, Weights.
+        options_layout = QtWidgets.QGridLayout()
+        options_layout.setHorizontalSpacing(8)
+        options_layout.setVerticalSpacing(14)
+        options_layout.setColumnMinimumWidth(0, 80)
+        options_layout.addWidget(QtWidgets.QLabel('Root Name:'), 0, 0)
+        options_layout.addWidget(self.txt_root, 0, 1, 1, 4)
+        rows = (
+            ('Build:', (self.chk_fk, self.chk_indiv_fk, self.chk_ik,
+                        self.chk_stretchy)),
+            ('Features:', (self.chk_wave, self.chk_curl, self.chk_noise,
+                           self.chk_loop)),
+            ('Rig:', (self.chk_bind, self.chk_main)),
+            ('Keep:', (self.chk_keep, self.chk_keep_constraints,
+                       self.chk_keep_keys, self.chk_keep_shapes)),
+        )
+        for row, (label, boxes) in enumerate(rows, 1):
+            options_layout.addWidget(QtWidgets.QLabel(label), row, 0)
+            for column, box in enumerate(boxes, 1):
+                self.style_checkbox(box)
+                # The label of All Tails is too long for one column
+                span = 2 if box is self.chk_main else 1
+                options_layout.addWidget(box, row, column, 1, span)
+        for column in range(1, 5):
+            options_layout.setColumnStretch(column, 1)
 
         options_group.setLayout(options_layout)
         main_layout.addWidget(options_group)
@@ -625,33 +577,20 @@ class RigTailUI(QtWidgets.QDialog):
             ''')
         button.setMinimumHeight(32)
 
-    def style_checkbox(self, checkbox, sub=False):
-        '''
-        Style a build option checkbox. sub=True gives a secondary option
-        (Indiv FK, Stretchy) lighter gray text, so it looks like a
-        sub-option of the one above it. The disabled color is set too,
-        otherwise the stylesheet text color would override Qt's dimming
-        and a disabled sub-option would look enabled.
-        '''
-        style = '''
+    def style_checkbox(self, checkbox):
+        '''Style a build option checkbox. Gray text means that it's disabled.'''
+        checkbox.setStyleSheet('''
             QCheckBox {
                 spacing: 6px;
+            }
+            QCheckBox:disabled {
+                color: #6a6a6a;
             }
             QCheckBox::indicator {
                 width: 18px;
                 height: 18px;
             }
-        '''
-        if sub:
-            style += '''
-            QCheckBox {
-                color: #999999;
-            }
-            QCheckBox:disabled {
-                color: #5a5a5a;
-            }
-            '''
-        checkbox.setStyleSheet(style)
+        ''')
 
     def load_current_values(self):
         '''Refresh UI fields and checkboxes from rig_tail_constants.'''
