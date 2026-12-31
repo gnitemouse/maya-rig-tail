@@ -54,6 +54,9 @@ import rig_tail_joint as rt_joint
 import rig_tail_chain_build as rt_chain
 import rig_tail_chain_spacing as rt_chain_spacing
 
+# show_ui and rig_tail.reopen_windows find the open window by this name
+WINDOW_NAME = 'rigTailChainBuilder'
+
 
 class JointChainBuilderUI(QtWidgets.QDialog):
     '''Joint Chain Builder window: create and re-space joint chains.'''
@@ -96,6 +99,7 @@ class JointChainBuilderUI(QtWidgets.QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setObjectName(WINDOW_NAME)
         self.setWindowTitle('Joint Chain Builder')
         self.setMinimumWidth(520)
         # Last value the artist typed for each parametric mode, so a trip
@@ -993,11 +997,11 @@ def get_maya_window():
 def show_ui():
     '''Show the Joint Chain Builder window, closing any previous instance.'''
     global joint_chain_builder_window
-    try:
-        joint_chain_builder_window.close()
-        joint_chain_builder_window.deleteLater()
-    except Exception:
-        pass
+    # By object name, for the reason given in rig_tail_build_ui.show_ui
+    for old in QtWidgets.QApplication.topLevelWidgets():
+        if old.objectName() == WINDOW_NAME:
+            old.close()
+            old.deleteLater()
     parent = get_maya_window()
     joint_chain_builder_window = JointChainBuilderUI(parent=parent)
     joint_chain_builder_window.show()

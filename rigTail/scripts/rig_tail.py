@@ -86,6 +86,7 @@ Functions:
     rig_tail_single: build one rig part
     main: open the Tail Builder window
     main_setup: open the Tail Setup window
+    reopen_windows: open the open Rig Tail windows again
     setup_tails: run Tail Setup, from rig_tail_setup
     build_rig_tail: the build phase, for every included part
     rig_tail_fk: the FK curve, controls and joints of one part
@@ -138,6 +139,15 @@ import rig_tail_restpose as rt_rest
 #     import importlib; importlib.reload(rt_constants)
 
 logger = logger_setup(__name__)
+
+# The object name of each window, and the module that shows it. A module that
+# only some installs have is imported only if its window is open.
+WINDOWS = {
+    'rigTailChainBuilder': 'rig_tail_chain_build_ui',
+    'rigTailSetup': 'rig_tail_setup_ui',
+    'rigTailBuilder': 'rig_tail_build_ui',
+    'rigTailPicker': 'rig_tail_picker',
+}
 
 
 # BUILD ================================================================
@@ -565,3 +575,20 @@ def main_setup():
     import rig_tail_setup_ui as rt_setup_ui
     importlib.reload(rt_setup_ui)
     return rt_setup_ui.show_ui()
+
+def reopen_windows():
+    '''
+    Close the Rig Tail windows that are open, and open them again where they
+    were. Tail Reload calls it, because a window left open would go on
+    running the old code and settings.
+    '''
+    import importlib
+    from rig_tail_qt import QtWidgets
+    # By object name: the open windows come from modules that Tail Reload has
+    # already dropped
+    places = {widget.objectName(): widget.pos()
+              for widget in QtWidgets.QApplication.topLevelWidgets()
+              if widget.objectName() in WINDOWS and widget.isVisible()}
+    for name, place in places.items():
+        # show_ui closes the old window
+        importlib.import_module(WINDOWS[name]).show_ui().move(place)

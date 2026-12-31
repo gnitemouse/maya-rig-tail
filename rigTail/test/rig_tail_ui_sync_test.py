@@ -34,6 +34,7 @@ Functions:
     test_ik_only_load: an IK-only config loads into a window set to FK only
     test_relaunch: opening a window again closes the open one
     test_hidden_relaunch: a window closed earlier doesn't write old fields
+    test_tail_reload: Tail Reload opens the open windows again, and no others
     test_keep_row: the Keep boxes fill, save and gray out as they should
     test_confirm_losses: a build asks before it deletes work, and Cancel
         leaves the scene alone
@@ -475,6 +476,81 @@ def test_hidden_relaunch(verbose=True):
     return t.result()
 
 
+def test_tail_reload(verbose=True):
+    '''
+    Runs the command that install.py puts on the TailReload button. Every
+    open window is replaced by one from the new modules, in the same place,
+    and a window that isn't open stays closed.
+    '''
+    t = _Checks('TAIL RELOAD')
+    import importlib
+    import maya.OpenMayaUI as omui
+    from rig_tail_qt import QtWidgets, QtCore, QT_BINDING
+    shiboken = importlib.import_module(
+        'shiboken6' if QT_BINDING == 'PySide6' else 'shiboken2')
+    import rig_tail as rt
+
+    test_dir = os.path.dirname(os.path.abspath(__file__))
+    repo = os.path.dirname(os.path.dirname(test_dir))
+    tool_dir = os.path.join(repo, 'rigTail', 'scripts')
+
+    def ours():
+        return {name: mod for name, mod in sys.modules.items()
+                if name.startswith(('rig_tail', 'logger_config'))}
+
+    def shown():
+        return [w for w in QtWidgets.QApplication.topLevelWidgets()
+                if w.objectName() in rt.WINDOWS and w.isVisible()]
+
+    # The command drops this module and the settings too, so the modules and
+    # the path are put back after it
+    modules, path = ours(), list(sys.path)
+    main_window = QtWidgets.QWidget()
+    real = omui.MQtUtil.mainWindow
+    omui.MQtUtil.mainWindow = staticmethod(
+        lambda: shiboken.getCppPointer(main_window)[0])
+    sys.path.insert(0, repo)
+    try:
+        install = importlib.import_module('install')
+        command = install._shelf_command(
+            install._reload_command(dict.fromkeys(install.COMPONENTS, True),
+                                    tests=True), tool_dir, test_dir)
+        for names in (list(rt.WINDOWS), ['rigTailBuilder'], []):
+            label = ', '.join(names) or 'no window'
+            old = {}
+            for i, name in enumerate(names):
+                old[name] = importlib.import_module(rt.WINDOWS[name]).show_ui()
+                old[name].move(40 + 30 * i, 50 + 20 * i)
+            places = {name: w.pos() for name, w in old.items()}
+            exec(command, {})
+            new = {w.objectName(): w for w in shown()}
+            t.check(f'{label}: the same windows are open',
+                    sorted(w.objectName() for w in shown()) == sorted(names),
+                    str(sorted(new)))
+            t.check(f'{label}: the old ones are closed',
+                    not any(w.isVisible() for w in old.values()))
+            t.check(f'{label}: they run the new code', all(
+                type(w) is getattr(sys.modules[rt.WINDOWS[name]],
+                                   type(w).__name__)
+                and type(w) is not type(old[name]) for name, w in new.items()))
+            t.check(f'{label}: they are where they were',
+                    all(w.pos() == places[name] for name, w in new.items()))
+            for w in new.values():
+                w.close()
+                w.deleteLater()
+            QtWidgets.QApplication.sendPostedEvents(
+                None, QtCore.QEvent.DeferredDelete)
+    finally:
+        omui.MQtUtil.mainWindow = real
+        for name in ours():
+            del sys.modules[name]
+        sys.modules.update(modules)
+        sys.modules.pop('install', None)
+        sys.path[:] = path
+        main_window.deleteLater()
+    return t.result()
+
+
 def test_keep_row(verbose=True):
     '''The Keep boxes show the settings, and save and load them.'''
     t = _Checks('KEEP ROW')
@@ -626,6 +702,7 @@ def run_all(verbose=True, force=False):
         test_ik_only_load,
         test_relaunch,
         test_hidden_relaunch,
+        test_tail_reload,
         test_keep_row,
         test_confirm_losses,
         test_question_order)]

@@ -230,11 +230,10 @@ import rig_tail_picker as rt_picker
 rt_picker.show_ui()
 '''
 
-# Reload: loads or reloads the modules and runs commands rather than
-# opening a window. It imports every module again from disk, and binds
-# their aliases for use in the Script Editor. Commented lines list the
-# whole workflow, setup, build and test, so the user can uncomment the
-# call they want.
+# Reload: imports every module again from disk, opens the open windows
+# again on the new code, and binds the module aliases for use in the Script
+# Editor. Commented lines list the whole workflow, setup, build and test, so
+# the user can uncomment the call they want.
 #
 # Assembled per install by _reload_command(), because a selective install
 # can leave the Chain or Setup modules off disk: importing them
@@ -292,6 +291,13 @@ RELOAD_IMPORT_CHAIN = '''import rig_tail_chain_build as rt_chain
 import rig_tail_chain_spacing as rt_chain_spacing
 '''
 RELOAD_IMPORT_PICKER = 'import rig_tail_picker as rt_picker\n'
+
+# After the imports. The work is in rig_tail, so that a change to it doesn't
+# need a new shelf button.
+RELOAD_REOPEN = '''
+# Open the Rig Tail windows that are open again, on the new code
+rt.reopen_windows()
+'''
 
 RELOAD_PHASE_CHAIN = '''
 # --- CHAIN phase (optional; run BEFORE Setup, on raw BN skeleton) ---
@@ -385,6 +391,7 @@ def _reload_command(selection, tests=False):
         parts.append(RELOAD_IMPORT_TESTS)
         parts += [COMPONENT_TESTS[key] for key in (SETUP, CHAIN, PICKER)
                   if selection.get(key)]
+    parts.append(RELOAD_REOPEN)
 
     if chain:
         parts.append(RELOAD_PHASE_CHAIN)
@@ -568,8 +575,8 @@ def _choose_destination(src_dir, modules_dir):
             label="- 'Tail Builder' builds the rig, and is always installed.",
             align='left')
         cmds.text(
-            label="- 'Tail Reload' reloads all modules and binds them in the "
-                  'Script Editor.',
+            label="- 'Tail Reload' reloads all modules and the open windows, "
+                  'and binds the modules in the Script Editor.',
             align='left')
         cmds.text(
             label="- 'Tail Picker' is the animator's window for a built tail.",
@@ -777,7 +784,8 @@ def _add_shelf_buttons(icons_dir, tool_dir, selection, test_dir=None):
         SETUP: 'Tail Setup UI (orient and mirror the skeleton)',
         BUILD: 'Tail Builder UI (build the rig)',
         PICKER: 'Tail Picker UI (select, pose, match and switch spaces)',
-        RELOAD: 'Reload every module and bind them in the Script Editor',
+        RELOAD: 'Reload every module and open window, and bind the modules '
+                'in the Script Editor',
     }
 
     labels = []

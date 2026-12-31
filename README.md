@@ -144,10 +144,11 @@ documentation.
 
 ## Tail Reload
 
-Tail Reload (Reload) loads the tools again without a window. Use it after you
-install an update or edit `rig_tail_constants.py` while Maya is open.
+Tail Reload (Reload) loads the tools again. Use it after you install an update
+or edit `rig_tail_constants.py` while Maya is open.
 
-Click the **TailReload** shelf button. The settings go back to the default
+Click the **TailReload** shelf button. The Rig Tail windows that are open close
+and open again with the new code. The settings go back to the default
 config file, so load another config again if you were using one. After an edit
 to any other file, opening a tool from the shelf is enough.
 

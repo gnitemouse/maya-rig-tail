@@ -280,6 +280,7 @@ The build options, `RIGPARTS` and `ROOT` (**Root Name**) are described under
 | `rig_tail_single(root=None, fk=True, ik=True, start_jnt=None, end_jnt=None)` | Builds one tail and leaves the others alone. `root` is its rig part name. On a rig without other tails, the rig takes that name too |
 | `rig_tail_selected(root=None, fk=True, ik=True)` | Builds the tails whose first joints are selected, and every other included tail |
 | `main()` | Opens the window |
+| `reopen_windows()` | Closes the open Rig Tail windows and opens them again. **TailReload** calls it |
 
 `rig_tail_single` and `rig_tail_selected` also build a tail that is excluded.
 They include it again.
@@ -354,14 +355,19 @@ session.
 |---|---|
 | Shelf | **TailReload** |
 
-It opens no window. Its shelf command also has commented examples of the
-chain, setup, build and test calls, to copy into the Script Editor.
+The Rig Tail windows that are open close, and open again in the same place with
+the new code. If none is open, no window opens. The shelf command also has
+commented examples of the chain, setup, build and test calls, to copy into the
+Script Editor.
 
 **Limits**
 
 - The settings go back to the default config file, or to the values in
   `rig_tail_constants.py` if there is none. A config that you loaded from
   another file has to be loaded again.
+- Changes in an open window that you haven't saved with **Save Config** are
+  lost. What you typed or picked in Joint Chain Builder and Tail Picker is
+  cleared.
 
 The other shelf buttons load the modules again too, except
 `rig_tail_constants`, so your settings stay. See
@@ -1595,7 +1601,7 @@ The Setup phase of a build isn't Tail Setup, which never runs during a build.
 | Button | Loads again | Keeps |
 |---|---|---|
 | **ChainBuild**, **TailSetup**, **TailBuild**, **TailPicker** | Every `rig_tail*` module except `rig_tail_constants` | The settings, the rig parts list and what the session remembers |
-| **TailReload** | Every `rig_tail*` module and `logger_config` | Nothing |
+| **TailReload** | Every `rig_tail*` module and `logger_config`. Opens the open windows again | Nothing |
 
 An edit to a module therefore takes effect the next time you open a tool. An
 edit to `rig_tail_constants.py` needs **TailReload**.
