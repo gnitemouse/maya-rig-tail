@@ -240,15 +240,15 @@ rig the undo can take a while.
 
 **Build options**
 
-| Option | What it builds |
-|---|---|
-| **FK** | The FK mode. See [Variable FK](#variable-fk) |
-| **Indiv FK** | An extra FK control on every joint. See [Indiv FK](#indiv-fk) |
-| **IK** | The SplineIK, IK and Float modes. See [Modes](#modes) |
-| **Stretchy** | The stretch, squash and thickness dials. See [Stretch and squash](#stretch-and-squash) |
-| **Bind Geometry** | The skinCluster on each tail's mesh. See [Geometry binding](#geometry-binding) |
-| **All Tails (Attrs on Cog)** | One set of dials for all tails. See [Main Controller](#main-controller) |
-| **Wave**, **Curl**, **Noise**, **Loop** | The dials of that effect. See [Animation effects](#animation-effects) |
+| Row | Option | What it builds |
+|---|---|---|
+| **Build** | **FK** | The FK mode. See [Variable FK](#variable-fk) |
+| **Build** | **Indiv FK** | An extra FK control on every joint. See [Indiv FK](#indiv-fk) |
+| **Build** | **IK** | The SplineIK, IK and Float modes. See [Modes](#modes) |
+| **Build** | **Stretchy** | The stretch, squash and thickness dials. See [Stretch and squash](#stretch-and-squash) |
+| **Rig** | **Bind Geometry** | The skinCluster on each tail's mesh. See [Geometry binding](#geometry-binding) |
+| **Rig** | **All Tails (Attrs on Cog)** | One set of dials for all tails. See [Main Controller](#main-controller) |
+| **Features** | **Wave**, **Curl**, **Noise**, **Loop** | The dials of that effect. See [Animation effects](#animation-effects) |
 
 FK or IK has to stay ticked.
 
