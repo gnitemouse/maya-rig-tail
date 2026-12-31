@@ -2,1280 +2,1920 @@
 
 Author: Daisy Jane @gnitemouse
 
-Reference for the Rig Tail toolkit: what it builds, how a build runs, and
-which constants and functions control each stage. The README covers
-installation and day-to-day use.
-
----
-
-## Overview
-
-Rig Tail turns a BN joint chain into a spline-driven tail rig with IK/FK
-switching. It ships as four shelf buttons over one shared core:
-
-```
-[Chain Builder]  ->  [Tail Setup]  ->  [Tail Build]
- joint positions      orient / mirror   the rig
-   (optional)           (optional)
-```
-
-1. **Tail Build** (`rig_tail` and the build modules) tears down any previous
-   rig, then creates joints, curves, controls and node networks, and binds
-   the geometry. This is the tool proper.
-2. **Tail Setup** (`rig_tail_setup`, `rig_tail_setup_ui`) orients, mirrors
-   and rolls the raw skeleton so tails move coherently.
-3. **Joint Chain Build** (`rig_tail_chain_*`) creates BN chains and re-spaces
-   existing ones at any joint count.
-4. **Tail Reload** re-imports the package.
-
-The handover between the three tools is the BN chain. Chain Build writes
-positions, Setup writes orientations, and Build reads both. None of them
-stores state in the scene for the next one, which is what lets each be
-re-run, skipped or left uninstalled.
-
-The generated hierarchy is listed in the README under
-[Rig Hierarchy](README.md#rig-hierarchy).
-
----
-
-## Architecture
-
-### Design principles
-
-Five decisions shape everything below.
-
-**Pure matrix drive.** BN joints are driven entirely through
-`offsetParentMatrix`: a `blendMatrix` between the FK and IK drivers, fed
-through `multMatrix` and `composeMatrix` by `rig_tail_matrix`. There are no
-constraints and no Euler decomposition, and joint translate, rotate and scale
-stay zeroed. Because FK and IK are blended as matrices, mode switching needs
-no separate switching network.
-
-**Rebuild-safe by name.** Every node is looked up by its templated name and
-reused rather than recreated. `rig_tail_cache` compares the current joints
-against the cached ones and decides, per rig part, whether a rebuild needs a
-full teardown or only re-wiring. Painted weights and hand-edited control
-shapes survive.
-
-**A stored rest anchor.** The IK curve is built from a rest pose held by
-`rig_tail_restpose` rather than from live joint positions, so repeated
-rebuilds reproduce the same rig instead of compounding curve smoothing.
-
-**Stock nodes only.** The whole system is built from nodes that ship with
-Maya and wired with `maya.cmds`. The module installs by copying scripts, a
-scene opens anywhere Maya does, and every intermediate value stays an
-inspectable plug that can be debugged in the Node Editor. The cost is node
-count, which scales with controls times joints, so the weighting network is
-kept deliberately lean.
-
-**One-way containment.** Joint Chain Build imports from the core, and no core
-module imports it. `rig_tail_chain_test.test_containment` enforces this,
-which is what makes the sub-tool removable.
-
-### Module map
-
-Tail Build:
-
-| Module | Alias | Role |
-|--------|-------|------|
-| `rig_tail` | `rt` | Entry points and build orchestration |
-| `rig_tail_build_ui` | `rt_build_ui` | Tail Builder window |
-| `rig_tail_cleanup` | `rt_cleanup` | Teardown and build-structure setup |
-| `rig_tail_control` | `rt_control` | Control curves, colors, shapes |
-| `rig_tail_curve` | `rt_curve` | Curves, spline handles, clusters |
-| `rig_tail_fk` | `rt_fk` | Variable FK with SDK groups |
-| `rig_tail_stretch` | `rt_stretch` | Stretch and squash |
-| `rig_tail_connect` | `rt_connect` | Switching, attributes, final wiring |
-| `rig_tail_anim` | `rt_anim` | Curl, wave, noise and loop FX |
-| `rig_tail_ctrlall` | `rt_ctrlall` | Main Controller dashboard |
-| `rig_tail_build_test` | `rt_build_test` | Diagnostics for a built rig |
-| `rig_tail_meta_test` | `rt_meta_test` | Tests for the rig manifest |
-| `rig_tail_test_fixture` | `rt_fixture` | Synthetic chains and a fresh build for tests |
-
-Tail Setup:
-
-| Module | Alias | Role |
-|--------|-------|------|
-| `rig_tail_setup` | `rt_setup` | Orient, mirror and roll the BN skeleton |
-| `rig_tail_setup_ui` | `rt_setup_ui` | Tail Setup window |
-| `rig_tail_setup_test` | `rt_setup_test` | Tests for the Setup phase |
-
-Joint Chain Build, a removable sub-tool:
-
-| Module | Alias | Role |
-|--------|-------|------|
-| `rig_tail_chain_spacing` | `rt_chain_spacing` | Spacing math; imports nothing from Maya |
-| `rig_tail_chain_build` | `rt_chain` | Maya layer: detect, guard, create, write |
-| `rig_tail_chain_build_ui` | `rt_chain_ui` | Joint Chain Builder window |
-| `rig_tail_chain_test` | `rt_chain_test` | Tests; the math half runs outside Maya |
-
-Shared:
-
-| Module | Alias | Role |
-|--------|-------|------|
-| `rig_tail_constants` | `rt_constants` | Constants, settings, caches |
-| `rig_tail_naming` | `rt_naming` | Naming templates and name parsing |
-| `rig_tail_maya` | `rt_maya` | Scene operations, node creation, binding |
-| `rig_tail_joint` | `rt_joint` | Joint chain utilities |
-| `rig_tail_math` | `rt_math` | Vector, matrix and B-spline math |
-| `rig_tail_matrix` | `rt_matrix` | Matrix offset network builder |
-| `rig_tail_mirror` | `rt_mirror` | L/R mirror signs for controls and FX |
-| `rig_tail_cache` | `rt_cache` | Joint and control caching |
-| `rig_tail_restpose` | `rt_rest` | Rest pose the IK curve is built from |
-| `rig_tail_meta` | `rt_meta` | Rig manifest: find a built tail and its parts |
-| `rig_tail_qt` | `rt_qt` | Qt binding: PySide6 or PySide2 |
-| `logger_config` | (none) | Shared logging setup |
-
-Every module imports its dependencies as `import rig_tail_x as rt_x`, using
-the same alias the `TailReload` button binds.
-
-### Module loading
-
-`install.py` bakes the chosen install's `scripts/` folder into every shelf
-button as `TOOL_DIR` and puts it at the front of `sys.path`, so a button runs
-the install it was made from even when another copy is registered as a Maya
-module. The same path goes into `rigTail.mod` under
-`~/Documents/maya/modules/`, which is what makes a bare `import rig_tail`
-resolve in the Script Editor.
-
-Every button drops modules from `sys.modules` and imports again. What differs
-is how much it drops.
-
-- **`ChainBuild`, `TailSetup` and `TailBuild`** drop every `rig_tail*` module
-  except `rig_tail_constants`. The purge is whole rather than per-tool
-  because each tool sits on the shared core, and dropping only a tool's own
-  modules would leave that core at whatever version it was first imported at.
-  `rig_tail_constants` is held back because it carries the session's roster
-  and settings, so unsaved RIGPARTS edits, the loaded config path and the
-  joint and rest caches survive a relaunch.
-- **`TailReload`** drops every `rig_tail*` module and `logger_config`, then
-  re-imports the lot under the `rt_*` aliases and leaves a commented workflow
-  in the Script Editor.
-
-An edit anywhere in the package is therefore picked up by launching the tool
-itself. `rig_tail_constants` is the exception, and `TailReload` is the button
-that re-imports it. Nothing patches that module at import time: every module
-reads the names it needs directly, so adding or renaming a constant means
-clicking `TailReload`.
-
----
-
-## Tail Build
-
-`rig_tail.build_rig_tail` runs one pipeline per rig part. Each stage below
-names the module that owns it and the constants that steer it.
-
-### 1. Teardown decision
-
-`rig_tail_cleanup` and `rig_tail_cache`. The joint cache compares the current
-BN chain against the cached one. An unchanged chain takes the light path,
-where nodes are found by name and re-wired, while a changed joint count or
-position triggers a full teardown of that part. **Force Rebuild** skips the
-comparison and tears down unconditionally. It is a per-click action and is
-never saved to a config.
-
-Nodes are found by name because the build creates them through
-`rt_maya.create_node`, which does nothing when the name is taken. Earlier
-builds got that behavior from `createNode(shared=True)`, which also marks
-the node shared, and Maya loads shared nodes from a referenced file into the
-root namespace, so the second reference of such a rig wired its joints into
-the first one's network. The flag cannot be cleared and both teardown paths
-reuse nodes, so `remove_shared_nodes` deletes any a part still carries before
-the caches are checked, and that part is rebuilt in full.
-
-`rig_tail_cache.active_parts()` returns the included parts in `RIGPARTS`
-order, and every phase iterates that rather than `RIGPARTS` itself.
-
-### 2. Joints and the rest anchor
-
-`rig_tail_joint` detects or rebuilds the BN, FK and IK chains, and
-`rig_tail_restpose.capture_rest_pose` runs once at build start.
-
-The rest pose exists because the IK curve is built from joint positions, and
-a curve fitted to joints that a previous build already smoothed drifts
-further with every rebuild. Capturing once and building from the capture
-makes repeated rebuilds reproduce the same rig. The store has a second
-reader: `rig_tail_cleanup.capture_bn_poses` reads the stored rest first and
-falls back to live positions, so it is also what Remove Rig and every rebuild
-restore the BN skeleton to. Clearing it while a rig is posed and then
-rebuilding would anchor the setup to that pose, so every caller that clears
-scopes the clear to what that caller itself moved.
-
-### 3. Curves and clusters
-
-`rig_tail_curve`. The FK curve follows the joints exactly. The IK side is a
-pair: a **driver** curve carrying one CV per cluster plus two up-vector CVs,
-and a **solver** curve with one CV per joint, which is what the ikHandle
-reads. Clusters are IK only, since nothing deforms the FK curve, whose only
-job is to give the variable-FK controls positions to read.
-
-The driver curve is deliberately low-resolution, because one CV per control
-is what gives each control a single CV to move. It therefore drives the
-solver curve as an offset from rest rather than as an absolute position:
-
-```
-solver_cv[i] = driver_sample(t_i) + (rest_cv[i] - driver_rest(t_i))
-```
-
-The bracketed term is a build-time constant: how far the low-CV driver curve
-falls short at that CV. At rest the two cancel, so the solver curve puts the
-joints where they belong and its length matches the chain's. Driving absolute
-positions instead flattens the tail's base and shortens the curve below the
-chain length.
-
-`rest_cv` is not the joint positions. A degree-3 curve does not pass through
-its own CVs, so aiming there leaves the spline settling the joints off it.
-`solver_curve_cvs` solves for the CVs that place the joints correctly by
-fixed-point iteration on the condition that matters. That condition is not
-that the curve passes through the joints, but that the joints, placed by
-their own bone lengths, land on the joints, since the ikSpline places by
-arclength:
-
-```
-P = joints
-repeat:  P += joints - place_by_arclength(curve(P))
-```
-
-Four passes is enough, needs no extra nodes, and only changes what the
-constant above aims at. The constant is held in the base control's local
-space and multiplied back out through `basectrl.worldMatrix`, so it turns,
-scales and travels with the rig.
-
-Because sampling a B-spline at a parameter is a weighted sum of its CVs whose
-weights total 1, this reduces to `rest[i] + Σⱼ wᵢⱼ × (control j's
-translation)`, which is linear blend skinning for translating influences.
-
-### 4. Controls
-
-`rig_tail_control` builds the root/cog/base hierarchy, the sliding
-variable-FK set, and the IK sets (ik, float, spline, up-vector). Controls are
-found and reused by name on rebuild. Colors are written on the shape nodes so
-a rebuild updates them, and `PRESERVE_CTRL` keeps hand-edited shapes, keyed
-per control type.
-
-The SplineIK set is fixed at five controls on fixed tail fractions whatever
-`NUM_CTRL_IK` is, and `spline_control_index` maps the clusters onto them.
-
-The up-vector pair takes its position from its cluster handle and its
-orientation from `orient_control_aims`, the same frame every other IK control
-row gets: +Y down the row, +Z rolled to `spline_up_vector`. A cluster handle
-carries no rotation, so matching it for both would leave these world-aligned
-on every tail. The pair brackets the chain (base before the first joint, end
-past the last) so their shapes offset along the row in local ±Y, signed by
-the same `flip_aim` factor the row is aimed with, which keeps both pointing
-away from the tail on a mirrored side. The cluster is constrained to the
-control with `maintainOffset`, so the handle the twist solver reads keeps its
-world-aligned rest and the twist at rest is unchanged.
-
-### 5. Variable FK
-
-`rig_tail_fk`. N sliding controls whose rotation is distributed to the joints
-by position and falloff, after Jeff Brodsky's elephant-trunk rig. Each joint
-carries a stack of SDK groups, one per control, receiving the weighted
-rotation. A control's Position attribute moves it along the FK curve, and
-Falloff widens or narrows the joints it affects.
-
-```
-weight = max(0, 1 - |joint_pos - ctrl_pos| / falloff)
-joint_rotation = rotation * weight / num_joints
-```
-
-A symmetric linear tent: full strength under the control, fading to zero at
-the edge of the falloff. Dividing by `num_joints` means widening the falloff
-spreads the same total bend further rather than adding more of it. A control
-also carries the rotation of every control before it, so the chain reads as
-FK.
-
-Four nodes per joint per control draw that curve: a `plusMinusAverage` for
-`joint_pos - ctrl_pos`, a `multiplyDivide` scaling it by falloff, a
-`remapValue` holding the tent, whose `outputMax` carries the `1/num_joints`
-normalisation, and a `multiplyDivide` applying the result to the accumulated
-rotation. The ramp clamps out-of-range input to zero, so no condition nodes
-are needed.
-
-**Two metrics meet here and must not be confused.**
-
-- `position` (0 to 10, base to tip) is animator-facing: a fraction of **tail
-  length**, so 5 is halfway down the tail.
-- `joint_pos` (0 to 1, base to tip) is what the network compares against: a
-  normalised **Greville abscissa**, a fraction of the curve's *parameter*
-  range, which is what a `pointOnCurveInfo` needs to land on a given
-  joint.
-
-A `remapValue` per control converts the first into the second. Both
-`set_curveinfo_fk`, which draws the control, and `falloff_rotation`, which
-rotates the joints, read that same output through `control_position_plug`,
-which is what keeps a control drawn on the joints it moves. `falloff` stays
-in `joint_pos` units, since a width cannot go through a point-wise remap and
-joint units are what make `num_joints` consistent.
-
-`connect_twist_roll` builds the FK-side equivalent of the three basectrl
-dials that drive the IK spline handle, so twist, roll and offset work in
-either mode. FK offset is an approximation, since the IK handle re-samples
-joints along the curve and a chain shaped by rotations has no exact analog,
-and `offset_unit_scale` converts between the two so the same dial value reads
-the same in both modes.
-
-### 6. Stretch and squash
-
-`rig_tail_stretch`. One stretch ratio, current curve length over cached rest
-length, drives Length, which spreads joints along the tail, and Thickness,
-which scales BN scaleY/Z by `ratio^-0.5`, blended by `preserveVolume` and
-trimmed by `squash`.
-
-Global scale travels the same two channels. The skeleton groups sit outside
-the control hierarchy and are never scaled, so scaling `root_ctrl` (or any
-control above the base) by g makes the bones g times longer by translate and
-the joints g times thicker by scaleY/Z. The ratio stays pure stretch: IK
-divides the curve length by its rest length times g, because the curve grows
-with the controls, and both modes multiply g back in for length. A global
-scale therefore never reaches the 0.1–2.0 stretch clamp, and IK and FK agree
-at any scale. `global_scale_plug` reads g off the part's scale group, which
-is scaleConstrained to the base control. The work is split across the
-build: `build_stretch` creates the nodes early, and
-`connect_stretch_to_joints` wires the basectrl sliders once they exist. The
-parent's squash would shear OPM children, so `rig_tail_matrix` cancels it
-with a `squashInv` term.
-
-The `stretch` dial takes a different route per mode. FK adds it onto the
-ratio directly. The IK ratio is reactive only, so the dial spreads the
-controls instead through `connect_stretch_to_ik_controls`: spreading them
-grows the driver curve, and the reactive ratio follows the curve on its own.
-That keeps the controls sitting on the tail, and it keeps the network
-acyclic, because the controls are upstream of the curve that feeds the ratio,
-so a control may read the dial and its baked rest but never the curve, its
-length or the joints.
-
-All three IK modes share one ratio and one spread factor because they share
-one spline, and every set spreads about its own first control. What differs
-is how each hierarchy carries the factor, which is decided by a group's
-**parent** rather than by its place in the row:
-
-- **Nested** (`spread_nested`): the group hangs off another control of its
-  set, so its translate is the segment to that control, and scaling every
-  segment lets the DAG accumulate the spread. Covers the whole IK row and
-  SplineIK's `bot_sml`, `top` and `top_sml`.
-- **Flat** (`spread_flat`, `rest₁ + (restᵢ − rest₁) × factor`): the group
-  hangs off the base control, so its translate is already a whole offset and
-  scaling it whole would centre the set on the base's origin instead of on
-  its anchor. Covers all of Float, whose groups are siblings, and SplineIK's
-  `mid_rot`, a sibling of `bot`.
-
-SplineIK's `bot` is its anchor. Its `mid` sits out of the spread entirely: it
-is parentConstrained to `bot` and `top`, and those weights carry it
-(`weight_mid_to_its_place`). All three sets spread at once with no mode
-gating, since only the active mode's controls drive the clusters.
-
-### 7. Connection and switching
-
-`rig_tail_connect` is the final wiring phase. It parents the systems into the
-hierarchy, creates the switch and channel-box attributes (the per-tail IKFK
-switch on the cog, and stretch, twist and FX attributes on the basectrl
-proxied onto every control), wires the IKFK mode SDKs that fade constraint
-weights and visibility, and hands off to `rig_tail_matrix`, `rig_tail_anim`
-and `rig_tail_stretch` before binding geometry.
-
-`IKFK_MODES_ALL` is positional: SplineIK, IK, Float, FK.
-
-On a rig with two or more parts and `MAIN_CONTROLLER` on, `rig_tail_ctrlall`
-adds a dashboard to the cog: an ALL section holding one `all_*` copy of each
-routed attribute, and an OVERRIDE section holding a per-tail flag choosing
-ALL against the tail's own values. The flag reads `Cog` or `Basectrl`, naming
-which control wins rather than reporting a state, since both sit in the same
-channel box.
-
-**Consumers must read the routed value.** `rt_ctrlall.resolved_plug(rigname,
-attr)` returns the plug to read, and `rt_ctrlall.ikfk_driver(rigname)`
-returns the mode. Reading the raw per-tail switch or the plain basectrl
-attribute bypasses the override flag silently: the controls still obey it, so
-only the thing that skipped it misbehaves.
-
-### 8. Animation FX
-
-`rig_tail_anim` layers Curl (static, with falloff), Wave (a traveling sine),
-Noise (jitter) and Loop (modulo time for seamless cycling). Each writes
-per-joint rotations into its own `composeMatrix`, which `rig_tail_matrix`
-multiplies into the BN `offsetParentMatrix`, so joints rotate about their own
-pivots with their channels untouched. Attribute sources go through
-`resolved_plug` so the dashboard can route them.
-
-**Curl** shares one falloff profile between the three axes. Each joint's
-share of the bend is `u ** curl_falloff`, normalised by the live sum of those
-shares, so a curl value names the **total** wrap of the whole chain
-(`CURL_DEGREES_PER_UNIT`, 108, which is three full turns at the top of the
-slider) whatever the joint count, and the falloff decides only how that wrap
-is spread. A per-joint clamp (`CURL_MAX_JOINT_DEGREES`, 90) keeps the tip
-inside the coil, since the profile peaks at the tip and an unclamped last
-joint folds out of the spiral. A chain with enough joints spreads the wrap
-thinly enough to coil twice, while a sparse one saturates its last joints,
-and lowering `curl_falloff` recovers most of the range by spreading the same
-total over the whole chain.
-
-Rebuilding an effect over an unchanged rig settles to a pass of queries.
-Curl's nodes are created only when absent and connected only when
-unconnected, while Wave, Noise and Loop go through `sync_expressions`, which
-compares each expression against the code it should hold and rewrites only
-what differs. An expression's code is fixed by the rig it describes, so an
-unchanged rig wants what is already there. The light teardown therefore
-leaves the FX network standing.
-
-L/R symmetry comes from `rt_mirror.rotation_signs`.
-
-### 9. Geometry binding
-
-`rig_tail_maya`, controlled by two settings.
-
-`BIND_GEOMETRY` decides whether the tool touches skinClusters at all. With it
-off, nothing is bound and nothing is unbound, in the build or in Setup, which
-suits meshes another department owns, wrap or blendshape setups, and weights
-arriving from an imported file. The rig still builds and still drives its
-joints.
-
-`KEEP_WEIGHTS` decides what happens when the tool would otherwise unbind. On,
-existing skins survive: rig joints are added to the cluster at weight 0 and
-painted weights are untouched. Off, the mesh is unbound and rebound from
-scratch. It applies only while `BIND_GEOMETRY` is on, since unbinding with no
-rebind to follow never happens.
-
-A build that would add rig joints to an already-painted cluster at weight
-zero asks for confirmation first.
-
----
-
-## Tail Setup
-
-`rig_tail_setup` orients, mirrors and rolls the BN skeleton before the build.
-It is optional and never runs during a build.
-
-A chain's positions are the shape the modeller gave it, so Setup changes how
-joints rotate rather than where they sit: orientation is written into
-`jointOrient` with `rotate` left at zero, which takes the twist out while the
-skeleton still reads as a clean rest pose. `MIRROR_JOINTS` is the one step
-that moves joints, and moving them is its purpose.
-
-### Toggles
-
-| Constant | Effect | Positions |
-|----------|--------|-----------|
-| `ORIENT_JOINTS` | Aim-orient each chain so its up-axis stops twisting from joint to joint. Both sides are oriented from their own geometry. | kept |
-| `MIRROR_ORIENT` | Reflect matching `L_`/`R_` pairs' **orientation** across the symmetry plane. | kept |
-| `MIRROR_JOINTS` | Reflect matching `L_`/`R_` pairs' **positions**, reconcile the target side's **hierarchy**, and build a target side that has no chain at all. | **moved** |
-
-`ORIENT_JOINTS` runs first, then the mirrors, so a mirror copies a clean
-source and one run with several toggles enabled is correct.
-`MIRROR_SOURCE_SIDE` (default `R`) picks which side is authored,
-`MIRROR_AXIS` is the symmetry-plane normal, and the plane passes through the
-world origin. `MIRROR_DRYRUN` previews every batch operation.
-
-`MIRROR_JOINTS` is the only toggle that creates a chain, because it is the
-one that derives the target's positions in full. The other two rewrite joints
-that already exist, so an included rig part with no chain is reported
-instead.
-
-It also owns the target side's **hierarchy**. A mirror writes world
-matrices, so a target chain hanging off the wrong parent still lands every
-joint in the right place and still reports a successful mirror, while
-deforming through the wrong parent. `reconcile_chain_structure` moves each
-target chain's root under the counterpart of its source root's parent, so a
-pair agrees on structure and not only on where its joints sit. Only that
-root moves; whatever hangs below it rides along and is reconciled on its own
-turn against its own source, which is what keeps a fix aimed at one part
-from tearing a nested part off the rig. A target whose mirrored parent
-cannot be named unambiguously is left where it is and reported — the source
-side's own parent is a worse home than the wrong one the chain already has.
-
-### Strays and ambiguous chains
-
-`mark_stray_nodes` runs first and renames any joint that carries a rig
-part's name but that no rig part can own, to `<name>_delN`. Two kinds:
-
-| Kind | Example | Why it cannot be owned |
-|------|---------|------------------------|
-| Uniquified | `BN_L_wing_base_jnt1` | Maya appends digits to a name already in use. The naming template is the only lens the tool has and it rejects the trailing digits, so detection cannot see the joint — and a part it cannot see reads as missing, which is what had every run leave one more copy behind. |
-| Cross-side | `BN_L_finridge_jnt` under `BN_R_fin_jnt` | The two sides are separate by construction, so a left chain hanging off a right one is damage, not a choice. |
-| Misplaced twin | a second `BN_L_fin_jnt`, where the source side puts only one | Two valid chains for one name are normally a choice Setup refuses. They stop being one when the pair settles it: if exactly **one** candidate sits under the parent the mirror describes, the others are somewhere the mirror does not. Left alone when the answer is not unarguable — no source side, an unresolvable mirrored parent, or several candidates equally well placed. |
-
-`MIRROR_DRYRUN` reaches the same verdicts a real run does. Marking clears a
-name out of the convention and every stage after it reads the scene by
-name, so a preview records the joints it would have marked and the later
-stages disregard them: the ambiguity a real run resolves is not reported,
-and the chains it goes on to reconcile are not refused.
-
-Marking is scoped by **name, not by the roster**. A joint competing for a
-rig part's name blocks that name whether or not the roster lists it: an
-unlisted `BN_L_fin_jnt` matching two nodes stops a listed `L_finridge`
-reconciling just as surely as a listed one would. Only an *excluded* part
-is off limits — an unlisted one was never spoken for.
-
-Renamed, never deleted. A joint that looks like garbage may still carry
-skin, a constraint, or unfinished work, and a run is a single undo chunk
-holding hundreds of operations — being wrong costs far more than the
-clutter. The rename is reversible, reported, and enough on its own: it
-takes the name out of the convention, so a rig part that two chains
-answered to resolves to one and the run carries on. Marked nodes go into
-`rig_tail_review_SET` for you to delete once satisfied.
-
-What is left after that is a genuine ambiguity — two chains both validly
-named for one rig part. Setup cannot resolve it: the pick would be
-arbitrary, and orienting, reparenting or mirroring the wrong chain of a
-pair leaves correct-looking joints on a chain nothing is bound to. That
-part is held back from the whole run, as if excluded, and every candidate
-goes into the review set. The Setup dialog reports this as an incomplete
-run rather than a successful one.
-
-`roll_chain` is an interactive per-chain fix-up with no constant. It rolls a
-single chain about its aim axis to turn a correctly-oriented but wrong-facing
-chain onto the right plane.
-
-### Up mode
-
-`ORIENT_UP_MODE` picks where `ORIENT_JOINTS` takes its up reference. Joint
-positions fix the aim, so this decides only the chain's roll about it.
-
-| Value | Up reference | Effect |
-|-------|--------------|--------|
-| `cascade` (default) | The chain's own first joint as it stands, carried down by parallel transport | Twist goes, and the roll the chain already has is kept, so a mirrored pair stays mirrored and a **Roll Chain** fix-up survives a re-run |
-| `best-fit` | The chain's best-fit bend plane normal | Lands a raw skeleton on its own plane in one pass, and overwrites any mirrored or hand-rolled orientation |
-
-The two agree on a `symmetric` pair whose positions are already mirrored.
-Elsewhere `best-fit` re-derives a `parallel` pair back to `symmetric`, undoes
-a `roll_chain` by exactly the angle rolled, and on a nearly straight chain
-falls back to a world axis, which is not mirrored between sides. Use
-`best-fit` for the first pass on a raw skeleton and `cascade` from then on.
+A reference to what each Rig Tail feature does, where to find it and how to
+use it. The [README](README.md) covers installing and a first build. To change
+the code, start with the guide at the top of each module.
+
+## Find a feature
+
+| To | Use | Where to find it |
+|---|---|---|
+| **Prepare the skeleton** | | |
+| Create a joint chain, or change its joint count | [Joint Chain Builder](#joint-chain-builder) | **ChainBuild** shelf button |
+| Fix joint orientation, or mirror one side to the other | [Tail Setup](#tail-setup) | **TailSetup** shelf button |
+| **Build the rig** | | |
+| Build or rebuild the controls | [Tail Builder](#tail-builder) | **TailBuild** shelf button |
+| Rebuild an animated rig and keep its keys, constraints and shapes | [Rebuilding a rig](#rebuilding-a-rig) | **Build Rig**, and the **Keep** options in Tail Builder |
+| Choose which tails to build, and their order | [Rig parts](#rig-parts) | **Edit Rig Parts**, in Tail Setup or Tail Builder |
+| Remove a rig | [Removing a rig](#removing-a-rig) | **Remove Rig**, in Tail Builder |
+| **Animate** | | |
+| Select a tail's controls | [Tail Picker](#tail-picker) | **TailPicker** shelf button |
+| Change between SplineIK, IK, Float and FK | [Modes](#modes) | **Modes** in Tail Picker, or the IKFK Switch attribute |
+| Change mode and hold the pose | [Matching a pose](#matching-a-pose) | **Match pose when switching** in Tail Picker |
+| Leave a tip in place while the body moves | [Space switching](#space-switching) | **Spaces** in Tail Picker |
+| Reset, mirror, flip or key a pose | [Posing](#posing) | **Pose and Key** in Tail Picker |
+| Copy a pose or keys to another tail or frame | [Posing](#posing) | **Copy** and **Paste** in Tail Picker |
+| Make the keys follow on from base to tip | [Posing](#posing) | **Offset** in Tail Picker |
+| Make a tail longer, shorter or thicker | [Stretch and squash](#stretch-and-squash) | Channel box of the tail's base control |
+| Add curl, wave or noise | [Animation effects](#animation-effects) | Channel box of the tail's base control |
+| Pose several tails at once | [Main Controller](#main-controller) | Channel box of the cog, and **Inherit** in Tail Picker |
+| **Adjust the setup** | | |
+| Turn one tail to face the right way | [Roll Chain](#roll-chain) | **Roll Chain** in Tail Setup |
+| Bend a tail with a few sliding controls | [Variable FK](#variable-fk) | **FK** in Tail Builder |
+| Keep painted weights through a rebuild | [Geometry binding](#geometry-binding) | **Weights** in the **Keep** row of Tail Builder |
+| Change a name, a default or a control size | [Settings](#settings) | **Configuration Editor** in Tail Builder |
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| Rig part | One tail, and everything built for it. Its name is part of the name of every node it owns, such as `L_tail` |
+| BN chain | The joints you supply, which the geometry is bound to. Names follow a template, such as `BN_L_tail_00_jnt` |
+| End joint | An optional last joint named with `ee`, such as `BN_L_tail_ee_jnt`. It marks the end of the chain and isn't rigged |
+| FK chain, IK chain | Copies of the BN chain that the build makes. The controls move these, and the BN chain follows whichever the current mode uses |
+| Root, cog, base control | The control hierarchy. The root and the cog are shared by all tails, and each tail has its own base control |
+| Light rebuild | A build that keeps the tail's nodes and connects them again. See [Rebuilding a rig](#rebuilding-a-rig) for when it happens |
+| Full teardown | A build that deletes the tail's curves and node networks and makes new ones. It keeps the controls that the new settings still have |
+| Rest pose | The BN chain's pose at the first build, stored on the joints. Later builds and **Remove Rig** put the chain back in it, moved along with the rig if you moved the whole rig |
+| Manifest | A node on each built tail that records its controls, joints and modes. Tail Picker and the animation functions use it to find a tail, also in a referenced scene |
+
+## Tools
+
+Use the tools in this order: Joint Chain Builder, Tail Setup, Tail Builder, Tail
+Picker. Only Tail Builder is required.
+
+### Joint Chain Builder
+
+Creates BN joint chains and changes the joint count and spacing of existing
+ones. Use it before Tail Setup.
+
+**Where to find it**
+
+| Place | What to use |
+|---|---|
+| Shelf | **ChainBuild** |
+| Script | `rig_tail_chain_build_ui.show_ui()` |
+
+**What you can do**
+
+| To | Do this |
+|---|---|
+| Re-space chains | Select a joint of each chain and click **Select**. Set **Joint Count** and **Spacing**, then click **Build Joints** |
+| Re-space only the end of a chain | Select the joint to start from and click **Select**. Choose **Build from selected joint**, then click **Build Joints** |
+| Create a chain | Select two objects that mark its ends and click **Select**. Set the count and spacing, then click **Build Joints** with both still selected |
+| Add an end joint | Tick **Add end joint (_ee_)** before you build. The tail gets one segment longer |
+| Make the current shape the starting point for later builds | Select a joint of it, click **Select**, then **Bake Joint Chain** |
+| Keep an old chain in the scene while a new one takes its name | Select a joint of the old chain, click **Select**, then **Rename Chain**. Give the old chain a name that isn't in the rig parts list |
+
+One undo reverses a whole **Build Joints** click, however many chains it built.
+
+**Spacing profiles**
+
+| Spacing | Result | Spacing Value |
+|---|---|---|
+| Keep | The chain's own pattern, at the new count | Not used |
+| Uniform | Equal segments | Not used |
+| Power | Long segments at the base, short ones at the tip | Above 1. The taper is stronger as it rises. Below 1 the taper runs the other way |
+| Ratio | The same direction, with each segment a fixed fraction of the one before | Below 1. The taper is stronger as it drops |
+
+At 1, Power and Ratio both give equal segments. The window shows the allowed
+range beside the field.
+
+**Options**
+
+| Option | Effect |
+|---|---|
+| **Invert spacing** | Swaps the base and tip ends of any profile |
+| **Keep exact original positions** | A joint that lands on an original joint takes its exact position |
+| **Orient joints** | Aims the joints down the chain, as Tail Setup would. Without it, Chain only positions joints |
+
+**What a rebuild keeps**
+
+- The base joint stays where it is, and so does the end of the chain. The end
+  is the `_ee_` joint if there is one, and the last BN joint if not.
+- Joints are reused where the count allows, with their custom attributes. They
+  are renumbered in order down the chain.
+- Repeated builds start from the original shape, so they don't add up small
+  errors. Moving a joint by hand makes the new shape the original. So does
+  opening any Rig Tail tool from the shelf.
+
+**Limits**
+
+- A chain is skipped, with a warning, if any joint to be re-spaced is skinned,
+  driven, locked or branching. The other listed chains are still built. A locked
+  or driven rotate or jointOrient, keys included, counts only with **Orient
+  joints** ticked.
+- A lower joint count loses the bends between the joints that remain.
+- Keep isn't available for a new chain, which has no pattern to keep.
+- **Rename Chain** on a chain whose joints have names of their own, outside the
+  naming template, asks first. **Rename** gives every joint a template name,
+  such as `BN_tentacleOld_00_jnt`, and keeps the skin on the joints.
+  **Cancel** changes nothing.
+
+**Settings**
+
+None are saved. The window opens with its default options each time.
+
+**Functions** (`rig_tail_chain_build`)
+
+| Function | What it does |
+|---|---|
+| `rebuild(root_joint, n, mode='power', param=None, invert=False, snap=True, orient=False, start_joint=None, add_ee=False)` | Re-spaces one chain to `n` joints |
+| `rebuild_selected(n, mode='power', param=None, invert=False, snap=True, orient=False, from_selected=False, add_ee=False)` | Does the same for every selected chain |
+| `build_new(start, end, n, rigname=None, mode='uniform', param=None, invert=False, orient=False, add_ee=False)` | Creates a chain between two objects |
+| `rename_chain(root_joint, rigname, to_template=False)` | Renames one chain and renumbers it from 00. A chain with names of its own is refused unless `to_template` is True, which gives its joints template names |
+| `follows_template(root_joint)` | Returns whether a chain's joint names follow the naming template |
+| `clear_cache(root=None)` | Does what **Bake Joint Chain** does, for one chain or for all |
+
+`mode` is the spacing profile in lower case, `param` is the Spacing Value, and
+`snap` is **Keep exact original positions**.
+
+To learn how a rebuild works or to change it, read the guide at the top of
+[`rig_tail_chain_build.py`](rigTail/scripts/rig_tail_chain_build.py).
+
+### Tail Setup
+
+Orients, mirrors and rolls the BN chains before a build. Use it when a chain
+twists along its length, when a left and right pair doesn't bend
+symmetrically, or to make one side from the other.
+
+**Where to find it**
+
+| Place | What to use |
+|---|---|
+| Shelf | **TailSetup** |
+| Script | `rig_tail.main_setup()` opens the window. `rig_tail_setup.setup_tails()` runs Setup with the current settings |
+
+**What you can do**
+
+| To | Do this |
+|---|---|
+| Choose which tails to set up | Click **Edit Rig Parts**. See [Rig parts](#rig-parts) |
+| Take the twist out of each chain | Tick **Orient Joints (fix twist)**. See [Orienting](#orienting) |
+| Make a pair bend symmetrically | Tick **Mirror Orient (L/R orientation)**. See [Mirroring](#mirroring) |
+| Build one side from the other, or correct its shape | Tick **Mirror Joints (L/R positions)**. See [Mirroring](#mirroring) |
+| Preview the changes | Tick **Dry Run (preview only)** and run. The Script Editor lists what would change |
+| See the result on the joints | Tick **Show Joint Local Axes** |
+| Turn one chain to face the right way | Use **Roll Chain (per-tail fix-up)**. See [Roll Chain](#roll-chain) |
+
+Set the options, then click **Run Setup**. The steps always run in the same
+order: orient, then mirror. One run with several boxes ticked is enough. One
+undo reverses the whole run.
+
+Setup is optional and never runs during a build.
+
+**Limits**
+
+- **Orient Joints** and **Mirror Orient** need a chain to work on. A rig part
+  without one is reported and skipped.
+- Two chains with the same rig part name are left alone, and the window reports
+  the run as incomplete. See [Stray joints](#stray-joints).
+- A chain with a locked rotate or jointOrient on any joint isn't oriented,
+  mirrored onto or rolled. The warning says which joint. The other chains are
+  still done.
+- Dry Run doesn't apply to Roll Chain or Show Joint Local Axes, which act at
+  once.
+
+**Settings**
+
+| Setting | Where | Effect |
+|---|---|---|
+| `ORIENT_JOINTS` | **Orient Joints (fix twist)** | Runs the orient step |
+| `MIRROR_ORIENT` | **Mirror Orient (L/R orientation)** | Mirrors orientations |
+| `MIRROR_JOINTS` | **Mirror Joints (L/R positions)** | Mirrors positions, and builds missing chains |
+| `MIRROR_DRYRUN` | **Dry Run (preview only)** | Changes nothing, and logs what would change |
+
+The settings for each step are in its own entry.
+
+**Functions** (`rig_tail_setup`)
+
+| Function | What it does |
+|---|---|
+| `setup_tails(root=None, dry_run=None)` | Detects the chains and runs the steps that are switched on. `dry_run` overrides `MIRROR_DRYRUN`. Returns a summary of what changed |
+| `show_joint_orients(show=True)` | Does what **Show Joint Local Axes** does |
+
+To learn how Setup works or to change it, read the guide at the top of
+[`rig_tail_setup.py`](rigTail/scripts/rig_tail_setup.py).
+
+### Tail Builder
+
+Builds the rig: the controls, curves and node networks that move the BN
+chains. Run it again whenever the skeleton, the model or a setting changes.
+
+**Where to find it**
+
+| Place | What to use |
+|---|---|
+| Shelf | **TailBuild** |
+| Script | `rig_tail.main()` opens the window. `rig_tail.rig_tail_multiple()` builds with the current settings |
+
+**What you can do**
+
+| To | Do this |
+|---|---|
+| Choose which tails to build | Click **Edit Rig Parts**. See [Rig parts](#rig-parts) |
+| Build, or update a rig | Set the options and click **Build Rig**. See [Rebuilding a rig](#rebuilding-a-rig) |
+| Make a full teardown of every included tail | Click **Force Rebuild** |
+| Choose what a rebuild keeps on the controls | Tick the **Keep** options. See [Rebuilding a rig](#rebuilding-a-rig) |
+| Delete the rig and keep the skeleton | Click **Remove Rig**. See [Removing a rig](#removing-a-rig) |
+| Keep a setup for another scene | Click **Save Config**, and **Load Config** in the other scene |
+| Change names, control counts or sizes | Use the buttons under **Configuration Editor**. See [Settings](#settings) |
+
+Before a build, the window asks if the build would delete work on the
+controls, or add joints without weights to a painted mesh. **Cancel** changes
+nothing.
+
+One undo reverses a whole **Build Rig** or **Force Rebuild** click. On a large
+rig the undo can take a while.
+
+**Build options**
+
+| Row | Option | What it builds |
+|---|---|---|
+| **Build** | **FK** | The FK mode. See [Variable FK](#variable-fk) |
+| **Build** | **Indiv FK** | An extra FK control on every joint. See [Indiv FK](#indiv-fk) |
+| **Build** | **IK** | The SplineIK, IK and Float modes. See [Modes](#modes) |
+| **Build** | **Stretchy** | The stretch, squash and thickness attributes. See [Stretch and squash](#stretch-and-squash) |
+| **Rig** | **Bind Geometry** | The skinCluster on each tail's mesh. See [Geometry binding](#geometry-binding) |
+| **Rig** | **Inherit (Attrs from)** | One set of attributes on the cog for all tails. See [Main Controller](#main-controller) |
+| **Features** | **Wave**, **Curl**, **Noise**, **Loop** | The attributes of that effect. See [Animation effects](#animation-effects) |
+
+FK or IK has to stay ticked.
+
+The boxes in the **Keep** row don't build anything. They choose what a rebuild
+keeps: **Weights**, **Constraints**, **Keys** and **Shapes**. This document
+calls them by the row and the box, such as **Keep Weights**. **Weights** is
+gray while **Bind Geometry** is off, because the build then leaves the mesh
+alone. The others don't depend on another option. See
+[Rebuilding a rig](#rebuilding-a-rig).
+
+**Limits**
+
+- The build stops if two BN chains have the same rig part name, or if an
+  included rig part has no joints.
+- Constraints on the BN joints are deleted. The rig drives those joints.
+- Undo doesn't bring back the old default of an attribute if the build changed
+  it. The attribute's value does come back. [Posing](#posing)'s **Reset** then uses the new
+  default.
+
+**Settings**
+
+The build options, `RIGPARTS` and `ROOT` (**Root Name**) are described under
+[Settings](#settings).
+
+**Functions** (`rig_tail`)
+
+| Function | What it does |
+|---|---|
+| `rig_tail_multiple(root=None, fk=True, ik=True)` | Builds every included rig part. `root` is the name of the rig's top group |
+| `rig_tail_single(root=None, fk=True, ik=True, start_jnt=None, end_jnt=None)` | Builds one tail and leaves the others alone. `root` is its rig part name. On a rig without other tails, the rig takes that name too |
+| `rig_tail_selected(root=None, fk=True, ik=True)` | Builds the tails whose first joints are selected, and every other included tail |
+| `main()` | Opens the window |
+| `reopen_windows()` | Closes the open Rig Tail windows and opens them again. **TailReload** calls it |
+
+`rig_tail_single` and `rig_tail_selected` also build a tail that is excluded.
+They include it again.
+
+To see the order of a build, read [Build order](#build-order). To change the
+build, read the guide at the top of
+[`rig_tail.py`](rigTail/scripts/rig_tail.py).
+
+### Tail Picker
+
+Selects, poses, keys and switches the controls of built tails. Use it to
+animate. It also works on a referenced rig.
+
+**Where to find it**
+
+| Place | What to use |
+|---|---|
+| Shelf | **TailPicker** |
+| Script | `rig_tail_picker.show_ui()` |
+
+**What you can do**
+
+| Panel | What it does |
+|---|---|
+| **Tails** | Lists every tail in the scene. Everything in the window acts on the tails you pick here. **Get from Selected** picks the tails of the selected controls |
+| **Controls** | Has a button for each control of the first picked tail. Click selects, Shift toggles and Ctrl deselects. Click a row's name to select the row. The **Rig** row has the root and cog |
+| **Modes** | Switches the mode, or poses the current mode to match another. **Key Mode** adds the mode switch to the **Key** row. See [Modes](#modes) and [Matching a pose](#matching-a-pose) |
+| **Pose and Key** | Copies, pastes, flips, mirrors and resets poses, and copies, pastes, deletes, sets and offsets keys. See [Posing](#posing) |
+| **Inherit** | Chooses where the tails' attributes come from. **Key Inherit** adds this choice to the **Key** row. See [Main Controller](#main-controller) |
+| **Spaces** | Has a menu for the base control, and for the tip control of the current mode. See [Space switching](#space-switching) |
+
+**All Controls**, **Base Control** and **Active Mode** keep those controls of
+every picked tail selected, also when you change the mode or pick other tails.
+**Base Control** and **Active Mode** can be on together. Selecting anything else
+turns them off.
+
+The Controls, Modes, Pose and Key, and Spaces panels show the first picked tail.
+A panel is hidden when that tail has nothing to show in it.
+
+**Root** and **Cog** select the controls that the shown tail's character has for
+all its tails. They stay when no tail is picked, and then select those of the
+last tail shown. The other buttons in the window leave these two controls alone.
+
+Every action is one undo step. It sets keys only on channels that are already
+animated. **Key** keys them all, and so does a match or a space switch on a tail
+whose switch has keys. The buttons of the **Key** row change keys only.
+
+**Limits**
+
+- The window acts on picked tails only. A selected control of another tail is
+  ignored.
+- **Root** or **Cog** is grayed out if the scene doesn't have that control. Its
+  tooltip says why. After you put the control back, click **Refresh**.
+- If only the root or cog is selected, the Pose and Key buttons act on the whole
+  picked tails. Key the root and cog in Maya.
+- A copied pose or copied keys are gone when the window closes.
+- An action that can't be done shows the reason at the bottom of the window.
+- A rig has to be built or rebuilt with a version that writes a manifest before
+  the Picker lists it.
+
+To learn how the window works or to change it, read the guide at the top of
+[`rig_tail_picker.py`](rigTail/scripts/rig_tail_picker.py).
+
+### Tail Reload
+
+Loads the Rig Tail modules again. Use it after you edit
+`rig_tail_constants.py`, or after you install an update in an open Maya
+session.
+
+**Where to find it**
+
+| Place | What to use |
+|---|---|
+| Shelf | **TailReload** |
+
+The Rig Tail windows that are open close, and open again in the same place with
+the new code. If none is open, no window opens. The shelf command also has
+commented examples of the chain, setup, build and test calls, to copy into the
+Script Editor.
+
+**Limits**
+
+- The settings go back to the default config file, or to the values in
+  `rig_tail_constants.py` if there is none. A config that you loaded from
+  another file has to be loaded again.
+- Changes in an open window that you haven't saved with **Save Config** are
+  lost. What you typed or picked in Joint Chain Builder and Tail Picker is
+  cleared.
+
+The other shelf buttons load the modules again too, except
+`rig_tail_constants`, so your settings stay. See
+[Module loading](#module-loading).
+
+## Rig parts
+
+A rig part is one tail. `RIGPARTS` lists the names of the tails to set up and
+build, and every tool uses that list.
+
+**Where to find it**
+
+| Place | What to use |
+|---|---|
+| Tail Setup, Tail Builder | **Edit Rig Parts**. Both windows edit the same list |
+| Script | `RIGPARTS` and `RIGPARTS_EXCLUDE` in `rig_tail_constants` |
+
+**What you can do**
+
+| To | Do this |
+|---|---|
+| Fill the list from the scene | Select joints of each tail and click **Get from Selected Joints**. This replaces the list and includes every tail in it |
+| Add a tail | Click **Add** and type its name. You get a warning if the scene has no joints for it |
+| Rename a tail | Select it and click **Rename**. Its nodes in the scene are renamed at once |
+| Leave a tail alone | Untick it. See [Excluding a tail](#excluding-a-tail) |
+| Change the order | Drag it. See [Order](#order) |
+| Take a tail off the list | Select it and click **Remove**. If it is built, you are asked first and its rig is deleted. See [Removing a rig](#removing-a-rig) |
+
+**Names**
+
+| Name | What it does |
+|---|---|
+| Any name | Finds the BN chain whose joints have it in their names. `tail` finds `BN_tail_00_jnt`, and not `BN_L_tail_00_jnt` |
+| `L_` and `R_` in front of the same name | Makes the two tails a pair, for mirroring in Setup and in posing |
+
+A name can have letters, digits and underscores, and can't start with a digit.
+
+### Excluding a tail
+
+Keeps a tail as it is while you work on the others. Use it to protect a
+finished tail.
+
+**What you can do**
+
+| To | Do this |
+|---|---|
+| Exclude a tail | Untick it in **Edit Rig Parts** |
+| Include it again | Tick it |
+
+An excluded tail keeps its place in the list.
+
+**Effect on each tool**
+
+| Tool | An excluded tail |
+|---|---|
+| Tail Setup | Isn't oriented, mirrored or unbound. If it is half of a pair, the pair isn't mirrored |
+| Roll Chain | Can still be rolled |
+| Tail Builder | Keeps its rig, its animation and its geometry binding |
+| **Remove Rig** | Keeps its rig, and the rig hierarchy stays for it |
+
+A built tail that is no longer on the list is left alone by a build in the same
+way. **Remove Rig** does take it.
+
+**Settings**
+
+| Setting | Where | Effect |
+|---|---|---|
+| `RIGPARTS_EXCLUDE` | The tick boxes in **Edit Rig Parts** | Lists the excluded tails |
+
+### Order
+
+The order of the list is the order in which the cog shows each tail's IKFK
+switch and Inherit attribute. Drag a tail to move it. The cog follows at the
+next build.
+
+Nothing else moves a tail:
+
+| Action | Where a tail goes |
+|---|---|
+| Exclude | It stays in its place |
+| **Add** | Back to its old place if the cog still has its switch, and otherwise after the selected tail |
+| **Get from Selected Joints** | Listed tails keep their order, and new ones are added |
+| Mirror Joints adds the other side | After the side it was made from |
+
+If a tail is excluded, the cog keeps its current order until that tail is
+included in a build again.
+
+### Rebuilding a rig
+
+Builds a tail again over its old rig, and keeps the work on its controls. Use
+it whenever the skeleton, the model or a setting changes, also on a rig that
+is already animated.
+
+**Where to find it**
+
+| Place | What to use |
+|---|---|
+| Tail Builder | **Build Rig** or **Force Rebuild**, with the boxes in the **Keep** row |
+| Script | `rig_tail.rig_tail_multiple()` rebuilds with the current settings. `rig_tail_keep.losses()` lists what it would delete |
+
+**Light rebuild or full teardown**
+
+**Build Rig** decides for each tail. It makes a full teardown when any of these
+is true, and a light rebuild otherwise:
+
+- The BN chain's joint count or positions changed since the last build.
+- `NUM_CTRL_FK`, `NUM_CTRL_IK`, **Indiv FK**, **FK** or **IK** changed since the
+  last build.
+- The tail wasn't built since Maya started or since you clicked **TailReload**,
+  so there is nothing to compare it with.
+- You opened another scene, or another version of the same one, since the last
+  build.
+
+**Force Rebuild** makes a full teardown of every included tail. Both kinds keep
+the same work, and both follow the **Keep** options.
+
+**What a rebuild keeps**
+
+The **Keep** options are all on by default.
+
+| Option | What it keeps | When it is off |
+|---|---|---|
+| **Keep Weights** | Painted skin weights | See [Geometry binding](#geometry-binding) |
+| **Keep Constraints** | The constraints you added to the tail's controls and their groups, with their offsets. Also a target you added to a constraint that the build made on a group, with its offset and weight | They are deleted. The control keeps the pose they gave it if **Keep Keys** is on |
+| **Keep Keys** | On the tail's controls: the pose, the values of the build's attributes, the visibility, their keys, driven keys and animation layers, and the space each control is in. The tail's mode, with its keys | The controls are back at rest, with default attribute values, space and mode |
+| **Keep Shapes** | The curves and colors of all controls | Every control gets a new shape, except the types with **Preserve** ticked in **Edit Constants: Control Size** |
+
+These are kept with any option:
+
+- The root and cog: pose, keys, the visibility options, the ALL TAILS
+  attributes and the keys of each tail's Inherit. A tail on Cog without such
+  keys goes to Base. See [Main Controller](#main-controller).
+- Where you moved the whole rig: the top group, and the **Offset Parent
+  Matrix** of the root and cog. The tails are rebuilt where the rig is now.
+- Connections from other nodes into the controls, such as an expression. That
+  includes another control that drives one through a node.
+- Everything else on a control: attributes you added, objects under it, sets,
+  display layers, rotate order, and what is connected or constrained to it.
+- Driven keys on other rigging in the scene.
+
+Turning a build option off removes its attributes and their keys at the next
+build.
+An excluded tail keeps them, because a build doesn't touch it.
+
+Before a build that would delete such work, the window lists it and asks. One
+undo brings the work back.
+
+**Limits**
+
+- A control that the new settings don't have is deleted with everything on it,
+  and a warning lists it. This happens with a lower `NUM_CTRL_FK` or
+  `NUM_CTRL_IK`, a shorter chain, or an option that is off. Objects under the
+  control move out and stay in place.
+- With other control counts, a control with the same name can be at another
+  place on the tail. It keeps its values, and they give another pose. The same
+  goes for joints that have moved.
+- A link that reads an FK or IK joint breaks at a rebuild. Read the BN joints
+  instead.
+- If a mode switch or the visibility of a control is locked, or driven by
+  anything but ordinary keys, a rebuild leaves it alone, with a warning.
+- The question before a build doesn't cover painted weights with **Keep
+  Weights** off.
+
+**Settings**
+
+| Setting | Where | Effect |
+|---|---|---|
+| `KEEP_CONSTRAINTS`, `KEEP_KEYS`, `KEEP_SHAPES` | **Keep Constraints**, **Keep Keys**, **Keep Shapes** in Tail Builder | Decide what a rebuild keeps. A config file without them turns them on |
+| `KEEP_WEIGHTS` | **Keep Weights** in Tail Builder | See [Geometry binding](#geometry-binding) |
+| `PRESERVE_CTRL` | **Preserve** in **Edit Constants: Control Size** | With **Keep Shapes** off, keeps the shapes of that kind of control |
+| `JOINT_POS_TOLERANCE` | The config file, or a script | How far a joint can move and still count as unchanged |
+| `FORCE_REBUILD` | **Force Rebuild** turns it on for one build | Makes a full teardown of every included tail. It is never saved in a config |
+
+**Functions** (`rig_tail_keep`)
+
+| Function | What it does |
+|---|---|
+| `losses(fk, ik, parts=None)` | Returns the work on the controls that a build with the current settings would delete, by reason. Changes nothing |
+| `keeps(option)` | Returns whether a Keep option, such as `'KEEP_KEYS'`, is on |
+| `keeping()` | The context that a build runs in. Its `set_aside(fk, ik, parts=None)` takes keys and constraints off the controls, and they go back at the end, also after an error |
+
+To learn how a rebuild keeps the work or to change it, read the guide at the
+top of [`rig_tail_keep.py`](rigTail/scripts/rig_tail_keep.py).
+
+### Removing a rig
+
+Deletes what the build made and leaves the skeleton and the geometry. Use it to
+start over, or to hand the scene on.
+
+**Where to find it**
+
+| Place | What it removes |
+|---|---|
+| **Remove Rig** in Tail Builder | Every included tail, and built tails that are no longer on the list |
+| **Remove** in **Edit Rig Parts** | The selected tails. They also leave the list |
+| Script | `rig_tail_cleanup.remove_rig()` |
+
+Both buttons ask first.
+
+**What stays**
+
+- The BN chains, at their rest pose, with the geometry still bound to them.
+- The rig hierarchy, if another tail is still built in it.
+- The rig hierarchy with its root and cog, if other rigging uses it. That means
+  a node Rig Tail didn't make under one of its groups, or a constraint that
+  follows the root or cog.
+
+Otherwise the hierarchy is deleted too. Everything in it that Rig Tail didn't
+make moves to the top level of the scene first. That includes objects you put
+under a control, which stay in place.
+
+**Limits**
+
+- The controls are deleted with their animation. One undo brings the rig back.
+- Undo doesn't put a tail's name back in **Edit Rig Parts** if you removed it
+  there. Add the name again.
+- The tails go back to the rest pose they had in the scene. If the hierarchy
+  stays, put the root and cog back to their default pose before you remove a
+  rig, or the tails end up offset from the body.
+
+**Functions** (`rig_tail_cleanup`)
+
+| Function | What it does |
+|---|---|
+| `remove_rig(parts=None)` | Removes the rig parts in `parts` and takes them off the list. Without `parts`, does what **Remove Rig** does |
+| `removal_scope(parts=None)` | Returns which parts a removal takes and which it leaves |
+
+To learn how a removal works or to change it, read the guide at the top of
+[`rig_tail_cleanup.py`](rigTail/scripts/rig_tail_cleanup.py).
+
+## Skeleton features
+
+These are the steps of [Tail Setup](#tail-setup). They change the BN chains, so
+run them before you build.
+
+### Orienting
+
+Aims every joint down its chain with one shared up direction, so the tail bends
+in a plane instead of twisting. Joint positions don't change.
+
+**Where to find it**
+
+| Place | What to use |
+|---|---|
+| Tail Setup | **Orient Joints (fix twist)**, with the up mode beside it, then **Run Setup** |
+
+**Up modes**
+
+The joint positions decide where a joint aims. The up mode decides the roll
+around that aim.
+
+| Up mode | Where the roll comes from | Use it |
+|---|---|---|
+| Cascade | The chain's first joint as it is now | On a skeleton that is already set up. It keeps mirrored orientations and Roll Chain changes |
+| Best-fit | The plane the chain bends in | On a raw skeleton, the first time. It overwrites mirrored orientations and Roll Chain changes |
+
+**Limits**
+
+- On a nearly straight chain, Best-fit has no bend to read and uses a world
+  axis. A pair can then come out unmirrored.
+
+**Settings**
+
+| Setting | Where | Effect |
+|---|---|---|
+| `ORIENT_JOINTS` | **Orient Joints (fix twist)** | Runs this step |
+| `ORIENT_UP_MODE` | The menu beside it | Cascade or Best-fit |
+| `ORIENT_AIM_AXIS` | **Aim Axis (down chain)** | The joint axis that points down the chain |
+| `ORIENT_UP_AXIS` | **Up Axis (plane normal)** | The joint axis that points along the up direction |
+
+### Mirroring
+
+Makes one side of a pair the mirror image of the other. **Mirror Orient**
+changes how the joints face, and **Mirror Joints** changes where they are.
+
+**Where to find it**
+
+| Place | What to use |
+|---|---|
+| Tail Setup | **Mirror Orient (L/R orientation)** and **Mirror Joints (L/R positions)**, then **Run Setup** |
+
+**What you can do**
+
+| To | Do this |
+|---|---|
+| Make a pair bend symmetrically | Tick **Orient Joints** and **Mirror Orient** |
+| Correct the shape or position of one side | Tick **Mirror Joints** as well |
+| Create the missing side | List the finished side in **Edit Rig Parts**, set it as **Mirror Source Side**, and tick **Mirror Joints**. The other side is built and added to the list |
+
+**What each step changes**
+
+| Step | Orientation | Positions | Hierarchy | Can create a chain |
+|---|---|---|---|---|
+| **Mirror Orient** | Mirrored | Kept | Kept | No |
+| **Mirror Joints** | Kept, unless **Mirror Orient** is ticked | Mirrored | The first joint moves under the mirror of the source's parent | Yes |
+
+**Limits**
+
+- The mirror plane goes through the world origin.
+- Mirroring copies the source as it is, with any twist. Tick **Orient Joints**
+  to clean it first.
+- If the parent a chain should go under can't be found, the chain stays where
+  it is and is reported.
+- If the two sides don't have the same chains in the same hierarchy,
+  **Mirror Joints** renames the target side to `<name>_delN` and builds a new
+  one. Skin and constraints stay on the renamed joints. This happens only when
+  every chain of the source side is on the list.
+
+**Settings**
+
+| Setting | Where | Effect |
+|---|---|---|
+| `MIRROR_ORIENT`, `MIRROR_JOINTS` | The two tick boxes | Run the steps |
+| `MIRROR_SOURCE_SIDE` | **Mirror Source Side** | The side that is copied. The other side is overwritten |
+| `MIRROR_AXIS` | **Mirror Axis (plane normal)** | The direction across the character. With x, left and right are along X |
+| `MIRROR_BEHAVIOR` | The menu beside **Mirror Orient** | See [Mirror behavior](#mirror-behavior) |
 
 ### Mirror behavior
 
-`MIRROR_BEHAVIOR` picks how `MIRROR_ORIENT` orients the mirrored side.
+Decides which movements of a mirrored pair look symmetrical when both sides get
+the same values.
 
-A frame has six things it could mirror: a rotation about each of its three
-axes, and a translation along each. Compare each target axis to the
-reflection of its partner's. A rotation mirrors when the two point opposite,
-and a translation mirrors when they point the same way. A reflection flips
-handedness, so a right-handed frame points an odd number of its axes
-opposite: one, or all three. Rotations mirrored plus translations mirrored is
-therefore always exactly three, and the behavior decides which three.
+**Where to find it**
 
-| Value | Axes | Rotations mirror | Translations mirror |
-|-------|------|------------------|---------------------|
-| `mirror` (default) | `-aim -roll -up` | all three | none |
-| `symmetric` | `+aim +roll -up` | up | aim, roll |
-| `parallel` | `+aim -roll +up` | roll | aim, up |
+| Place | What to use |
+|---|---|
+| Tail Setup | The menu beside **Mirror Orient (L/R orientation)** |
 
-`aim` runs down the chain (`ORIENT_AIM_AXIS`), `up` is `ORIENT_UP_AXIS`, and
-`roll` is the remaining axis.
+**Behaviors**
 
-`mirror` is Maya's `mirrorJoint -mirrorBehavior`, and it is the default
-because everything this rig is posed by is a rotation: curl, wave, noise,
-twist and roll, every FK control gizmo, and the spline `mid_rot` control. It
-spends its three there. The one dial it costs is `offset`, a slide along the
-aim, which a sign covers.
+The aim axis runs down the chain and the up axis is the one set as **Up Axis**.
+Roll is the third axis. A minus means that the axis points the opposite way to
+the mirror image of the source's axis.
 
-Its price is the reversed aim, which two places are told about rather than
-left to discover. The spline IK's advanced twist takes a negative forward
-axis (`rig_tail_stretch.build_advanced_twist`), and a translation along the
-aim reverses, which `rig_tail_mirror.translation_signs` reports.
+| Behavior | Axes | Rotations that mirror | Translations that mirror |
+|---|---|---|---|
+| Mirror | `-aim -roll -up` | All three | None |
+| Symmetric | `+aim +roll -up` | Up | Aim, roll |
+| Parallel | `+aim -roll +up` | Roll | Aim, up |
 
-`symmetric` and `parallel` differ by a 180 degree roll about the aim, so
-**Roll Chain** at 180 on the target side converts one into the other for a
-single chain. `mirror` reverses the aim, which no roll about it can reach.
+Mirror suits a rig that is posed by rotating its controls, and it is what
+Maya's own **Mirror Joints** calls Behavior. With it, the aim axis of the
+mirrored side points back up the chain.
 
-Whatever the behavior, `rig_tail_mirror` measures how a pair's chains
-actually relate and negates what does not already agree, so curl, wave,
-noise, twist, roll and offset obey the behavior on all three axes
-(`MIRROR_SLIDERS`). A stored config keeps its own value, so changing the
-default does not silently re-orient an existing rig.
+The build reads the joints and not the setting. It gives the curl, wave, noise,
+twist, roll and offset attributes the signs that make the pair follow the behavior
+you chose.
 
-The setting and the skeleton can therefore disagree. Nothing the build reads
-depends on the setting, since every sign and the spline's forward axis are
-measured off the joints, so the rig comes out right either way, and
-`rt_mirror.aim_reversed` logs the disagreement.
+**Limits**
 
-### Include / Exclude
+- A rig keeps the behavior its skeleton was mirrored with until you run Setup
+  again. If the setting and the skeleton disagree, the build logs it.
+- [Roll Chain](#roll-chain) at 180 turns Symmetric into Parallel and back on
+  one chain. No roll gives Mirror.
 
-`RIGPARTS_EXCLUDE` holds rig parts that both the batch Setup operations and
-the build skip. Parts move between the **Include** and **Exclude** columns in
-the *Edit Rig Parts* editor.
+**Settings**
 
-Excluded names stay in `RIGPARTS`, so they keep their place in the roster,
-stay renameable, and still resolve for L/R pairing.
+| Setting | Where | Effect |
+|---|---|---|
+| `MIRROR_BEHAVIOR` | The menu beside **Mirror Orient** | `'mirror'`, `'symmetric'` or `'parallel'` |
 
-| Phase | An excluded part |
-|-------|------------------|
-| Setup | Is not oriented, not mirrored and not unbound, so its skin survives a run aimed at another tail. Excluding one side of a pair stops that pair mirroring. |
-| Build | Is not torn down and not rebuilt. Its controls, curves, clusters, SDK curves, FX network and geometry bind are left as they are, and its IKFK mode is not reset. |
+### Stray joints
 
-Two things stay roster-wide. Anything the cog owns per tail (the IKFK switch,
-the dashboard override flag) is still created for excluded parts, because
-their rig is still in the scene and still needs those channels. Cleanup
-treats such a node as stale only when its part leaves `RIGPARTS` entirely.
-And `cleanup_rig`'s SDK animation-curve sweep spares the curves whose driven
-node belongs to an excluded part (`excluded_sdk_curves`).
+Finds joints that confuse Setup and renames them, so that each rig part name
+belongs to one chain. It runs at the start of every Setup run.
 
-`rig_tail_single` and `rig_tail_selected` name their parts outright and lift
-the exclusion on what they were asked to build, so an explicit request is
-never a silent no-op. `rig_tail_multiple` honours the exclusion as it stands.
+**What counts as stray**
+
+| Kind | Example |
+|---|---|
+| Maya added digits to a name that was already in use | `BN_L_wing_base_jnt1` |
+| A chain of one side sits under a joint of the other | `BN_L_finridge_jnt` under `BN_R_fin_jnt` |
+| A second chain with the same name, when the other side shows which one is right | Two `BN_L_fin_jnt`, and only one under the parent that mirrors the right side |
+
+**What happens to them**
+
+- They are renamed to `<name>_delN`. Nothing is deleted.
+- They are put in the set `rig_tail_review_SET`, so you can check them and
+  delete them yourself.
+- The joints of an excluded tail are never renamed.
+
+**Limits**
+
+- When two chains have the same valid name and nothing shows which is right,
+  Setup leaves that rig part alone, puts both chains in the set and reports the
+  run as incomplete. Rename or delete one of them, then run Setup again.
+
+### Roll Chain
+
+Rolls whole chains around their own length, without moving a joint. Use it when
+a chain is oriented cleanly but faces the wrong way.
+
+**Where to find it**
+
+| Place | What to use |
+|---|---|
+| Tail Setup | **Roll Chain (per-tail fix-up)** |
+
+**What you can do**
+
+| To | Do this |
+|---|---|
+| Choose the chains | Select any joint of each one and click **Select**, or type the names in **Chain** |
+| Roll them | Set the angle in **Roll (deg)** and click an arrow. The left arrow rolls by minus the angle, and the right arrow by plus |
+
+It acts at once. **Run Setup** and **Dry Run** don't affect it. One undo
+reverses a click, however many chains it rolled.
+
+**Functions** (`rig_tail_setup`)
+
+| Function | What it does |
+|---|---|
+| `roll_chain(rigname, degrees)` | Rolls the chain of one rig part |
 
 ### Geometry during Setup
 
-Re-orienting or moving a bound joint would drag the mesh, so affected
-geometry is re-baselined onto the new pose afterwards with painted weights
-kept, or with `KEEP_WEIGHTS` off, unbound and left for the build to rebind.
-With `BIND_GEOMETRY` off there is no rebind to follow, so Setup preserves and
-re-baselines regardless. Any stored rest pose is cleared either way, so the
-build recaptures it.
+Changing a bound joint would move the mesh with it. Setup prevents that, and
+what it does depends on two options in Tail Builder:
 
----
+| **Bind Geometry** | **Keep Weights** | What Setup does |
+|---|---|---|
+| On | On | Keeps the skin and its weights, and makes the new pose the bind pose |
+| On | Off | Unbinds the mesh. The next build binds it again, and painted weights are lost |
+| Off | Either | Keeps the skin and its weights, and makes the new pose the bind pose |
 
-## Joint Chain Build
+Setup also clears the stored [rest pose](#terms) of the chains it changes, and
+the next build stores the new one.
 
-Three layers, split so the math is testable without Maya.
+## Rig features
 
-**Spacing.** Shape is a centripetal Catmull-Rom curve through the chain's own
-positions, and distribution is where along that arclength each joint sits.
-The profiles are analytic functions of `j/(n-1)`, which makes them
-count-independent and idempotent. Catmull-Rom and PCHIP both reproduce their
-knots, so re-spacing at an unchanged count returns the chain untouched, and
-re-applying a profile to its own result is a no-op. Shrinking is the one
-lossy operation, because curvature between retained joints is unrecoverable
-by any algorithm.
+These are the parts of a built rig. Which ones a tail has depends on the
+options it was built with in [Tail Builder](#tail-builder).
 
-Both parametric profiles taper the same way. Power and Ratio start with long
-segments at the base and shorten toward the tip, so a larger number is a
-stronger taper in either mode, and Invert is the single control that swaps
-direction. Power evaluates `t**(1/k)` to get there.
+### Modes
 
-**Scene layer.** `rig_tail_chain_build` resolves a selection into chain
-specs, guards them, resamples through the spacing layer and writes the
-result. Joints are reused in place, so names, rotate orders and custom
-attributes survive wherever the count allows. `_ORIGINALS` maps a chain
-root's long DAG path to the positions first seen this session, so a sequence
-of count changes costs one approximation rather than one per step. It is a
-module global, dies on reload, writes nothing to the scene, and re-baselines
-when the chain stops matching what was last written.
+A mode is a way to control the tail. Each tail has its own mode, and only the
+controls of that mode are visible.
 
-A skinned, rig-driven, branching or degenerate chain aborts before anything
-moves, and each listed chain is guarded on its own, so one bad chain still
-leaves the others rebuilt.
+**Where to find it**
 
-The tool writes positions only. Orientation belongs to Setup, and **Orient
-joints** is an opt-in convenience that calls `rig_tail_setup.aim_frames`
-read-only so the two tools agree. The one other channel a rebuild writes is
-the display `radius`, fitted to the new spacing.
+| Place | What to use |
+|---|---|
+| Tail Picker | **Switch Mode to**, in the **Modes** panel |
+| Channel box | **IKFK Switch** on the tail's controls, or the switch with the tail's name on the cog |
 
-**Window.** `rig_tail_chain_build_ui` is stateless: every option is a widget
-read at click time, with no config file and no preferences. What it remembers
-is scene state, meaning which chains Select found and which joint of each was
-picked.
+**Modes**
 
----
+| Mode | How it moves the tail | Built with |
+|---|---|---|
+| SplineIK | A fixed set of controls at the base, middle and top bends the whole tail | **IK** |
+| IK | A row of controls. Each one follows the control before it | **IK** |
+| Float | A row of controls that move independently of each other | **IK** |
+| FK | The controls rotate the joints. See [Variable FK](#variable-fk) and [Indiv FK](#indiv-fk) | **FK** |
 
-## Tail Reload
+A tail that is built with FK only has one mode and no switch.
 
-`TailReload` opens no window. It drops every `rig_tail*` module and
-`logger_config` from `sys.modules`, re-imports them under the `rt_*` aliases,
-and leaves a commented workflow in the Script Editor covering the chain,
-setup, build and test calls.
+**Limits**
 
-It is the only button that re-imports `rig_tail_constants`, so it is what
-picks up an edit to that file without a Maya restart. The trade-off is that
-it resets the session state that module carries: the settings edited in the
-UI return to the loaded config.
+- A switch in the channel box changes the mode at once, and the tail moves to
+  wherever the new mode's controls are. To hold the pose, see
+  [Matching a pose](#matching-a-pose).
 
----
+**Settings**
 
-## Configuration / Constants
+| Setting | Where | Effect |
+|---|---|---|
+| `BUILD_FK`, `BUILD_IK` | **FK** and **IK** in Tail Builder | Decide which modes are built |
+| `NUM_CTRL_IK` | **Edit Constants: Number of Controls** | The number of IK and Float controls. The SplineIK controls stay the same |
+| `IKFK_MODES_ALL` | **IKFK_MODES** in **Edit Naming: IKFK, Switch, Divider** | The names of the modes. Keep the order, because the build goes by position |
 
-`rig_tail_constants` holds every setting, the session's roster and the
-caches. It is data and config helpers only, with no dependency on the modules
-that reload around it.
+A tail starts in FK if FK is built, and in SplineIK if not.
 
-| Group | Constants |
-|-------|-----------|
-| Roster | `RIGPARTS`, `RIGPARTS_EXCLUDE`, `ROOT` |
-| Naming | `JOINT`, `CTRL`, `CTRL_GRP`, `SDK_GRP`, and the rest of the templates |
-| Build options | `BUILD_FK`, `BUILD_IK`, `INDIV_FK`, `MAIN_CONTROLLER` |
-| Control counts | `NUM_CTRL_FK`, `NUM_CTRL_IK` |
-| Modes | `IKFK_MODES_ALL` (positional: SplineIK, IK, Float, FK), `IKFK_SWITCH` |
-| Setup | `ORIENT_JOINTS`, `MIRROR_ORIENT`, `MIRROR_JOINTS`, `MIRROR_DRYRUN`, `MIRROR_AXIS`, `MIRROR_SOURCE_SIDE`, `MIRROR_BEHAVIOR`, `ORIENT_AIM_AXIS`, `ORIENT_UP_AXIS`, `ORIENT_UP_MODE` |
-| Geometry | `BIND_GEOMETRY`, `KEEP_WEIGHTS`, `JOINT_POS_TOLERANCE` |
-| Appearance | `COLOR_OVERRIDE`, `COLOR_SKELETON`, `BN_COLOR`, `IK_COLOR`, `FK_COLOR`, `PRESERVE_CTRL` |
-| Effects | `EFFECTS` |
+### Variable FK
 
-`IKFK_SWITCH` embeds `':'.join(IKFK_MODES)` as its enum string, so
-`rebuild_derived()` regenerates it after `IKFK_MODES` changes.
-`COLOR_OVERRIDE` maps a name to a Maya override index, 1 to 31.
-`PRESERVE_CTRL` is keyed by control type, so shapes can be held per set.
+A row of FK controls that slide along the tail. Each one bends the joints
+around it, so a few controls can pose a long tail.
 
-Two effect limits live with the code that applies them, in `rig_tail_anim`:
-`CURL_DEGREES_PER_UNIT` and `CURL_MAX_JOINT_DEGREES`. `MIRROR_SLIDERS`, the
-list of dials that carry a mirror sign, lives in `rig_tail_mirror`.
+**Where to find it**
 
-Settings round-trip through a JSON config. `FORCE_REBUILD` is deliberately
-not loaded, since forcing is a per-click action of the Build UI's button.
+| Place | What to use |
+|---|---|
+| Tail Builder | **FK** |
+| Channel box | **Position** and **Falloff**, on each variable FK control |
 
-| Function | Purpose |
-|----------|---------|
-| `save_config(path=None)` | Write every user-editable value to JSON |
-| `load_config(path=None)` | Read a config and apply it to the module |
-| `get_user_editable_config()` | The dict that round-trips through a config |
-| `active_rigparts()` | `RIGPARTS` minus `RIGPARTS_EXCLUDE` |
-| `effects_enabled()` | Whether any FX option is on |
-| `ikfk_mode_index(name)` | Index of a mode in `IKFK_MODES`, or None |
-| `ikfk_fk_mode_index()` / `ikfk_default_index()` | The FK slot, and the startup mode |
-| `update_ikfk_modes(modes)` | Replace the mode list and rebuild what derives from it |
-| `rebuild_derived()` | Regenerate values derived from other constants |
+**What you can do**
 
-`CONFIG_FILE` is the default path, and `LOADED_CONFIG` names the file
-currently in effect.
+| To | Do this |
+|---|---|
+| Bend the tail | Rotate a control. The controls after it follow |
+| Bend a different part of the tail | Change **Position**. 0 is the base and 10 is the tip |
+| Bend a longer or shorter part | Change **Falloff**. A higher value spreads the same bend over more joints |
+| Turn the whole tail at its base | Rotate the up-vector control at the base |
 
----
+**Num Joints** and **Orig Position** are for information only. They show how
+many joints the control bends, and where it was built.
 
-## Testing
+**Settings**
 
-Four test modules. None is needed to run the rig, since they are for
-changing it. Each prints a PASS/FAIL summary and returns a bool.
+| Setting | Where | Effect |
+|---|---|---|
+| `BUILD_FK` | **FK** in Tail Builder | Builds these controls |
+| `NUM_CTRL_FK` | **Edit Constants: Number of Controls** | How many there are |
 
-| Module | Covers | Needs a scene |
-|--------|--------|---------------|
-| `rig_tail_chain_test` | Joint Chain Build | math half no, scene half yes |
-| `rig_tail_setup_test` | Tail Setup | yes |
-| `rig_tail_build_test` | A built rig | yes |
-| `rig_tail_meta_test` | The rig manifest | builds its own |
+To learn how the bend is shared out or to change it, read the guide at the top
+of [`rig_tail_fk.py`](rigTail/scripts/rig_tail_fk.py).
 
-The last needs no skeleton. `rig_tail_test_fixture.build_fixture` opens a
-new scene, draws synthetic curved chains and builds them, so the tests run
-the same in a GUI session and headless:
+### Indiv FK
+
+An FK control on every joint, for exact shapes. The controls work together with
+the variable FK controls and add to their bend.
+
+**Where to find it**
+
+| Place | What to use |
+|---|---|
+| Tail Builder | **Indiv FK**. It needs **FK** |
+
+**Limits**
+
+- These controls have no stretch, twist or effect attributes of their own. Use
+  the ones on the tail's base control.
+- Without Indiv FK, matching an IK pose in FK is close and not exact. See
+  [Matching a pose](#matching-a-pose).
+
+**Settings**
+
+| Setting | Where | Effect |
+|---|---|---|
+| `INDIV_FK` | **Indiv FK** in Tail Builder | Builds these controls. Changing it causes a full teardown |
+
+### Stretch and squash
+
+Makes a tail longer or shorter, and thinner or thicker to match.
+
+**Where to find it**
+
+| Place | What to use |
+|---|---|
+| Tail Builder | **Stretchy** |
+| Channel box | The attributes under STRETCH, on the tail's base control and most of its other controls. The attributes under JNT SCALE are on the base control only |
+
+**Attributes**
+
+| Attribute | Range | What it does |
+|---|---|---|
+| **Stretch** | -10 to 10 | Changes the length. 10 makes the tail half as long again, and -10 makes it half as long. In the IK modes it moves the controls apart, so the result can differ a little |
+| **Squash** | -10 to 10 | Changes the thickness only. Above 0 is thicker |
+| **Preserve Volume** | 0 to 1 | How much a longer tail gets thinner, and a shorter one thicker. 0 switches it off |
+| **Jnt Scale YZ** and a number | 0.5 to 10 | Multiplies the thickness at that joint |
+
+In the IK modes the tail also stretches when you pull its controls apart. In FK
+only **Stretch** changes the length.
+
+**Limits**
+
+- The length stays between 0.1 and 2 times the rest length.
+- Without **Stretchy**, a tail keeps its length and stops short of a control
+  that is too far away.
+
+**Settings**
+
+| Setting | Where | Effect |
+|---|---|---|
+| `EFFECTS['stretchy']` | **Stretchy** in Tail Builder | Builds these attributes |
+
+To learn how the length and thickness are worked out or to change that, read
+the guide at the top of
+[`rig_tail_stretch.py`](rigTail/scripts/rig_tail_stretch.py).
+
+### Twist, roll and offset
+
+Turns a tail around its own length, or slides it along its length. Every tail
+has these attributes.
+
+**Where to find it**
+
+| Place | What to use |
+|---|---|
+| Channel box | The attributes under TWIST, on the tail's base control, and on the SplineIK, IK and Float controls |
+
+**Attributes**
+
+| Attribute | What it does |
+|---|---|
+| **Twist** | Turns the tail around its length, more toward the tip |
+| **Roll** | Turns the whole tail around its length |
+| **Offset** | Slides the joints along the tail |
+
+**Limits**
+
+- In the IK modes, Twist and Roll keep the shape of the tail. In FK they turn
+  each joint on its own axis, so a bent tail also changes shape.
+- Offset follows the curve in the IK modes. In FK it moves the tail as a whole,
+  so the two don't match exactly.
+
+### Animation effects
+
+Adds a curl, a wave or noise on top of the pose, in any mode.
+
+**Where to find it**
+
+| Place | What to use |
+|---|---|
+| Tail Builder | **Wave**, **Curl**, **Noise** and **Loop** |
+| Channel box | The attributes under ANIMATION, on the tail's base control |
+
+**Attributes**
+
+| Attribute | What it does |
+|---|---|
+| **Curl X**, **Curl Y**, **Curl Z** | Rolls the tail up around that axis. The value sets the total bend, whatever the number of joints |
+| **Curl Falloff** | Where the bend goes. Higher moves it toward the tip |
+| **Wave X**, **Wave Y**, **Wave Z** | The strength of a wave that moves along the tail |
+| **Wave Frequency** | How many waves fit along the tail |
+| **Wave Speed** | How fast the wave moves. At 0 it stays still |
+| **Wave Falloff** | Where the wave is strongest. Higher moves it toward the tip |
+| **Noise** | The strength of small random movements |
+| **Noise Frequency**, **Noise Speed** | How fast they change |
+| **Loop** | Repeats the wave and the noise without a jump |
+| **Loop Frame** | The length of one loop, in frames |
+
+**Limits**
+
+- While **Loop** is on, frequency and speed are rounded to whole numbers, so
+  that the loop closes.
+- **Loop Frame** also changes the speed of the wave and the noise while **Loop**
+  is off.
+- A joint bends by at most 90 degrees from a curl. On a tail with few joints, a
+  strong curl stops growing at the tip. Lower **Curl Falloff** to spread it.
+
+**Settings**
+
+| Setting | Where | Effect |
+|---|---|---|
+| `EFFECTS` | **Wave**, **Curl**, **Noise** and **Loop** in Tail Builder | Which attributes are built |
+
+On a mirrored pair, the same value on both sides gives a mirrored result. See
+[Mirror behavior](#mirror-behavior).
+
+To learn how an effect is built or to add one, read the guide at the top of
+[`rig_tail_anim.py`](rigTail/scripts/rig_tail_anim.py).
+
+### Main Controller
+
+Puts one set of attributes on the cog that can drive every tail. Use it to
+animate several tails together.
+
+**Where to find it**
+
+| Place | What to use |
+|---|---|
+| Tail Builder | **Inherit (Attrs from)**, in the **Rig** row. It needs at least two rig parts |
+| Channel box of the cog | The attributes under ALL TAILS, and under INHERIT an attribute for each tail, such as **L Tail Inherit** |
+| Channel box of a tail | **Attrs from**, under INHERIT |
+| Tail Picker | **Attrs from**, in the **Inherit** panel |
+
+**What you can do**
+
+| To | Do this |
+|---|---|
+| Move several tails with one attribute | Set their **Attrs from** to Cog, then change the attribute under ALL TAILS on the cog |
+| Give a tail its own attributes again | Set its **Attrs from** to Base, which is the default |
+
+**Where the values come from**
+
+| **Attrs from** | The tail uses |
+|---|---|
+| Cog | The ALL TAILS attributes. The same attributes on the tail's own controls have no effect |
+| Base | The attributes on its own base control |
+
+Use the **Cog** and **Base** buttons in Tail Picker. **Base** copies the ALL
+TAILS values and keys to the tail first, so the tail doesn't move. Once a tail's
+**Attrs from** has keys, both buttons set a key at the current frame. If a driven key, a connection, an expression or
+an animation layer drives an ALL TAILS attribute, the tail's own attribute follows
+the same driver. Changing **Attrs from** in the channel box doesn't copy
+anything.
+
+**Limits**
+
+- Every build puts its tails on Base, with the ALL TAILS values and keys copied
+  to them first, so nothing moves. A tail that you set to Cog has to be set to
+  Cog again after each build, unless its **Attrs from** has keys.
+- The mode is never shared. Each tail has its own switch.
+- The thickness attributes under JNT SCALE are never shared.
+- A build and Remove Rig delete only the attributes Rig Tail makes on the cog.
+  Your own stay, with their keys, even with a similar name such as `all_fingers`
+  or `hand_override`. The same goes for condition nodes, such as a
+  `hand_override_condition`.
+- **Base** is refused if one of the tail's own attributes is locked, or driven
+  by anything but ordinary keys, because the copy would overwrite it. The
+  message says which attribute and what drives it. Unlock the attribute or break
+  the connection first.
+
+**Settings**
+
+| Setting | Where | Effect |
+|---|---|---|
+| `MAIN_CONTROLLER` | **Inherit (Attrs from)** in Tail Builder | Builds the ALL TAILS attributes and the Inherit attributes |
+
+**Functions** (`rig_tail_matchpose`)
+
+| Function | What it does |
+|---|---|
+| `switch_inherit(rig, cog, key=None)` | Sets a tail's **Attrs from** to Cog (`cog=True`) or Base, as the Picker's buttons do. `rig` is a `RigPart`. `key=None` sets a key if **Attrs from** has keys, and `False` sets none |
+
+To add a shared attribute or to change how the values are chosen, read the guide
+at the top of [`rig_tail_ctrlall.py`](rigTail/scripts/rig_tail_ctrlall.py).
+
+### Geometry binding
+
+Binds the mesh of each tail to its BN joints during a build. Two options decide
+what happens to a mesh and its weights.
+
+**Where to find it**
+
+| Place | What to use |
+|---|---|
+| Tail Builder | **Bind Geometry**, and **Weights** in the **Keep** row |
+
+**Options**
+
+| **Bind Geometry** | **Keep Weights** | A mesh that isn't bound | A mesh that is bound |
+|---|---|---|---|
+| On | On | Is bound | Keeps its weights. Missing BN joints are added with no weight |
+| On | Off | Is bound | Is bound again, and painted weights are lost |
+| Off | Either | Is left alone | Is left alone |
+
+The rest of a mesh's history, such as a blendShape, is kept with any of these.
+
+Turn **Bind Geometry** off for a mesh that somebody else owns, or one that a
+wrap or a blendshape drives. The rig is still built.
+
+**Which mesh belongs to a tail**
+
+The mesh has the rig part's name. The name can have `geo`, `mesh` or `geometry`
+added, and a number. For the rig part `L_tail`, examples are `L_tail`,
+`L_tail_geo` and `L_tail_01`.
+
+The build finds it in the `geometry` group or at the top level of the scene. At
+the top level, a mesh that is already skinned to other joints only is left
+alone.
+
+**Limits**
+
+- A joint that is added with no weight doesn't move the mesh until you paint it.
+  The window asks before a build does this.
+- A mesh in `geometry` that you skinned yourself, such as the body, moves twice
+  as far when you move the top group. Move the rig with the root control, or set
+  **Relative Space Mode** on the mesh's skinCluster to **Local**. The build does
+  that for the meshes it binds, except one that was moved after it was bound.
+- Setup follows the same two options. See
+  [Geometry during Setup](#geometry-during-setup).
+
+**Settings**
+
+| Setting | Where | Effect |
+|---|---|---|
+| `BIND_GEOMETRY` | **Bind Geometry** in Tail Builder | Off: no skinCluster on a mesh is changed |
+| `KEEP_WEIGHTS` | **Keep Weights** in Tail Builder | Off: the mesh is bound from scratch |
+
+## Animation features
+
+These work on a built tail, also on a referenced rig. [Tail Picker](#tail-picker)
+has a button for most of them.
+
+### Matching a pose
+
+Changes the mode without moving the tail. The controls of the new mode are
+posed first, so that the joints stay where they are.
+
+**Where to find it**
+
+| Place | What to use |
+|---|---|
+| Tail Picker | **Match pose when switching**, and **Match Pose to**, in the **Modes** panel |
+| Script | `rig_tail_matchpose.match_selected()` |
+
+**What you can do**
+
+| To | Do this |
+|---|---|
+| Change mode and hold the pose | Tick **Match pose when switching**, then click a mode under **Switch Mode to** |
+| Pose the current mode like another mode, without switching | Click that mode under **Match Pose to** |
+
+A match is one undo step. If the tail's **IKFK Switch** has keys, the match keys
+every channel it writes: one key on the current frame, and one on the frame
+before. The second holds the old motion, so the frames before the match stay as
+they were. If the switch has no keys, only channels that are already animated
+are keyed.
+
+Every mode uses the up-vector controls and the tail's own **Stretch**, so their
+keys after the match were made for the old mode. If the **IKFK Switch** is keyed
+to another mode later on, the match holds these channels at the matched pose up
+to that frame, and keys their old value there.
+
+**How close the match is**
+
+| From | To | Result |
+|---|---|---|
+| SplineIK, IK or Float | IK or Float | Exact |
+| IK or Float | SplineIK | Exact unless `NUM_CTRL_IK` is higher than the number of main SplineIK controls. Then it is close |
+| SplineIK, IK or Float | FK, with Indiv FK built | Exact if the tail's base hasn't moved and it is stretched evenly. Otherwise close |
+| SplineIK, IK or Float | FK, without Indiv FK | Close |
+| FK | SplineIK, IK or Float | Close. A sharp bend in FK is smoothed |
+
+**Limits**
+
+- Into FK, the match may have to change **Stretch** to get the right length.
+  If the tail takes **Stretch** from the cog and other tails need another value,
+  the tail's **Attrs from** is set to Base, so that the others don't move.
+- If the tail's **IKFK Switch** is locked, or driven by anything but ordinary
+  keys, such as a driven key or an animation layer, the match says so and changes
+  nothing.
+- Any other channel that is locked, or driven by anything but ordinary keys, is
+  left alone, with a warning. The tail can then end up away from its pose.
+- After the match, the tail can move away from its old motion, up to the next
+  keys. Those keys were made for the old mode. Go to each later pose, set it
+  again in the new mode, and key it.
+- Keys on the up-vector controls or **Stretch** between the match and the next
+  mode change stay, and the tail moves towards them. Delete those keys, or set
+  them again in the new mode.
+- When the switch goes back to a mode that has its own animation, the tail jumps
+  to that animation. To go back without a jump, delete the switch's key on that
+  frame and match back to the mode there.
+- If the **IKFK Switch** has no keys, the match changes the mode for the whole
+  shot, and so does any channel without keys. Key the switch before the first
+  match in an animated shot.
+- If a curve is set to repeat before or after its keys, such as with Cycle, the
+  new keys are repeated too, and earlier frames can change. Bake the curve first.
+- Matching out of FK needs the rest frames that a build stores in the tail's
+  manifest. A tail without them can't match out of FK. The match says so and
+  changes nothing.
+
+**Functions** (`rig_tail_matchpose`)
+
+| Function | What it does |
+|---|---|
+| `match_and_switch(rig, mode, key=None, fit_layout=False)` | Matches one tail and switches it. `rig` is any node of the tail, or a `RigPart`. Raises `ValueError`, and changes nothing, if the switch is locked or driven by anything but ordinary keys |
+| `match_selected(mode, key=None, fit_layout=False)` | Does the same for every tail with a selected node, of any character in the scene. If one of them can't be matched, none is switched |
+| `can_match(rig, mode, source=None)` | Returns whether a match is possible, whether it is exact, and the reason if not |
+| `check_match(rig, mode, source=None)` | Raises the error that `match_and_switch` would raise, and changes nothing |
+
+- `mode` is a mode's name or index.
+- `key=None` keys every channel the match writes if the mode switch has keys, and
+  otherwise what is already animated. `True` keys every channel, and `False`
+  keys nothing. A channel that is keyed also gets a key on the
+  frame before, which holds its old value.
+- `fit_layout=True` lets a match into variable FK change **Position** and
+  **Falloff** too. The result is closer and takes longer.
+
+To learn how a match works or to change it, read the guide at the top of
+[`rig_tail_matchpose.py`](rigTail/scripts/rig_tail_matchpose.py).
+
+### Space switching
+
+Changes what a control follows, without moving the control. Use it to leave
+the tip of a tail in place while the body moves, or to hold a whole tail still.
+
+**Where to find it**
+
+| Place | What to use |
+|---|---|
+| [Tail Picker](#tail-picker) | The **Spaces** panel. It shows the first picked tail: a menu for its base control, and one for the tip control of the current mode |
+| Channel box | **Space**, on the control, below **IKFK Switch**. This changes the space but doesn't hold the control in place |
+| Script | `rig_tail_space.switch_space()` |
+
+**What you can do**
+
+| To | Do this |
+|---|---|
+| Leave the tip in place | Set the tip control of the tail's current mode to World |
+| Hold the whole tail still | Set the base control to World |
+| Go back to normal | Pick the first space in the menu. It is the default |
+| Follow an object outside the rig, such as a hip joint | Add the object to `SPACES_EXTRA` and rebuild |
+
+A switch is one undo step. If the control's **Space** has keys, the switch keys
+every channel it writes: one key on the current frame, and one on the frame
+before. The second holds the old motion, so the frames before the switch stay as
+they were. If **Space** has no keys, only channels that are already animated are
+keyed.
+
+**Controls that can switch**
+
+| Control | Name in the Picker | Built | Spaces, default first |
+|---|---|---|---|
+| Base control | Base | Always | Cog, Root, World |
+| SplineIK top control | Spline top | With IK | Spline, Base, Cog, Root, World |
+| Last control of the IK mode | IK tip | With IK | IK, Base, Cog, Root, World |
+| Last control of the Float mode | Float tip | With IK | Base, Cog, Root, World |
+
+The FK controls have no spaces of their own. In FK mode, use the base control,
+which moves the FK tail too. To leave the tip in place, change to a mode that has
+a tip control.
+
+If the IK mode has only one control, that control has no IK space and its
+default is Base. Objects from `SPACES_EXTRA` come after World in every list.
+
+**Spaces**
+
+| Space | The control follows |
+|---|---|
+| Spline | The rotation control in the middle of the spline |
+| IK | The IK control before it |
+| Base, Cog, Root | The rig control of that name |
+| World | Nothing. It stays fixed in the scene |
+| An object's name | That object, from `SPACES_EXTRA` |
+
+**Limits**
+
+- The last Float control keeps its position but turns with the new space,
+  because its rotation is locked.
+- **Stretch** still moves a tip control that is in World.
+- [Matching a pose](#matching-a-pose) can move a control that is in World. The
+  control stays in that space.
+- A control stays in its space, with a warning, if its **Space**, translate or
+  rotate is driven by anything but ordinary keys, such as a constraint, a driven
+  key or an animation layer, or if its **Space** or translate is locked. The other
+  controls still switch.
+- After the switch, the control can move away from its old motion, up to the next
+  keys. Those keys were made for the old space. Go to each later pose, set it
+  again in the new space, and key it.
+- If **Space** has no keys, the switch changes the space for the whole shot, and so
+  does any channel without keys. Key **Space** before the first switch in an
+  animated shot. A curve that is set to repeat has the same limit as in
+  [Matching a pose](#matching-a-pose).
+
+**Settings**
+
+| Setting | Where | Effect |
+|---|---|---|
+| `BUILD_IK` | **IK** in Tail Builder | Off: only the base control can switch |
+| `NUM_CTRL_IK` | **Edit Constants: Number of Controls** in Tail Builder | Decides which IK and Float control is the last one |
+| `SPACES_EXTRA` | The config file, or a script | Adds each listed object to every space control. An object that isn't in the scene is left out, with a warning in the build log |
+
+A new setting takes effect at the next build, and for `SPACES_EXTRA` a light
+rebuild is enough. A rebuild keeps the space each control is in while **Keep
+Keys** is on. See [Rebuilding a rig](#rebuilding-a-rig).
+
+**Functions** (`rig_tail_space`)
+
+| Function | What it does |
+|---|---|
+| `switch_space(space, target=None, key=None)` | Switches the space controls in `target` to `space`, a name or an index. Raises `ValueError`, and changes nothing, if one of them doesn't have that space or if none of them can be switched |
+| `space_controls(target=None)` | Returns the space controls in `target` |
+| `spaces(ctrl)` | Returns the names of the control's spaces, default first |
+| `current_space(ctrl)` | Returns the name of the space the control is in, or `None` if it can't switch |
+
+- `target` is a control, a tail, or a list of them. Without it, the functions
+  use the selection. A joint counts as its whole tail, and a control that can't
+  switch is ignored.
+- `key=None` keys every channel the switch writes if the control's **Space** has
+  keys, and otherwise what is already animated. `True` keys every channel, and
+  `False` keys nothing. A channel that is keyed also gets a
+  key on the frame before, which holds its old value.
+- All of them work on a referenced rig, under any namespace.
+
+To learn how a switch works or to change it, read the guide at the top of
+[`rig_tail_space.py`](rigTail/scripts/rig_tail_space.py).
+
+### Posing
+
+Selects, resets, mirrors and keys the controls of a tail, and copies poses and
+keys from one tail or frame to another.
+
+**Where to find it**
+
+| Place | What to use |
+|---|---|
+| Tail Picker | The **Controls** and **Pose and Key** panels |
+| Script | The functions of `rig_tail_pose`, listed below |
+
+**What you can do**
+
+| To | Do this |
+|---|---|
+| Put controls back to their default pose | Click **Reset** |
+| Copy a pose to the other side | Select controls of one side and click **Mirror** |
+| Swap the poses of the two sides | Click **Flip** |
+| Put a tail's pose on other tails | Pick the tail and click **Copy** in the **Pose** row. Pick the others and click **Paste** |
+| Put a pose on another frame | Click **Copy**, go to the frame and click **Paste** |
+| Key controls | Click **Key** |
+| Copy keys to another tail or time | Highlight the frames on the time slider with Shift and drag, and click **Copy** in the **Key** row. Pick the tail, go to the first frame and click **Paste** |
+| Delete keys | Highlight the frames and click **Delete** |
+| Make the keys follow on from base to tip | Set the frames in the box after **Offset** and click **Offset**. Click it again to add more |
+| Leave the mode switch out of the Key row | Untick **Key Mode** in the **Modes** panel. It is on by default |
+| Add each tail's Inherit to the Key row | Tick **Key Inherit** in the **Inherit** panel. It is off by default |
+
+The Pose and Key buttons act on the selected controls of the picked tails. If
+none of their controls is selected, they act on the whole picked tails.
+
+Without highlighted frames, **Copy** and **Delete** in the **Key** row take the
+keys of the current frame. A key between two frames belongs to the earlier one.
+
+If you copy one tail, **Paste** puts it on every picked tail. If you copy
+several, each one goes back onto itself, or onto the tail of the same name in
+another reference.
+
+**What is changed**
+
+| Action | Channels |
+|---|---|
+| Reset, Mirror, Flip, pose Paste | Every keyable channel except visibility. Keys are set only where there are keys already |
+| Key | The same channels, all keyed. They include the space of a control |
+| Key Paste | The channels that have copied keys. The copied keys replace those in the frames they cover, and the others stay |
+| Key Delete | The same channels as Key. Only keys are deleted |
+| Mirror, Flip or pose Paste on a whole tail | The mode too |
+| Key Offset | Every keyed channel of the controls. Each control's keys move the number of frames in the box further than those of the control before it |
+| The Key row with **Key Mode** on | The mode switch of each tail too, also when only some of its controls are selected. Offset leaves it out |
+| The Key row with **Key Inherit** on | Each tail's Inherit too. Offset leaves it out |
+
+**Limits**
+
+- Mirror needs a pair, such as `L_tail` and `R_tail`. A tail in the center is
+  skipped, with a warning.
+- If a tail takes its attributes from the cog, and Reset, Mirror, Flip or a Paste
+  would change one of them, the tail's **Attrs from** is set to Base first. The other
+  tails don't move.
+- Key and Delete leave out the attributes a tail takes from the cog. Key those on
+  the cog.
+- Offset keeps the keys of the base control, and of the first control of each
+  kind, such as the first IK control, where they are. The SplineIK mid rotation control moves with the mid
+  control, and the end up-vector control with the last control of the current
+  mode. A negative number of frames moves the tip first.
+- Paste gives a tail the copied values as they are, and doesn't mirror them. Use
+  Mirror for that.
+- A control that the other tail doesn't have is left out of a Paste.
+- A Copy in the Key row that finds no keys keeps the keys copied before.
+- With the Parallel [mirror behavior](#mirror-behavior), a mirrored attribute
+  doesn't give a mirrored result.
+- A channel that is locked, or driven by anything but ordinary keys, such as a
+  driven key or an animation layer, is left alone, with a warning. The other
+  channels are still changed.
+- Mirror and Flip are refused, and change nothing, if the two sides aren't mirror
+  images of each other at rest. A control that is turned and locked, or driven,
+  doesn't count against them.
+- If the rotation of an IK control is connected or locked, Mirror and Flip may
+  not be able to mirror the end up-vector control, which follows it. They leave
+  its position and rotation alone, with a warning.
+
+**Functions** (`rig_tail_pose`)
+
+| Function | What it does |
+|---|---|
+| `controls(target=None, mode=None)` | Returns the controls in `target` |
+| `select(target=None, mode='all', add=False)` | Selects them. `add` keeps the current selection |
+| `reset(target=None, mode=None, key=None)` | Puts them back to their default pose |
+| `mirror(target=None, mode=None, flip=False, key=None)` | Poses the other side as the mirror image. `flip` swaps the two sides |
+| `copy_pose(target=None, mode=None)` | Returns their pose, for `paste_pose` |
+| `paste_pose(pose, target=None, mode=None, key=None)` | Puts a copied pose on them |
+| `key(target=None, mode=None, switch=False, inherit=False)` | Keys them |
+| `copy_keys(target=None, mode=None, frames=None, switch=False, inherit=False)` | Returns their keys, for `paste_keys` |
+| `paste_keys(keys, target=None, mode=None, switch=False, inherit=False)` | Puts copied keys on them, from the current frame on |
+| `delete_keys(target=None, mode=None, frames=None, switch=False, inherit=False)` | Deletes their keys |
+| `offset_keys(target=None, mode=None, step=1)` | Moves their keys later, each control `step` frames further than the one before it |
+
+- `target` is a control, a tail, or a list of them. Without it, the functions
+  use the selection. A joint counts as its whole tail. The cog belongs to no
+  tail and is ignored.
+- `mode` takes whole tails instead: `'all'` for every control, `'base'` for the
+  base control, `'active'` for the controls of the current mode, or the name of
+  a mode.
+- `key=None` keys what is already animated, `True` keys every channel that is
+  written, and `False` keys nothing.
+- `frames` is the first and last frame, such as `(1, 20)`. Without it, the
+  functions use the current frame.
+- `switch=True` adds the mode switch of each tail, and `inherit=True` its Inherit.
+
+To learn how a pose is mirrored or pasted, or to change it, read the guide at
+the top of [`rig_tail_pose.py`](rigTail/scripts/rig_tail_pose.py).
+
+## Settings
+
+Every setting, where to change it and what it does. Settings can be saved in a
+config file and used in another scene.
+
+**Where to find it**
+
+| Place | What to use |
+|---|---|
+| Tail Builder | The options, the buttons under **Configuration Editor**, and **Load Config** and **Save Config** |
+| Tail Setup | The options, and **Load Config** and **Save Config** |
+| Script | `rig_tail_constants` |
+
+**What you can do**
+
+| To | Do this |
+|---|---|
+| Keep the settings for next time | Click **Save Config** and keep the default file. Rig Tail loads it in every new Maya session |
+| Use other settings for one scene or show | Click **Save Config** and choose another file. Click **Load Config** to use it |
+
+With Tail Setup and Tail Builder both open, a config that you load in one shows
+in the other. **Save Config** saves what is on screen in both.
+
+**Settings**
+
+| Setting | Where | Effect |
+|---|---|---|
+| **Rig parts** | | |
+| `RIGPARTS`, `RIGPARTS_EXCLUDE` | **Edit Rig Parts** | See [Rig parts](#rig-parts) |
+| `ROOT` | **Root Name** in Tail Builder | The name of the rig's top group |
+| **Tail Builder** | | |
+| `BUILD_FK`, `BUILD_IK` | **FK**, **IK** | See [Modes](#modes) |
+| `INDIV_FK` | **Indiv FK** | See [Indiv FK](#indiv-fk) |
+| `EFFECTS` | **Stretchy**, **Wave**, **Curl**, **Noise**, **Loop** | See [Stretch and squash](#stretch-and-squash) and [Animation effects](#animation-effects) |
+| `MAIN_CONTROLLER` | **Inherit (Attrs from)** | See [Main Controller](#main-controller) |
+| `BIND_GEOMETRY`, `KEEP_WEIGHTS` | **Bind Geometry**, **Keep Weights** | See [Geometry binding](#geometry-binding) |
+| `KEEP_CONSTRAINTS`, `KEEP_KEYS`, `KEEP_SHAPES` | **Keep Constraints**, **Keep Keys**, **Keep Shapes** | See [Rebuilding a rig](#rebuilding-a-rig) |
+| **Tail Setup** | | |
+| `ORIENT_JOINTS`, `ORIENT_UP_MODE`, `ORIENT_AIM_AXIS`, `ORIENT_UP_AXIS` | Tail Setup | See [Orienting](#orienting) |
+| `MIRROR_ORIENT`, `MIRROR_JOINTS`, `MIRROR_SOURCE_SIDE`, `MIRROR_AXIS`, `MIRROR_BEHAVIOR` | Tail Setup | See [Mirroring](#mirroring) and [Mirror behavior](#mirror-behavior) |
+| `MIRROR_DRYRUN` | **Dry Run (preview only)** | See [Tail Setup](#tail-setup) |
+| **Controls** | | |
+| `NUM_CTRL_FK`, `NUM_CTRL_IK` | **Edit Constants: Number of Controls** | The number of controls. See [Variable FK](#variable-fk) and [Modes](#modes) |
+| The names that end in `_SZ` | **Edit Constants: Control Size** | The size of each kind of control. With **Keep Shapes** on, only for new controls |
+| `PRESERVE_CTRL` | **Preserve** in **Edit Constants: Control Size** | With **Keep Shapes** off, keeps the shape of existing controls of that kind. The size then has no effect on them |
+| **Names** | | |
+| The naming templates, such as `JOINT` and `CONTROL` | The **Edit Naming** buttons | The names of the nodes. Change them before the first build |
+| `IKFK_MODES_ALL` | **Edit Naming: IKFK, Switch, Divider** | The names of the modes |
+| **Script or config file only** | | |
+| `SPACES_EXTRA` | | See [Space switching](#space-switching) |
+| `COLOR_SKELETON`, `BN_COLOR`, `IK_COLOR`, `FK_COLOR` | | Whether the joint chains are colored, and how. The color names are the keys of `COLOR_OVERRIDE` |
+| `JOINT_POS_TOLERANCE` | | How far a joint can move and still count as unchanged. See [Rebuilding a rig](#rebuilding-a-rig) |
+| `FORCE_REBUILD` | **Force Rebuild** turns it on for one build | Makes a full teardown of every included tail. It is never saved in a config |
+
+**Functions** (`rig_tail_constants`)
+
+| Function | What it does |
+|---|---|
+| `save_config(filepath=None)` | Saves the settings. Without `filepath`, uses the default file, `CONFIG_FILE` |
+| `load_config(filepath=None)` | Loads the settings. A setting that isn't in the file keeps its value, except the `KEEP_KEYS`, `KEEP_CONSTRAINTS` and `KEEP_SHAPES` options, which are then on |
+| `get_user_editable_config()` | Returns the settings that a config holds |
+| `active_rigparts()` | Returns the rig parts that aren't excluded |
+| `effects_enabled()` | Returns whether an animation effect is on |
+| `ikfk_mode_index(name)` | Returns the position of a mode, or `None` |
+| `ikfk_fk_mode_index()` | Returns the position of the FK mode, or `None` |
+| `ikfk_default_index()` | Returns the position of the mode a new rig starts in |
+| `update_ikfk_modes(fk, ik)` | Sets the available modes from the build options |
+| `rebuild_derived()` | Updates the values that are made from other settings. Call it after you change a mode name or a spline name or size in a script |
+
+`LOADED_CONFIG` is the file that is in use.
+
+## Code reference
+
+For people who change the code or call it from their own tools. How one module
+works is in the guide at the top of its file.
+
+### Module map
+
+The tools are in `rigTail/scripts/`, and the tests are in `rigTail/test/`.
+Every module is imported under the alias below. The shelf buttons,
+**TailReload** included, use the same aliases.
+
+**Tools**
+
+| Module | Alias | What it does |
+|---|---|---|
+| `rig_tail_chain_spacing` | `rt_chain_spacing` | Works out joint positions for a spacing profile. Doesn't need Maya |
+| `rig_tail_chain_build` | `rt_chain` | Creates and re-spaces the joint chains |
+| `rig_tail_chain_build_ui` | `rt_chain_ui` | The Joint Chain Builder window |
+| `rig_tail_setup` | `rt_setup` | Orients, mirrors and rolls the BN chains |
+| `rig_tail_setup_ui` | `rt_setup_ui` | The Tail Setup window |
+| `rig_tail` | `rt` | Runs a build |
+| `rig_tail_build_ui` | `rt_build_ui` | The Tail Builder window |
+| `rig_tail_picker` | `rt_picker` | The Tail Picker window |
+
+**Parts of a build**
+
+| Module | Alias | What it does |
+|---|---|---|
+| `rig_tail_cleanup` | `rt_cleanup` | Clears the previous build, prepares the scene, and removes a rig |
+| `rig_tail_control` | `rt_control` | Makes the controls |
+| `rig_tail_curve` | `rt_curve` | Makes the curves, clusters and spline handle |
+| `rig_tail_fk` | `rt_fk` | Shares the variable FK rotation out over the joints |
+| `rig_tail_stretch` | `rt_stretch` | Stretch and squash |
+| `rig_tail_anim` | `rt_anim` | Curl, wave, noise and loop |
+| `rig_tail_matrix` | `rt_matrix` | Drives the BN joints from the FK and IK chains |
+| `rig_tail_ctrlall` | `rt_ctrlall` | The Main Controller's attributes on the cog |
+| `rig_tail_connect` | `rt_connect` | Adds the attributes and mode switches, and connects the parts |
+| `rig_tail_layout` | `rt_layout` | Keeps the channel box in order |
+| `rig_tail_keep` | `rt_keep` | Sets work on the controls aside during a rebuild, and puts it back |
+
+**Animation, on a built rig**
+
+| Module | Alias | What it does |
+|---|---|---|
+| `rig_tail_meta` | `rt_meta` | Writes and reads the manifest |
+| `rig_tail_matchpose` | `rt_matchpose` | Matches a pose across modes |
+| `rig_tail_pose` | `rt_pose` | Selects, resets, mirrors and keys controls, and copies poses and keys |
+| `rig_tail_space` | `rt_space` | Builds and changes the space switches |
+
+**Shared helpers**
+
+| Module | Alias | What it does |
+|---|---|---|
+| `rig_tail_constants` | `rt_constants` | Holds the settings and what the session remembers |
+| `rig_tail_naming` | `rt_naming` | Makes names from the templates, and reads them back |
+| `rig_tail_maya` | `rt_maya` | Scene operations, node creation and binding |
+| `rig_tail_joint` | `rt_joint` | Joint chains |
+| `rig_tail_math` | `rt_math` | Vectors, matrices and curves |
+| `rig_tail_mirror` | `rt_mirror` | How the two sides of a pair are related |
+| `rig_tail_cache` | `rt_cache` | The rig parts list, and what changed since the last build |
+| `rig_tail_restpose` | `rt_rest` | The stored rest pose |
+| `rig_tail_qt` | `rt_qt` | The Qt version for the windows |
+| `logger_config` | (none) | Logging |
+
+### Rig hierarchy
+
+The nodes of a built rig, with the setting each name comes from. `{ROOT}` is
+**Root Name** in Tail Builder, and `{rigname}` is the name of the tail. `NN`
+counts joints or controls, and `nn` counts variable FK controls.
+
+```
+{ROOT}                                      (ROOT_GRP)
+├─ geometry                                 (GEOMETRY_GRP)
+├─ controls                                 (CONTROL_GRP)
+│  └─ root_ctrl                             (ROOT_CTRL)
+│     └─ cog_ctrl                           (COG_CTRL)
+│        └─ {rigname}_base_ctrl_grp         (BASECTRL_GRP)
+│           └─ {rigname}_base_ctrl          (BASECTRL)
+│              ├─ FK_{rigname}_root_grp     (CTRLROOT_GRP)
+│              │  ├─ {rigname}_NN_ctrl      variable FK
+│              │  └─ FK_{rigname}_NN_ctrl   Indiv FK, one inside the other
+│              ├─ IK_{rigname}_ik_NN_ctrl
+│              ├─ IK_{rigname}_float_NN_ctrl
+│              ├─ IK_{rigname}_spline_bot_ctrl
+│              ├─ IK_{rigname}_spline_mid_ctrl
+│              ├─ IK_{rigname}_spline_mid_rot_ctrl
+│              │  └─ IK_{rigname}_spline_top_ctrl
+│              └─ {rigname}_upvec_base_ctrl, {rigname}_upvec_end_ctrl
+├─ skeleton                                 (SKELETON_GRP)
+│  └─ BN_{rigname}_NN_jnt                   (JOINT)
+├─ FK_skeleton                              (SKELETON_GRP)
+│  └─ FK_{rigname}_grp                      (GROUP)
+│     └─ FK_{rigname}_NN_nn_sdk             (SDK_GRP)
+│        └─ FK_{rigname}_NN_jnt_sdk         (SDK_JNT)
+│           └─ FK_{rigname}_NN_jnt          (JOINT)
+├─ IK_skeleton                              (SKELETON_GRP)
+│  └─ IK_{rigname}_grp                      (GROUP)
+│     └─ IK_{rigname}_NN_jnt                (JOINT)
+├─ rig_systems                              (RIG_SYSTEMS_GRP)
+└─ clusters                                 (CLUSTERS_GRP)
+```
+
+- Every control has a parent group with the same name and `_grp`, left out
+  above except on the base control.
+- The `_sdk` groups of a joint are inside one another, one for each variable FK
+  control.
+- From the top level of the scene, a build moves only what belongs to the tails
+  it builds: their BN chains into `skeleton`, and the meshes that are skinned to
+  those chains into `geometry`. A mesh that other joints drive too is moved, and so
+  is a mesh that the build is about to bind.
+- Everything else stays where it is: other joints, curves and meshes, and
+  referenced meshes. A chain that already has a parent stays under it.
+- A build with FK only puts the FK chain under `skeleton`, and makes no
+  `FK_skeleton` or `IK_skeleton`.
+- You can place the rig in a scene by moving or rotating the top group. The
+  tails and their meshes follow it in one piece. To scale the rig, use the root
+  control: the IK modes don't follow a scale on the top group.
+
+### Build order
+
+`rig_tail_multiple` runs these phases in order. Each one handles every included
+rig part before the next one starts.
+
+| Phase | What happens | Where |
+|---|---|---|
+| Prepare | The build stops if two chains have one rig part name. Keys and constraints on the controls are set aside. The BN chains go back to their rest pose, and the FK and IK chains are made from them | `rig_tail`, `rig_tail_keep`, `rig_tail_cleanup` |
+| Cleanup | Each tail gets a light rebuild or a full teardown | `rig_tail_cleanup`, `rig_tail_cache` |
+| Setup | The groups, root and cog are made or reused | `rig_tail_cleanup.setup_rig` |
+| Build | The rest pose is stored. Then each tail gets its curves, clusters, controls and stretch nodes | `rig_tail.build_rig_tail` |
+| Connect | The attributes, mode switches, spaces, effects and BN joints are connected. The geometry is bound, and the manifest is written | `rig_tail_connect.connect_rig_tail` |
+| Layout | Attributes of options that are off are deleted, and the channel box is put in order | `rig_tail_layout` |
+| Put back | What was set aside goes back on the controls | `rig_tail_keep` |
+
+The Setup phase of a build isn't Tail Setup, which never runs during a build.
+
+### Module loading
+
+**What each shelf button loads again**
+
+| Button | Loads again | Keeps |
+|---|---|---|
+| **ChainBuild**, **TailSetup**, **TailBuild**, **TailPicker** | Every `rig_tail*` module except `rig_tail_constants` | The settings, the rig parts list and what the session remembers |
+| **TailReload** | Every `rig_tail*` module and `logger_config`. Opens the open windows again | Nothing |
+
+An edit to a module therefore takes effect the next time you open a tool. An
+edit to `rig_tail_constants.py` needs **TailReload**.
+
+**Where the code runs from**
+
+- The installer writes the path of the chosen install into each button, and
+  puts that folder first on `sys.path`. A button runs its own install, even
+  when another copy is installed as a Maya module.
+- The installer also writes `rigTail.mod` to `~/Documents/maya/modules/`. That
+  makes `import rig_tail` work in the Script Editor.
+- The tests come only with **Current (this folder)**. The buttons and
+  `rigTail.mod` then add the `test` folder too.
+
+### Maya versions
+
+| Maya | Python | Qt | Binding |
+|---|---|---|---|
+| 2024 | 3.10.8 | 5.15.2 | PySide2, shiboken2 |
+| 2025 | 3.11.4 | 6.5.3 | PySide6, shiboken6 |
+| 2026 | 3.11.4 | 6.5.3 | PySide6, shiboken6 |
+| 2027 | 3.13.9 | 6.8.3 | PySide6, shiboken6 |
+
+- Import Qt from `rig_tail_qt`, never from PySide. It provides `QtWidgets`,
+  `QtCore`, `QtGui` and `wrapInstance`. `QT_BINDING` says which binding is in
+  use.
+- Some node types have a new name in Maya 2027. Create nodes with
+  `rt_maya.create_node`, which picks the right one. To list nodes by type, use
+  `rt_cleanup.resolve_node_types`.
+
+### Testing
+
+The tests are for changing the code. An install to a folder leaves them out, so
+run them from a checkout. Each test module prints a PASS or FAIL summary.
+
+**Run the suite**
+
+`run_suite.ps1` runs the tests without the Maya window, with one Maya version.
+It writes a log for each test and a summary. The `compile` step checks that
+every module compiles with that version's Python.
+
+```powershell
+rigTail\test\run_suite.ps1 -Version 2024 -Out $env:TEMP\rig_tail_suite\2024
+rigTail\test\run_suite.ps1 -Version 2027 -Tests compile,picker -Out $env:TEMP\rig_tail_suite\2027
+```
+
+**Test modules**
+
+| Module | What it tests | Scene |
+|---|---|---|
+| `rig_tail_chain_test` | Joint Chain Builder | `run_math()` needs none and doesn't need Maya. `run_scene()` needs a skeleton |
+| `rig_tail_setup_test` | Tail Setup | `run_math()` needs none. `run_scene()` needs a skeleton |
+| `rig_tail_build_test` | A built rig | Needs a built rig |
+| `rig_tail_ui_sync_test` | Tail Builder and Tail Setup show the same settings, and the question before a build | Makes its own |
+| `rig_tail_layout_test` | The order of attributes and tails across rebuilds | Makes its own |
+| `rig_tail_removal_test` | Removing a rig, and what a build leaves alone | Makes its own |
+| `rig_tail_keep_test` | What a rebuild keeps on the controls, with each **Keep** option on and off | Makes its own |
+| `rig_tail_undo_test` | One undo of each window's button | Makes its own |
+| `rig_tail_meta_test` | The manifest | Makes its own |
+| `rig_tail_matchpose_test` | Matching a pose | Makes its own |
+| `rig_tail_pose_test` | Posing | Makes its own |
+| `rig_tail_space_test` | Space switching | Makes its own |
+| `rig_tail_picker_test` | Tail Picker | Makes its own |
+
+`rig_tail_bench` isn't a test. It times the slow tools on a fixed rig, such as
+a build, match and switch, and playback, and compares the results of two runs.
+The top of the file says how to run it.
+
+**Run one module**
+
+Every module has `run_all()`. Run the commands below from the repo's top
+folder. A module that makes its own scene can run in an open Maya session, or
+without the window like this:
 
 ```powershell
 $env:MAYA_SKIP_USERSETUP_PY = '1'
-& "C:\Program Files\Autodesk\Maya2025\bin\mayapy.exe" -c "import sys; sys.path.insert(0, 'rigTail/scripts'); import maya.standalone; maya.standalone.initialize(); import rig_tail_meta_test as t; t.run_all()"
+& "C:\Program Files\Autodesk\Maya2025\bin\mayapy.exe" -c "import sys; sys.path[:0] = ['rigTail/scripts', 'rigTail/test']; import maya.standalone; maya.standalone.initialize(); import rig_tail_meta_test as t; t.run_all()"
 ```
 
-In a GUI session it refuses to replace a scene with unsaved changes unless
-called with `force=True`. Constants are restored after every build.
+`rig_tail_picker_test`, `rig_tail_ui_sync_test` and `rig_tail_undo_test` open
+windows, so without the Maya window they need `main()` instead. It starts Qt
+before Maya:
 
-```python
-import rig_tail_chain_test as rt_chain_test
-rt_chain_test.run_math()      # safe, and runs outside Maya
-rt_chain_test.run_scene()     # MUTATING: reload the scene afterwards
-
-import rig_tail_setup_test as rt_setup_test
-rt_setup_test.run_all()
-
-import rig_tail_build_test as rt_build_test
-rt_build_test.run_all()
+```powershell
+& "C:\Program Files\Autodesk\Maya2025\bin\mayapy.exe" -c "import sys; sys.path[:0] = ['rigTail/scripts', 'rigTail/test']; import rig_tail_picker_test as t; t.main()"
 ```
 
-`run_math()` is the only entry point that needs no Maya, since the spacing
-layer imports nothing from it:
+The spacing tests run in any Python:
 
 ```bash
-python -c "import rig_tail_chain_test as t; t.run_math()"
+python -c "import sys; sys.path[:0] = ['rigTail/scripts', 'rigTail/test']; import rig_tail_chain_test as t; t.run_math()"
 ```
 
-run from `rigTail/scripts/`. It pins the properties the tool's promises rest
-on: endpoints land on 0 and 1 for every mode, invert is its own inverse,
-Power and Ratio taper base to tip, both interpolants reproduce their knots,
-re-applying a profile to its own result does not drift, and a clean count
-change snaps to every other original exactly.
-
-**Mutating tests restore what they can, not everything.** The scene tests
-snapshot names, positions and radii and put them back between tests, but a
-shrink deletes joints and they return as new nodes. Reload the scene after a
-scene run. `test_guards` is the exception, since it works on its own scratch
-chain and never touches the loaded skeleton.
-
-**`test_containment` is an architecture test.** It reads every core module
-and fails if any imports `rig_tail_chain*`, which is what keeps Joint Chain
-Build removable. Comments and docstrings may name the sub-tool, and only an
-import couples the core to it.
-
----
-
-## Module reference
-
-### rig_tail.py (rt)
-
-Entry points and build orchestration.
-
-| Function | Purpose |
-|----------|---------|
-| `build_rig_tail(fk, ik)` | Run the full pipeline over the active rig parts |
-| `rig_tail_single(root, fk=True, ik=True, start_jnt=None, end_jnt=None)` | Build one tail from one chain and leave the others alone. On a rig without other tails, the rig takes its name too |
-| `rig_tail_multiple(root, fk=True, ik=True)` | Build every part in `RIGPARTS` |
-| `rig_tail_selected(root, fk=True, ik=True)` | Build the parts of the selected joints |
-| `rig_tail_fk(rigname, typ='fk')` | FK system for one part |
-| `rig_tail_ik(rigname, typ='ik')` | IK system for one part |
-| `restore_bn_for_build(parts)` | Put BN back on its rest pose before building |
-| `guard_unique_rigparts()` | Refuse to build while two chains share a rig part name |
-| `setup_tails(root=None, dry_run=None)` | Delegate to the Setup phase |
-| `main()` / `main_setup()` | Launch the Builder or Setup window |
-
-### rig_tail_constants.py (rt_constants)
-
-Every setting, the session's roster and the caches, plus the JSON config
-round-trip. Listed in full under
-[Configuration / Constants](#configuration--constants).
-
-| Function | Purpose |
-|----------|---------|
-| `save_config(path=None)` / `load_config(path=None)` | Write and read a JSON config |
-| `get_user_editable_config()` | The dict that round-trips through a config |
-| `active_rigparts()` | `RIGPARTS` minus `RIGPARTS_EXCLUDE` |
-| `effects_enabled()` | Whether any FX option is on |
-| `ikfk_mode_index(name)` | Index of a mode in `IKFK_MODES`, or None |
-| `ikfk_fk_mode_index()` / `ikfk_default_index()` | The FK slot, and the startup mode |
-| `update_ikfk_modes(modes)` | Replace the mode list and rebuild what derives from it |
-| `rebuild_derived()` | Regenerate values derived from other constants |
-
-### rig_tail_cleanup.py (rt_cleanup)
-
-Teardown of a previous rig, plus the group structure a build needs.
-
-| Function | Purpose |
-|----------|---------|
-| `cleanup_rig(fk, ik)` / `cleanup_rigname(rigname, fk, ik)` | Tear down all parts, or one |
-| `cleanup_connections(rigname, fk, ik)` | Light path: break connections, keep nodes |
-| `remove_shared_nodes(parts)` | Delete the shared nodes an older build left, and send those parts down the full path |
-| `cleanup_anim_effects(rigname)` | Remove the FX network for a part |
-| `excluded_sdk_curves()` | SDK curves the sweep must spare |
-| `cleanup_dangling_curveinfo()` / `cleanup_dangling_unit_conversions()` | Drop orphaned utility nodes |
-| `remove_rig()` | Remove the rig, keeping the BN skeleton |
-| `capture_bn_poses(parts, rest=True)` | Stored rest first, live positions as fallback |
-| `restore_bn_skeleton(parts, poses=None, bn_paths=None)` | Put BN back on a captured pose |
-| `restore_fk_joint_chain(rigname)` | Rebuild the FK chain under its SDK groups |
-| `fk_sdk_structure_is_current(rigname)` | Whether the SDK stack matches the settings |
-| `setup_rig(fk, ik)` | Create the group structure a build needs |
-| `set_root(root)` / `find_existing_root_grp()` | Resolve the rig root |
-| `set_joints(rigname, start_jnt=None, end_jnt=None)` / `set_joints_auto()` | Populate the joint caches |
-| `detect_joints_bn()` / `bn_start_candidates()` | Find BN chains in the scene |
-| `duplicate_rigparts()` | Rig part names claimed by more than one chain |
-| `fk_ik_match_bn(rigname, tol=None)` | Whether the rig chains still match BN |
-| `rigpart_has_joints(rigname)` | Whether a part has a chain in the scene |
-| `rename_rigpart(old, new)` / `rename_components(...)` | Rename a part in place, by whole name token |
-| `rig_leftovers(parts=None)` | Nodes a teardown would remove |
-| `resolve_node_types(types)` | Map build-time node type names onto the running Maya's |
-
-### rig_tail_control.py (rt_control)
-
-Control curves: the root/cog/base hierarchy, the variable-FK set, and the IK
-sets, plus colors, shapes and channel-box attributes.
-
-| Function | Purpose |
-|----------|---------|
-| `create_root_cog()` / `create_basectrl(rigname)` | The shared top of the hierarchy |
-| `create_controls_fk(rigname, ...)` | The sliding variable-FK set |
-| `create_controls_ik(rigname, ...)` | The chained IK set |
-| `create_spline_controls_ik/_float/_spline(...)` | The Float and SplineIK sets |
-| `create_spline_up_vectors(rigname, ...)` | The bracketing up-vector pair |
-| `spline_control_index(i, n)` | Map a cluster onto its SplineIK control |
-| `get_controls_ik(rigname)` / `get_control_hierarchy(...)` | Find an existing control set |
-| `get_control_position(ctrl)` | A control's position along the chain |
-| `create_control(...)` / `create_control_match_list(...)` | Build one control, or a row |
-| `build_control_shapes(...)` / `create_control_shape(...)` | Shape creation and replacement |
-| `create_circle_control` / `create_sphere_control` / `create_cube_control` | The shape primitives |
-| `set_control_color(ctrl, color)` | Write the override color onto the shapes |
-| `orient_control_aims(...)` / `orient_aim_controls_nulls(...)` | The shared IK row frame |
-| `mirror_control_frames(rigname, ...)` | Apply the mirror signs to a control row |
-| `add_fk_attributes_to_controls(...)` | Position and Falloff on the FK controls |
-| `set_attributes_visibility_fk/_ik(...)` | Channel-box visibility per mode |
-
-### rig_tail_curve.py (rt_curve)
-
-Curves, spline IK handles and clusters, including the driver and solver
-curve pair.
-
-| Function | Purpose |
-|----------|---------|
-| `create_curve(rigname, positions, typ)` | Create or reuse a curve through positions |
-| `driver_curve_positions(rigname, joints)` | CV positions for the low-resolution driver |
-| `solver_curve_cvs(joints, ...)` | CVs that place joints correctly by arclength |
-| `connect_driver_to_solver_curve(rigname, ...)` | Wire the offset-from-rest relationship |
-| `rest_aim_frames(rigname, joints)` | Per-CV rest frames the offset is held in |
-| `wire_aim_frame(...)` / `base_up_node(rigname)` | The frame nodes the offset multiplies through |
-| `create_spline_handle(rigname, ...)` / `get_spline_handle(rigname)` | The ikSpline handle |
-| `rename_spline_handle(rigname, handle)` | Conform a handle's name on rebuild |
-| `create_cluster(...)` / `create_clusters_on_curve(...)` | Clusters on the driver curve |
-
-### rig_tail_fk.py (rt_fk)
-
-Variable FK: N sliding controls whose rotation is distributed to the joints
-by position and falloff.
-
-| Function | Purpose |
-|----------|---------|
-| `control_position_plug(rigname, ctrl)` | The shared `joint_pos` output for a control |
-| `set_curveinfo_fk(rigname, ctrl, ...)` | Draw a control on the FK curve |
-| `falloff_rotation(rigname, ...)` | The four-node weighting network per joint |
-| `create_sdk_groups(rigname, ...)` / `get_sdk_groups(rigname, ...)` | The per-joint SDK stack |
-| `put_jnt_under_sdk_groups(rigname, ...)` | Parent each FK joint under its stack |
-| `connect_twist_roll(rigname, ...)` | FK-side twist, roll and offset |
-| `offset_unit_scale(rigname)` | Convert offset units between FK and IK |
-
-### rig_tail_stretch.py (rt_stretch)
-
-Squash and stretch: one ratio driving joint spread and joint scale, plus the
-IK control spread.
-
-| Function | Purpose |
-|----------|---------|
-| `build_stretch(rigname, ...)` | Create the ratio and scale nodes |
-| `connect_stretch_to_joints(rigname, ...)` | Wire the basectrl sliders to the joints |
-| `connect_fk_stretch_to_joints(...)` / `connect_ik_stretch_to_joints(...)` | The per-mode routes |
-| `connect_stretch_to_ik_controls(rigname, ...)` | Spread the IK controls from the dial |
-| `spread_nested(...)` / `spread_flat(...)` | The two spread rules, chosen by a group's parent |
-| `spread_factor_node(rigname)` / `spread_rest(...)` | The shared factor and its baked rest |
-| `ik_control_groups` / `float_control_groups` / `spline_control_groups` | The groups each rule covers |
-| `create_stretch(...)` / `create_squash(...)` | The ratio and its inverse-square scale |
-| `connect_preserve_volume(...)` / `connect_joint_squash(...)` | Volume preservation and trim |
-| `create_world_scale(...)` / `connect_world_scale(...)` | Thickness at global scale, and the constraint that measures it |
-| `global_scale_plug(rigname)` / `stretch_length(rigname, typ)` | Global scale as one plug, and ratio × global scale for bone length |
-| `add_stretch_attributes_to_basectrl(...)` | The stretch dials |
-| `add_jntscale_attributes_to_basectrl(...)` | The thickness dials |
-| `set_curveinfo_stretch(...)` / `fallback_curve_length(...)` | Live and rest curve length |
-| `build_advanced_twist(rigname, ...)` | Advanced twist on the spline handle |
-
-### rig_tail_connect.py (rt_connect)
-
-The final wiring phase: parenting, switch and channel-box attributes, and the
-IKFK mode SDKs.
-
-| Function | Purpose |
-|----------|---------|
-| `connect_rig_tail(rigname, fk, ik)` | Run the whole connect phase for a part |
-| `connect_root()` / `connect_cog()` / `connect_basectrl(rigname)` | Parent the shared hierarchy |
-| `connect_fk(rigname)` / `connect_spline_fk(rigname)` | Parent and wire the FK system |
-| `connect_ik(rigname)` / `connect_spline_ik(rigname)` | Parent and wire the IK systems |
-| `connect_twist_roll_ik(rigname)` | Twist, roll and offset on the spline handle |
-| `connect_stretch(rigname)` / `connect_effects(rigname)` | Hand off to stretch and FX |
-| `add_attributes_ikfk_switch(rigname, ...)` | The per-tail IKFK switch on the cog |
-| `add_ikfk_attributes_to_basectrl(...)` / `add_twist_attributes_to_basectrl(...)` | Basectrl dials |
-| `add_switch_proxies_to_control(...)` / `add_proxy_attributes_to_controls(...)` | Proxy the dials onto every control |
-| `setup_switch_fk/_ik/_upvec(...)` | Mode SDKs fading weights and visibility |
-| `constrain_spline_controls(rigname)` | Constrain the SplineIK set to the clusters |
-| `weight_mid_to_its_place(rigname)` | Weight `mid` between `bot` and `top` |
-| `match_fk_to_ik_rest(rigname)` | Align the FK chain to the IK rest |
-| `enforce_attr_order(...)` / `rootctrl_attr_specs()` | Hold channel-box order stable |
-| `cache_controls_ik` / `get_cached_controls_ik` / `clear_control_cache` | Per-build control cache |
-
-### rig_tail_anim.py (rt_anim)
-
-Curl, wave, noise and loop FX, written into per-effect matrices.
-
-| Function | Purpose |
-|----------|---------|
-| `build_anim_effects(rigname, ...)` | Build every enabled effect for a part |
-| `build_curl(rigname, ...)` | Static bend with a shared falloff profile |
-| `build_wave(rigname, ...)` | Traveling sine along the chain |
-| `build_noise(rigname, ...)` | Per-joint jitter |
-| `build_loop(rigname, ...)` | Modulo time for seamless cycling |
-| `add_anim_attributes_to_basectrl(rigname, ...)` | The FX dials |
-| `sync_expressions(rigname, ...)` | Rewrite only the expressions that differ |
-| `remove_expressions(rigname)` | Drop a part's FX expressions |
-
-### rig_tail_ctrlall.py (rt_ctrlall)
-
-The Main Controller dashboard for rigs with two or more tails.
-
-| Function | Purpose |
-|----------|---------|
-| `active()` | Whether the dashboard should be built |
-| `add_dashboard_to_cog(cog_ctrl, fk, ik)` | Build the ALL and OVERRIDE sections |
-| `add_all_ikfk_to_cog(cog_ctrl, ...)` | The ALL IKFK dial |
-| `order_all_section(cog_ctrl, specs)` | Hold the ALL section in a stable order |
-| `add_override_to_control(rigname, control)` | Add the per-tail override flag |
-| `build_override_conditions(rigname, fk, ik)` | Condition network routing ALL against own |
-| `resolved_plug(rigname, attr)` | The plug a consumer must read |
-| `ikfk_driver(rigname)` | The mode a consumer must read |
-| `routed_attr_specs()` / `all_attr(attr)` / `condition_node(...)` | Dashboard naming helpers |
-| `hide_resolved_attrs(rigname)` | Keep the routing nodes out of the channel box |
-| `cleanup_ctrlall(fk, ik)` | Remove dashboard nodes for parts that left the roster |
-
-### rig_tail_setup.py (rt_setup)
-
-The Setup phase: orient, mirror and roll the BN skeleton before the build.
-
-| Function | Purpose |
-|----------|---------|
-| `setup_tails(root=None, dry_run=None)` | Detect BN chains, run the enabled steps, re-baseline skinned meshes |
-| `run_setup(dry_run=None, skip=None)` | Run the enabled batch steps on `JOINTS_BN` |
-| `orient_chains(dry_run, skip=None)` | Aim-orient every included chain |
-| `mirror_chains(dry_run, do_orient, do_positions, skip=None)` | Mirror orientation and/or positions across pairs |
-| `create_missing_chains(dry_run, detected=None, skip=None)` | Build a target side that has no joints |
-| `reconcile_chain_structure(dry_run, skip=None)` | Hang each target chain under the mirror of its source's parent |
-| `mark_stray_nodes(dry_run, skip=None)` | Rename joints no rig part can own to `<name>_delN` |
-| `roll_chain(rigname, degrees)` | Roll one chain about its aim axis |
-| `aim_frames(positions, aim_axis, up_axis, up_ref=None)` | Per-joint world frames for a chain |
-| `mirror_frames(src_matrices, axis, aim_axis, up_axis)` | Reflect a set of frames across the plane |
-| `rignames_from_selection()` / `rigname_from_selection()` | Rig part names for the selected joints |
-| `show_joint_orients(show=True)` | Toggle local-axis display on BN joints |
-| `find_mirror_pairs(rigparts)` | Pair rig parts by side prefix (re-exported from `rig_tail_naming`) |
-
-### rig_tail_chain_spacing.py (rt_chain_spacing)
-
-Spacing math for Joint Chain Build. Imports nothing from Maya, so it runs
-under plain Python.
-
-| Function | Purpose |
-|----------|---------|
-| `resample(source_points, n, mode, param=None, invert=False, snap=True)` | Full pipeline: curve, distribute, sample |
-| `distribute(mode, n, param=None, invert=False, source=None)` | Normalised arclength positions for a profile |
-| `snap_to_source(u_list, s_hat, tol=SNAP_TOL)` | Snap near-exact matches onto original joints |
-| `catmull_rom_knots(points)` / `catmull_rom_eval(points, knots, t)` | Centripetal Catmull-Rom curve |
-| `arclength_table(points)` / `eval_at_arclength(...)` | Arclength parameterisation |
-| `pchip_tangents(x, y)` / `pchip_eval(x, y, m, xq)` | Monotone interpolation, used by Keep |
-
-### rig_tail_chain_build.py (rt_chain)
-
-The Maya layer for Joint Chain Build: detect, guard, create and write.
-
-| Function | Purpose |
-|----------|---------|
-| `rebuild(root_joint, n, mode='keep', ...)` | Re-space one chain |
-| `rebuild_selected(n, mode='keep', ...)` | Re-space every chain in the selection |
-| `build_new(start, end, n, rigname=None, ...)` | Create a chain between two objects |
-| `rename_chain(root_joint, new_rigname)` | Move one chain onto a different rig part name |
-| `resolve_selection()` | Selection to chain specs, one per chain |
-| `chain_root(joint)` | Walk to the root of a joint's chain |
-| `clear_cache(root=None)` | Drop the remembered original shape |
-
-### rig_tail_maya.py (rt_maya)
-
-Maya scene operations, node creation and geometry binding, grouped by area.
-
-| Area | Functions |
-|------|-----------|
-| Existence | `obj_exists`, `remove`, `existing`, `unique_path`, `leaf`, `is_end_joint` |
-| Parenting | `parent_to`, `is_parent`, `get_constraint` |
-| Scene queries | `get_geometry_from_scene`, `get_joints_from_scene`, `get_controls_from_scene`, `is_control`, `is_geometry`, `list_hierarchy` |
-| Connections | `disconnect_all`, `disconnect_nodes`, `ensure_connect`, `break_connection`, `remove_nodes`, `curveinfo_consumers`, `plug_and_children` |
-| Transforms | `opm`, `reset_opm`, `reset_transforms`, `match_transform` |
-| Channels | `set_channel_flags`, `has_non_default_locked_attributes`, `set_joint_channels`, `finalize_joint_channels` |
-| Visibility | `set_visibility`, `set_transform_visibility`, `set_curve_visibility`, `set_group_visibility` |
-| Color | `set_joint_color`, `color_skeletons` |
-| Node creation | `create_node`, `current_node_type`, `shared_node_names`, `create_group`, `create_condition`, `create_condition_multi`, `create_curveinfo`, `get_num_cv`, `sdk`, `swap_shapes` |
-| Attributes | `add_attribute_enum`, `set_attr_value`, `remove_attribute`, `attribute_is_reusable`, `attribute_is_proxy` |
-| Binding | `bind_geometry`, `unbind_geometry`, `unbind_geometry_all`, `geometry_transforms`, `find_geometry_for_rigname`, `geometry_matches_rigname`, `report_missing_geometry` |
-| Skin preservation | `bind_enabled`, `keep_weights`, `joints_missing_from_skin`, `find_skincluster`, `skin_influence_indices`, `add_missing_influences`, `rebaseline_skin`, `bind_skincluster`, `unbind_skincluster` |
-| Session | `force_refresh`, `ensure_plugins`, `build_performance_scope`, `build_timer`, `timed` |
-
-Maya 2027 renamed three utility node types the build uses:
-`multDoubleLinear` → `multDL`, `addDoubleLinear` → `addDL`, and
-`pointMatrixMult` → `pointMatrixMultDL`. Maya 2024 and 2025 know only the old
-names. The build spells them the old way, and `create_node` passes them
-through `current_node_type`, so each Maya gets its own spelling; created under
-the old name, 2027 warns once per node. Typed scans go through
-`rig_tail_cleanup.resolve_node_types`, because `cmds.ls(type=<old name>)`
-matches nothing on 2027. `NODE_TYPE_ALIASES` holds the renames for both.
-
-`ensure_connect` asks `isConnected` rather than comparing plug names, so a
-rebuild over a live rig rewires nothing it already has and prints no
-"already connected" warnings.
-
-### rig_tail_naming.py (rt_naming)
-
-Naming templates and name parsing.
-
-| Function | Purpose |
-|----------|---------|
-| `fstr(rigname, template, TYPE='', NN='', nn='', TAG='')` | Evaluate a naming template |
-| `get_rigname(node, template)` | Extract a rig name from a node name |
-| `compile_template_to_regex(template)` / `parse_placeholder(token)` | Template to matcher |
-| `get_index_from_name(name)` / `replace_index_in_name(name, index)` | Read and rewrite the index token |
-| `strip_group_suffix(name)` / `titlecase(name)` | Name helpers |
-| `find_mirror_pairs(rigparts)` / `mirror_partner(rigname)` | Pair rig parts by side prefix |
-| `name_matches_rigname(...)` / `name_contains_rigname_terms(...)` | Whole-token matching |
-| `rename_shapes(node, name)` | Rename shapes to match their transform |
-
-`fstr` evaluates the template against locals holding the component tokens, so
-a template may reference `GRP`, `CTRL`, `JNT`, `SDK`, `CRV`, `CSR`, `HDL`,
-`EFF`, `VIS`, `COND` and `CST`.
-
-### rig_tail_mirror.py (rt_mirror)
-
-Measures how an L/R pair's chains actually relate, and reports the signs that
-make their dials agree.
-
-| Function | Purpose |
-|----------|---------|
-| `rotation_signs(rigname)` | Per-axis sign for rotation dials |
-| `translation_signs(rigname)` | Per-axis sign for translation dials |
-| `control_signs(rigname)` | Signs for mirroring a control row |
-| `mirrored_matrix(matrix, signs)` | Apply those signs to a matrix |
-| `spline_up_vector()` / `aim_axis()` | The stated up direction and the aim axis |
-| `flip_control_aim(rigname)` | Whether a side's control row aims backwards |
-| `behavior()` | The active `MIRROR_BEHAVIOR` |
-| `aim_reversed(rigname)` | Log when the skeleton and the setting disagree |
-
-### rig_tail_cache.py (rt_cache)
-
-The joint and control caches that make a rebuild incremental.
-
-| Function | Purpose |
-|----------|---------|
-| `active_parts()` | Included parts, in `RIGPARTS` order |
-| `excluded_parts()` / `include_parts(parts)` | Read and edit the exclusion |
-| `validate_cache()` | Whether the cached joints still describe the scene |
-| `validate_cache_structure()` / `validate_cache_joints()` | The two halves of that check |
-| `cache_controls_ik(...)` / `get_cached_controls_ik(...)` / `clear_control_cache()` | Per-build control cache |
-
-### rig_tail_restpose.py (rt_rest)
-
-The rest anchor: the canonical pose the IK curve is built from.
-
-| Function | Purpose |
-|----------|---------|
-| `capture_rest_pose(rignames=None)` | Store the current BN pose as the anchor |
-| `curve_source_positions(rigname, joints)` | Positions the IK curve is built from |
-| `rest_positions(rigname, joints)` | The stored rest, or live as fallback |
-| `clear_rest_pose(rignames=None)` | Drop the stored pose for the named parts |
-
-The build touches this module in two places: `build_rig_tail` calls
-`capture_rest_pose` once at build start, and `rig_tail_ik` calls
-`curve_source_positions` to decide what the IK curve is built from.
-`curve_source_positions` always falls back to live positions.
-
-### rig_tail_meta.py (rt_meta)
-
-The rig manifest. An animator's shot references the rig under a namespace
-and never ran a build, so `rig_tail_constants` says nothing about the rig in
-front of them. The build therefore leaves one `network` node per rig part,
-`{rigname}_rigTail_meta`, that records the rig's nodes by message connection
-and its facts (modes, switch attributes, control counts, side and mirror
-partner) as plain attributes. Message connections survive namespaces,
-references and renames, where stored names would not.
-
-| Function | Purpose |
-|----------|---------|
-| `write_manifest(rigname, fk, ik)` | Create or refresh one part's manifest; `connect_rig_tail` calls it last |
-| `remove_manifest(rigname)` / `rename_manifest(old, new)` | Follow a teardown or a rig part rename |
-| `find_rigs(namespace=None)` | Every manifest in the scene, or in one namespace (`''` for the root) |
-| `find_rig(rigname, namespace=None)` | One part; raises when the name is ambiguous across namespaces |
-| `rig_from_node(node)` | The part a control or joint belongs to |
-| `RigPart` | Typed access: node lists base to tip, `mode_controls(mode)`, `mode_index(mode)`, `mode_plug()`, `mode()`, `set_mode(mode)` |
-
-Modes are recorded by kind as well as by name (`spline`, `ik`, `float`,
-`fk`), because the build gives a mode its behavior by position, so a renamed
-mode keeps its kind. `mode_plug()` returns the attribute that decides the
-mode now: `cog_ctrl.all_ikfk` while the Main Controller is built and the
-part's override follows ALL, otherwise the part's own switch.
-
-The writer imports the build modules inside its functions. The reader imports
-only `maya.cmds` and never reads `rig_tail_constants`.
-`rig_tail_meta_test.test_reader_containment` holds both rules.
-
-### rig_tail_test_fixture.py (rt_fixture)
-
-| Function | Purpose |
-|----------|---------|
-| `build_fixture(parts=('C_tail',), joints=12, ...)` | New scene, synthetic chains, a build; returns `{part: RigPart}` |
-| `isolated_constants()` | Context manager that restores every constant a build changes |
-| `guard_unsaved(force=False)` | Refuse to replace a GUI scene with unsaved changes |
-| `reset_pose(rig)` | Every free keyable channel back to its default |
-| `bn_matrices(rig)` / `compare_matrices(a, b)` | Joint world matrices, and their worst position, rotation and scale error |
-| `evaluate()` | Force the graph to evaluate |
-
-### rig_tail_joint.py (rt_joint)
-
-Joint chain utilities.
-
-| Function | Purpose |
-|----------|---------|
-| `get_joint_chain(start_jnt, end_jnt=None)` | Walk a chain, stopping where the rig part changes |
-| `get_joint_hierarchy(root)` | Every joint under a root |
-| `get_joint_position_from_list(joints)` | World positions for a joint list |
-| `set_joint_attributes(joints)` | Apply the standard joint channel settings |
-| `is_equal_joint(jnt1, jnt2)` | Compare two joints by position and orientation |
-
-### rig_tail_math.py (rt_math)
-
-Vector, matrix and B-spline math. No Maya dependency beyond node queries.
-
-| Area | Functions |
-|------|-----------|
-| Sequences | `linspace`, `cumulative_lengths`, `length_fractions`, `nearest_index` |
-| B-spline | `clamp_degree`, `clamped_uniform_knots`, `greville_fractions`, `bspline_point`, `bspline_arclength_table`, `bspline_at_arclength` |
-| Vectors | `transform_vector`, `invert_matrix`, `get_vec_length`, `axis_vector_colinearity` |
-| Positions | `get_world_pos`, `get_local_pos`, `get_local_vec`, `get_local_vec_to_worldspace` |
-| Orientation | `get_axis_orientation`, `get_local_orientation` |
-
-### rig_tail_matrix.py (rt_matrix)
-
-The matrix network that drives every BN joint.
-
-| Function | Purpose |
-|----------|---------|
-| `build_matrix_offset_network(rigname, fk, ik)` | Build the network for a whole rig part |
-| `create_matrix_nodes_for_joint(rigname, jnt, ...)` | The per-joint blend, mult and compose nodes |
-
-The network blends the FK and IK drivers with a `blendMatrix`, multiplies in
-the FX matrices from `rig_tail_anim` and the `squashInv` term from
-`rig_tail_stretch`, and writes the result to `offsetParentMatrix`.
-
-### rig_tail_qt.py (rt_qt)
-
-The Qt binding for the tool windows, resolved once for the running Maya.
-
-| Maya | Qt | Binding | Python |
-|------|-----|---------|--------|
-| 2024 | 5.15.2 | PySide2 / shiboken2 | 3.10.8 |
-| 2025 | 6.5.3 | PySide6 / shiboken6 | 3.11.4 |
-| 2026 | 6.5.3 | PySide6 / shiboken6 | 3.11.4 |
-| 2027 | 6.8.3 | PySide6 / shiboken6 | 3.13.9 |
-
-No Maya ships both, so the module imports one and falls back to the other.
-PySide6 is tried first, because a studio that has pip-installed PySide2 into
-a Qt6 Maya would otherwise bind a Qt5 wrapper over a Qt6 runtime, which
-crashes rather than raising `ImportError`.
-
-The windows stay binding-agnostic because they use a small surface
-(`QtWidgets`, `QtCore.Qt` and `wrapInstance`), every name of which is spelled
-the same in both, and PySide6 keeps the short enum form (`Qt.AlignCenter`)
-alongside the qualified one. `QAction`, which moved from `QtWidgets` to
-`QtGui` in Qt6, is not used. Adding a Qt class that differs between versions
-is what would break this, so import from here rather than from `PySide*`
-directly.
-
-| Name | Purpose |
-|------|---------|
-| `QtWidgets`, `QtCore` | The resolved binding's modules |
-| `wrapInstance` | shiboken's pointer wrapper, for parenting to Maya |
-| `QT_BINDING` | `'PySide6'` or `'PySide2'`, for logging and errors |
-
-### logger_config.py
-
-Shared logging setup for every module.
-
-| Function | Purpose |
-|----------|---------|
-| `logger_setup(name)` | The module logger each file binds at import |
-| `set_level(level)` / `reset_levels()` | Raise or restore verbosity for a session |
-| `abort_build(message)` | Raise `RigTailBuildError` to stop a build cleanly |
-
-### UI modules
-
-Each opens a single window and holds no state the build reads.
-
-| Module | Entry point | Window |
-|--------|-------------|--------|
-| `rig_tail_build_ui` | `show_ui()` | Tail Builder: current configuration, build options, and the pop-up editors for RIGPARTS, naming templates and constants |
-| `rig_tail_setup_ui` | `show_ui()` | Tail Setup: the three toggles, the axis and behavior dropdowns, and Roll Chain |
-| `rig_tail_chain_build_ui` | `show_ui()` | Joint Chain Builder: chain list, joint count, spacing profile |
-
-All three take their Qt binding from `rig_tail_qt` and parent to the Maya
-main window through `get_maya_window()`.
-
-### Test modules
-
-| Module | Entry points |
-|--------|--------------|
-| `rig_tail_chain_test` | `run_math()`, `run_scene(chain='C_tail')`, `run_all()` |
-| `rig_tail_setup_test` | `run_math()`, `run_scene(base='fintail', chain='C_tail')`, `check_mirror(base='fintail')`, `check_skin(rigname='C_tail')`, `run_all()` |
-| `rig_tail_build_test` | `run_all(rigname='tail')`, `report_bend(rigparts)`, `probe(stage, rigname)`, `measure_rebuild_degradation(rigparts, rebuilds=2)`, `test_build_exclusion(rigname)`, `test_remove_rig(tolerance=0.001)`, `profile_build(...)`, `profile_cmds()` |
-| `rig_tail_meta_test` | `run_all(force=False)`, `test_manifest_contents()`, `test_rebuild_refresh()`, `test_remove_rig()`, `test_remove_keeps_skeleton()`, `test_remove_keeps_other_rigging()`, `test_dashboard_routing()`, `test_single_tail()`, `test_single_settings()`, `test_referenced_namespaces()`, `test_reference_isolation()`, `test_reader_containment()` |
-
-`rig_tail_build_test` also carries per-system checks (`test_matrix`,
-`test_ikfk_drive`, `test_override_routing`, `test_stretch`,
-`test_global_scale`, `test_wave`, `test_curl`, `test_solver_curve_shape`,
-and others) plus scene inspection
-helpers (`show_data_flow`, `print_chain`, `dump_chain`, `print_matrix`).
+**Write a test**
+
+| Helper | What it's for |
+|---|---|
+| `rig_tail_test_fixture.build_fixture()` | Opens a new scene, draws joint chains and builds them. Returns each tail's `RigPart` |
+| `rig_tail_test_harness` | Tests a real scene, without the Maya window. It renames the scene to a scratch path, so a save can't overwrite the original |
+
+```python
+import sys
+sys.path.insert(0, r'<repo>/rigTail/test')
+import rig_tail_test_harness as mh
+mh.start()                        # mh.start(qt=True) for a test that opens windows
+mh.open_scene(r'C:/.../my_rig.ma')
+import rig_tail_meta as rt_meta
+c = mh.Checks('SCENE')
+c.check('the scene has tails', len(rt_meta.find_rigs()) > 0)
+mh.finish(c)                      # prints the summary, exits 0 or 1
+```
+
+**Limits**
+
+- The tests that need a skeleton change it. Open the scene again afterwards.
+- In an open Maya session, a test that makes its own scene stops if yours has
+  unsaved changes. `force=True` replaces it anyway.
+
+`rig_tail_chain_test.test_containment` fails if another tool's module imports a
+`rig_tail_chain*` module, so that Joint Chain Builder can be left out of an
+install.
+
+### Shared functions
+
+The functions of the helper modules. The functions of a feature are in that
+feature's entry, and every module lists all of its functions at the top of its
+file.
+
+#### rig_tail_naming.py
+
+| Function | What it does |
+|---|---|
+| `fstr(rigname, template, TYPE='', NN='', nn='', TAG='')` | Makes a name from a template |
+| `get_rigname(node, template, lenient=False)` | Returns the rig part in a node's name, or `None` |
+| `part_owner(rignames)` | Returns a function that finds the rig part a node belongs to |
+| `get_index_from_name(node, first=False, underscore=True)` | Returns the number in a name |
+| `replace_index_in_name(node, index, underscore=True)` | Changes the number in a name |
+| `find_mirror_pairs(rigparts)` | Pairs rig parts by `L_` and `R_` |
+| `mirror_partner(rigname, rigparts=None)` | Returns the rig part this one is mirrored from |
+| `name_matches_rigname(rigname, name)`, `name_contains_rigname_terms(rigname, name, terms='mesh|geo|geometry')` | Compare a name with a whole rig part name |
+| `strip_group_suffix(name)`, `titlecase(text, underscore=True)`, `rename_shapes(node, typ='ctrl', prefix='', suffix='Shape')` | Tidy names |
+| `compile_template_to_regex(template, lenient=False)`, `parse_placeholder(raw)` | Turn a template into a pattern |
+
+A template can use `TYPE`, `rigname`, `NN`, `nn`, `TAG`, and the type labels
+such as `GRP`, `CTRL` and `JNT`.
+
+#### rig_tail_maya.py
+
+| For | Functions |
+|---|---|
+| Finding nodes | `existing`, `unique_path`, `leaf`, `is_end_joint`, `is_marked_stray`, `is_geometry`, `get_constraint` |
+| Creating and deleting nodes | `create_node`, `current_node_type`, `create_group`, `get_num_cv`, `sdk`, `swap_shapes`, `remove`, `remove_nodes` |
+| Parenting and placing | `parent_to`, `is_parent`, `match_transform`, `opm`, `reset_opm`, `reset_transforms` |
+| Connections | `ensure_connect`, `break_connection`, `disconnect_all`, `disconnect_nodes`, `curveinfo_consumers` |
+| Attributes and channels | `ensure_attr`, `edit_attribute`, `add_attribute_enum`, `set_attr_value`, `remove_attribute`, `attribute_is_reusable`, `attribute_is_proxy`, `set_channel_flags`, `has_non_default_locked_attributes`, `set_joint_channels`, `finalize_joint_channels` |
+| Visibility and color | `set_visibility`, `set_curve_visibility`, `set_group_visibility`, `set_joint_color`, `color_skeletons` |
+| Binding | `bind_enabled`, `keep_weights`, `bind_geometry`, `bind_at_rest`, `unbind_geometry`, `geometry_transforms`, `geometry_matches_rigname`, `find_geometry_for_rigname`, `report_missing_geometry`, `bind_skincluster`, `unbind_skincluster`, `find_skincluster`, `mesh_skinclusters`, `skinclusters_for_joints`, `skin_influence_indices`, `joints_missing_from_skin`, `add_missing_influences`, `rebaseline_skin` |
+| Running a build | `build_performance_scope`, `build_timer`, `timed`, `force_refresh`, `ensure_plugins` |
+
+#### rig_tail_joint.py
+
+| Function | What it does |
+|---|---|
+| `get_joint_chain(start, end=None)` | Returns the joints of a chain. It stops where the rig part changes |
+| `get_joint_position_from_list(joints)` | Returns the world positions of a list of joints |
+| `is_equal_joint(joint1, joint2, tolerance=0.1)` | Returns whether two joints have the same position and rotation |
+| `set_joint_attributes(joints)` | Stores each joint's place along the chain, from 0 to 1 |
+
+#### rig_tail_math.py
+
+| For | Functions |
+|---|---|
+| Lists of numbers and points | `linspace`, `cumulative_lengths`, `length_fractions`, `nearest_index` |
+| Curves | `clamp_degree`, `clamped_uniform_knots`, `greville_fractions`, `bspline_point`, `bspline_arclength_table`, `bspline_at_arclength` |
+| Vectors and matrices | `transform_vector`, `invert_matrix`, `get_vec_length` |
+| Positions of nodes | `get_world_pos` |
+| Orientation of nodes | `get_local_orientation` |
+
+#### rig_tail_mirror.py
+
+| Function | What it does |
+|---|---|
+| `rotation_signs(rigname)`, `translation_signs(rigname)` | Return the sign for each axis that makes a pair move as `MIRROR_BEHAVIOR` says |
+| `control_signs(rigname)`, `mirrored_matrix(node, signs)` | Give a control on the mirrored side its frame |
+| `flip_control_aim(rigname)`, `aim_reversed(rigname)` | Return whether a side's controls or joints aim back up the tail |
+| `spline_up_vector()`, `aim_axis()` | Return the up direction of the control rows, and the aim axis |
+| `behavior()` | Returns the behavior in use |
+| `clear_sign_cache()` | Measures the skeleton again at the next call |
+
+#### rig_tail_cache.py
+
+| Function | What it does |
+|---|---|
+| `active_parts()`, `excluded_parts()` | Return the included and the excluded rig parts |
+| `include_parts(rignames)` | Includes excluded rig parts again |
+| `is_built(name)`, `built_parts()` | Return whether a rig part is built, and all that are |
+| `standing_parts()` | Returns the built parts that a build leaves alone |
+| `scene_order()` | Returns the rig parts in the order the cog lists them |
+| `add_part(name, anchor=None)`, `place_index(roster, name, anchor=None, scene=None)`, `order_parts(names)` | Add rig parts without moving the others |
+| `validate_cache()`, `validate_cache_structure(fk=None, ik=None)`, `validate_cache_joints(rigname, tol=None)` | Compare the scene and settings with the last build |
+
+#### rig_tail_restpose.py
+
+| Function | What it does |
+|---|---|
+| `capture_rest_pose(rignames=None)` | Stores the rest pose of joints that have none yet |
+| `anchor_rest_pose(rignames)` | Stores where the rig was, for a rest pose that was stored without it |
+| `body_frame()` | Returns where the cog is with the root and cog at zero. The rest pose moves with it |
+| `rest_matrix(jnt, now=None)`, `rest_matrices(rigname, joints=None)` | Return the stored rest pose where the rig is now |
+| `frame_shift(jnt)` | Returns how far that frame moved since the rest pose was stored |
+| `base_turn(aim)` | Returns the turn a base control group gets on top of the first joint |
+| `rest_positions(rigname, joints)` | Returns the stored positions, where the rig is now |
+| `curve_source_positions(rigname, joints)` | Returns the positions to build the IK curve from: the stored ones, or the current ones if none are stored |
+| `clear_rest_pose(rignames=None)` | Removes the stored rest pose |
+
+#### rig_tail_meta.py
+
+| Function | What it does |
+|---|---|
+| `find_rigs(namespace=None)` | Returns a `RigPart` for every tail in the scene, or in one namespace |
+| `find_rig(rigname, namespace=None)` | Returns one tail by name. Raises an error if two namespaces have it |
+| `rig_from_node(node)` | Returns the tail that a control or joint belongs to |
+| `rig_label(rig)` | Returns a tail's name, with its namespace if another tail in the scene has the same name |
+| `rig_scale(rig)` | Returns the scale the rig is under |
+| `animated(plug)` | Returns whether a channel is driven, and whether by keys on the time slider |
+| `blocked_by(plug)` | Returns what keeps a channel from being set, or None. Check it before writing to a control |
+| `check_switch(plug)` | Raises `ValueError` if a mode switch is locked or driven by anything but ordinary keys. `set_mode` calls it |
+| `copy_channel(src, dst)`, `clear_channel(plug)` | Copy a channel with its keys or driven key, or free it |
+| `write_manifest(rigname, fk, ik)`, `remove_manifest(rigname)`, `rename_manifest(old, new)`, `manifest_name(rigname)` | Used by the build to keep the manifest up to date |
+
+A `RigPart` gives you:
+
+| For | Use |
+|---|---|
+| Its name and place | `rigname`, `namespace`, `side`, `mirror_partner` |
+| The controls it shares with the character's other tails | `root`, `cog` |
+| Its nodes, base to tip | `nodes(attr)` with the name of a list in the manifest, such as `nodes('ikCtrls')`. Also `controls`, `mode_controls(mode)`, `bn_joints`, `space_ctrls` |
+| Its mode | `modes`, `mode()`, `set_mode(mode)`, `mode_index(mode)`, `mode_plug()` |
+| Its Inherit flag | `inherits()`, `set_inherit(cog)`, `inherited_dials()`, `inherit_plug()` |
+
+#### rig_tail_ctrlall.py
+
+| Function | What it does |
+|---|---|
+| `resolved_plug(rigname, attr)` | Returns the plug to read for an attribute. It follows Inherit. Read a shared attribute through it, never from the base control. See [Main Controller](#main-controller) |
+| `ikfk_driver(rigname)` | Returns the plug to read for the mode |
+| `active()` | Returns whether the Main Controller is built with the current settings |
+| `routed_attr_specs(fk, ik, effects=None)` | Returns the attributes that the cog can share, for the effects that are on, or for the `effects` given |
+
+#### rig_tail_layout.py
+
+| Function | What it does |
+|---|---|
+| `recording()` | Goes around a build, to record the attributes it makes |
+| `declare(node, attr)` | Records one attribute. `rt_maya.add_attribute_enum` and `rt_maya.ensure_attr` call it |
+| `sweep(skip=())` | Deletes the attributes of options that are off |
+| `relay()` | Puts attributes back in order, with their values, keys and connections |
+
+#### logger_config.py
+
+| Function | What it does |
+|---|---|
+| `logger_setup(name=__name__)` | Returns a module's logger |
+| `set_level(level, module=None)`, `reset_levels()` | Change how much is logged, for all modules or one |
+| `abort_build(logger, message)` | Stops a build with a message, by raising `RigTailBuildError` |

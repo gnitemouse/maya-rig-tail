@@ -2,44 +2,91 @@
 # rig_tail_curve.py
 author: Daisy Jane @gnitemouse
 
-Curves, spline IK handles and clusters for Rig Tail.
+Makes the curves of a tail, its spline IK handle, and the clusters that the
+IK controls move.
 
-Takes joint rest positions, base to tip. Every rest SHAPE is derived from
-those positions in Python and never sampled off a curve in the scene, so
-a rebuild over a posed rig cannot bake the pose in as rest; only
-parameter ranges and CV counts are read live. Curves are left with no
-construction history, so curve length never re-evaluates through stale
-history, and the solver curve reproduces the joint chain at rest.
-Existing handles and clusters are found and renamed rather than
-duplicated, so a rebuild keeps its connections. Clusters are IK only.
+This header is a guide to the module. It explains which curves there are,
+how the two IK curves work together, and what to watch for. The controls
+are made in rig_tail_control, and rig_tail_connect connects them to the
+clusters.
 
-Constraining clusters to controls belongs to rig_tail_connect and the
-spline's twist to build_advanced_twist; neither is wired here.
+USING IT
 
-The IK side is a pair. The DRIVER curve carries one CV per cluster
-control plus two for the up-vector ends, few enough that each control
-owns exactly one CV and too few to describe the chain's real shape. It
-therefore drives the SOLVER curve, one CV per joint, as an OFFSET FROM
-REST rather than as an absolute position: at rest the solver curve is the
-joint chain and the clusters deform it from there. See
-connect_driver_to_solver_curve. The FK curve follows the joint positions
-exactly and is only read from, never deformed.
+    rig_tail.rig_tail_ik calls these in order, with the rest positions of
+    the joints from base to tip:
+
+        driver = rt_curve.create_curve(rigname, positions, 'IK')
+        solver = rt_curve.create_curve(rigname, positions, 'IK',
+                                       tag='spline')
+        clusters = rt_curve.create_clusters_on_curve(rigname, driver, 'IK')
+        rt_curve.create_spline_handle(rigname, joints, solver, 'IK')
+        rt_curve.connect_driver_to_solver_curve(rigname, driver, solver,
+                                                'IK', jnt_pos=positions)
+
+    FK needs only create_curve.
+
+THE THREE CURVES
+
+    FK curve         a CV for each joint. The variable FK controls read
+                     their positions from it, and nothing deforms it.
+    IK driver curve  a CV for each cluster control, and one at each end for
+                     the up-vector controls. Each control moves one CV.
+    IK solver curve  a CV for each joint. The ikHandle reads this one.
+
+HOW THE IK CURVES WORK TOGETHER
+
+    The driver curve has too few CVs to follow the shape of the chain. If
+    the joints followed it directly, the tail would lose its shape and the
+    curve would be shorter than the chain. So the driver curve only moves
+    the solver curve away from its rest shape:
+
+        solver_cv[i] = driver_sample(t_i)
+                       + (rest_cv[i] - driver_rest(t_i))
+
+    1. solver_curve_cvs finds the rest CVs of the solver curve. A cubic
+       curve doesn't pass through its CVs, so putting them on the joints
+       would leave the joints off their rest positions. It corrects the CVs
+       a few times until the joints, placed by their bone lengths, are
+       where they belong.
+    2. connect_driver_to_solver_curve makes a pointOnCurveInfo for each
+       solver CV, which samples the driver curve.
+    3. It stores the part in brackets as a constant. The constant has to
+       turn with the tail, so it is kept in a frame that follows the driver
+       curve at that point (wire_aim_frame) and is multiplied back out.
+
+    At rest the two driver terms cancel, and the solver curve is the shape
+    of the joint chain.
+
+THINGS TO WATCH FOR
+
+    Work out rest shapes from the joint positions, never from a curve in
+    the scene. The rig may be posed when it is rebuilt.
+
+    rest_aim_frames and the rig must build the frame in the same way, or
+    the correction is wrong. Both call wire_aim_frame.
+
+    The CVs are driven in world space, by the FK joints, the clusters and
+    the network. The curves don't inherit the transform of their groups, or
+    moving the rig's top group would move them twice.
+
+    Curves are left without construction history.
+
+    Don't double the end CVs of the solver curve. The end tangent would be
+    zero, and the last joints would crowd together and kink.
 
 Functions:
-    driver_curve_positions: the driver curve's rest CVs, from joint rest
-    solver_curve_cvs: the solver CVs that land the joints on their rest
-        positions
-    create_curve: NURBS curve from joint positions, FK or IK flavour
-    wire_aim_frame / base_up_node / rest_aim_frames: the frame the rest
-        correction is measured in, aimed down the driver curve
-    connect_driver_to_solver_curve: wire the driver curve into the solver
-        as an offset from rest
-    create_spline_handle: spline ikHandle on the chain, reusing existing
-    rename_spline_handle: bring a found handle/effector/curve onto the
-        naming template
-    get_spline_handle: existing handle by name or joint chain
-    create_cluster: one cluster on given CVs
-    create_clusters_on_curve: the full cluster row for a curve
+    create_curve: the FK, IK driver or IK solver curve
+    driver_curve_positions: the CVs of the driver curve at rest
+    solver_curve_cvs: the CVs of the solver curve at rest
+    connect_driver_to_solver_curve: wire the driver into the solver
+    wire_aim_frame: the frame that follows the driver curve at a CV
+    base_up_node: the up direction of those frames
+    rest_aim_frames: those frames at rest
+    create_spline_handle: the spline ikHandle on the solver curve
+    rename_spline_handle: give a new handle its names and its group
+    get_spline_handle: the existing handle, effector and curve
+    create_cluster: one cluster on some CVs
+    create_clusters_on_curve: every cluster of the driver curve
 '''
 
 import maya.cmds as cmds
@@ -57,12 +104,12 @@ logger = logger_setup(__name__)
 
 def driver_curve_positions(jnt_pos):
     '''
-    CV positions of the IK driver curve: NUM_CTRL_IK joints sampled evenly
-    by index, with the first and last duplicated for the upvec clusters.
+    CV positions of the IK driver curve: NUM_CTRL_IK joints picked evenly
+    by index, with the first and last doubled for the up-vector clusters.
 
     create_curve and connect_driver_to_solver_curve both call this, so both
-    derive the same rest CVs from the same joint positions rather than one
-    of them reading the live curve.
+    get the same rest CVs from the same joint positions, rather than one of
+    them reading the live curve.
 
     Arguments
         jnt_pos (list): Joint world positions, base to tip
@@ -81,29 +128,23 @@ def solver_curve_cvs(jnt_pos, degree=3, passes=SOLVER_CV_PASSES):
     '''
     CV positions whose curve puts the joints back where they belong.
 
-    A degree-3 curve does not pass through its own CVs, so CVs placed at the
-    joints leave the spline settling them somewhere else, short enough
-    overall to drop the last joint off the end. It also leaves the rebuild
-    loop open: each build reads joints that are slightly off the last
-    build's input, and that compounds.
+    A degree-3 curve doesn't pass through its own CVs. With the CVs at the
+    joints, the spline would place the joints slightly off, and every
+    rebuild would add to that.
 
-    The condition to solve for is not 'the curve passes through the joints'.
-    The ikSpline places joints by ARCLENGTH rather than at a parameter, so
-    it is 'the joints, placed by their own bone lengths, land on the
-    joints'. Fixed-point iteration on exactly that::
+    The ikSpline places joints by arc length, so the curve doesn't have to
+    pass through the joints. The joints, placed by their own bone lengths,
+    have to land on their rest positions::
 
         P = joints
         repeat:  P += joints - place_by_arclength(curve(P))
 
-    The smoothing is a contraction, so this converges, and each pass
-    strictly reduces the residual it corrects. It runs at build time and
-    adds no nodes: the offset network in connect_driver_to_solver_curve
-    already writes an arbitrary constant per CV, so this only changes what
-    that constant aims at.
+    Each pass makes the error smaller. This runs at build time and adds no
+    nodes.
 
     Arguments
         jnt_pos (list): Joint rest positions, base to tip
-        degree (int): Curve degree (clamped against the CV count)
+        degree (int): Curve degree, lowered to fit the CV count
         passes (int): Correction passes; 0 returns jnt_pos unchanged
 
     Return
@@ -131,15 +172,15 @@ def create_curve(rigname, jnt_pos, typ, tag=''):
     '''
     Create a NURBS curve from joint positions.
 
-    Three flavours, by typ and tag:
+    Three kinds, by typ and tag:
     - FK (no tag): one CV per joint, for the skinCluster and for the varFK
       controls to read their position from
-    - IK driver (no tag): NUM_CTRL_IK CVs plus two duplicated ends for the
-      upvec clusters, so each control owns exactly one CV
-    - IK solver (tag='spline'): one CV per joint, ends NOT duplicated, read
+    - IK driver (no tag): NUM_CTRL_IK CVs plus two doubled ends for the
+      up-vector clusters, so each control owns exactly one CV
+    - IK solver (tag='spline'): one CV per joint, ends not doubled, read
       by the ikHandle
 
-    An existing curve of the same name is reused untouched.
+    An existing curve of the same name is reused as it is.
 
     Arguments
         rigname (str): Name of rig component for curve naming
@@ -148,18 +189,17 @@ def create_curve(rigname, jnt_pos, typ, tag=''):
         tag (str): Additional tag for curve name ('spline' for the IK solver)
 
     Return
-        curve (str): Name of the curve, or None if given fewer than 2
-            positions
+        str: name of the curve, or None if given fewer than 2 positions
     '''
     curve = rt_naming.fstr(rigname, rt_constants.CURVE, typ, TAG=tag)
     logger.debug(f"{rigname}: Create curve '{curve}'")
     logger.trace(f'jnt_pos len{len(jnt_pos)} {jnt_pos}')
 
-    # Rebuild-safe: reuse the existing curve untouched. This path is only
-    # reached when joints are unchanged (cleanup_connections); recreating
-    # would name-clash and orphan skinCluster/cluster/pointOnCurveInfo
-    # connections. A real joint change goes through cleanup_rigname, which
-    # deletes the curve first.
+    # Safe on a rebuild: reuse the existing curve as it is. The curve only
+    # exists here when the joints are unchanged (cleanup_connections);
+    # making it again would clash by name and leave the skinCluster, cluster
+    # and pointOnCurveInfo connections with nothing. A real joint change
+    # goes through cleanup_rigname, which deletes the curve first.
     if cmds.objExists(curve):
         logger.trace(f"Curve '{curve}' exists, reusing")
         return curve
@@ -170,34 +210,27 @@ def create_curve(rigname, jnt_pos, typ, tag=''):
         return None
 
     if typ == rt_constants.TYPE_FK:
-        # FK: Create curve matching joint positions exactly for skinCluster binding
+        # FK: a curve exactly on the joint positions, for the skinCluster
         degree = min(3, len(jnt_pos)-1)
         curve = cmds.curve(n=curve, d=degree, p=jnt_pos)
 
     elif typ == rt_constants.TYPE_IK:
         if tag:
-            # IK Spline solver curve: one CV per joint, ends NOT duplicated.
-            # The duplicated ends belong on the driver curve, where the upvec
-            # clusters live (see driver_curve_positions). Nothing is attached
-            # to this curve - every CV is driven by a pointOnCurveInfo - so
-            # doubling its ends bought nothing and cost the tip: coincident
-            # end CVs give a degenerate end tangent, and the solver places
-            # joints by DISTANCE along the curve, so in that parked zone the
-            # joints crowd up and their aim direction comes from a tangent
-            # that is going to zero. Measured on the squid C_fintail, CV
-            # spacing over the last few CVs collapsed 0.34 -> 0.0002, and the
-            # last joints came out kinked by 30 and 16 degrees.
+            # IK spline solver curve: one CV per joint, ends not doubled.
+            # Only the driver curve needs that, for the up-vector clusters.
+            # Coincident end CVs here would give a zero end tangent, and the
+            # last joints would crowd together and kink.
             degree = min(3, len(jnt_pos)-1)
             curve = cmds.curve(n=curve, d=degree, p=jnt_pos)
         else:
-            # IK driver curve: control CVs + duplicated ends for the upvec
-            # clusters. Low CV count on purpose - one cluster per CV is what
-            # gives each IK control a single CV to move.
+            # IK driver curve: control CVs, plus doubled ends for the
+            # up-vector clusters. One cluster per CV gives each IK control a
+            # single CV to move.
             all_pos = driver_curve_positions(jnt_pos)
             degree = min(3, len(all_pos)-1)
             curve = cmds.curve(n=curve, d=degree, p=all_pos)
     else:
-        # Default: Simple curve
+        # Any other type: a plain curve
         degree = min(3, len(jnt_pos)-1)
         curve = cmds.curve(p=jnt_pos, d=degree, n=curve)
 
@@ -206,6 +239,8 @@ def create_curve(rigname, jnt_pos, typ, tag=''):
     rt_maya.set_curve_visibility(curve)
     cmds.delete(curve, ch=1) # Delete construction history
 
+    # Before parenting, so a rig that has been moved can't offset it
+    cmds.setAttr(f'{curve}.inheritsTransform', 0)
     spline_grp = rt_naming.fstr(rigname, rt_constants.SPLINE_GRP, typ)
     rt_maya.parent_to(curve, spline_grp)
 
@@ -214,22 +249,20 @@ def create_curve(rigname, jnt_pos, typ, tag=''):
     return curve
 
 # The rest correction's frame: +X follows the driver curve, +Z rolls toward
-# the base control. Which axes these are does not matter to the result - the
-# correction is baked against whatever frame the node produces (see
-# rest_aim_frames) - but they must be the same on both sides of that bake.
+# the base control. Any axes would do, as long as rest_aim_frames and the
+# rig use the same ones.
 AIM_PRIMARY_AXIS = (1, 0, 0)
 AIM_SECONDARY_AXIS = (0, 0, 1)
 
 
 def wire_aim_frame(node, tangent_plug, up_plug, base_plug):
     '''
-    Wire one aimMatrix into the frame the rest correction rides.
+    Connect one aimMatrix into the frame the rest correction is held in.
 
-    Called for the runtime nodes and for the throwaway one that reads the
-    rest frames, so the two cannot drift apart: the bake is only correct
-    while it inverts the same frame the rig evaluates. inputMatrix is the
-    base control, which keeps the rig's global scale and a stable roll; only
-    the aim axis is overridden, by the curve's direction at this parameter.
+    Called for the runtime nodes and for the temporary one that reads the
+    rest frames, because the bake must invert the same frame the rig
+    evaluates. inputMatrix is the base control, which gives the rig's global
+    scale and a stable roll. Only the aim axis follows the curve.
 
     Arguments
         node (str): aimMatrix node name
@@ -255,8 +288,8 @@ def base_up_node(rigname, typ, basectrl):
     The roll reference for every rest frame: the base control's +Z in world.
 
     One per rig part, shared by all its CVs. A tangent alone leaves the roll
-    about it undetermined, and the curve's own normal cannot supply it: that
-    flips where the curve runs straight, which is most of a tail.
+    about it open, and the curve's own normal can't set it: that flips where
+    the curve runs straight, which is most of a tail.
 
     Arguments
         rigname (str): Name of rig component
@@ -277,16 +310,14 @@ def base_up_node(rigname, typ, basectrl):
 
 def rest_aim_frames(rest_cvs, params, basectrl, up_plug):
     '''
-    The frame each CV's correction is measured in, at REST.
+    The frame each CV's correction is measured in, at rest.
 
-    Read off a throwaway curve holding the rest CVs rather than computed in
+    Read from a temporary curve with the rest CVs and not computed in
     Python. The bake divides the correction by this frame and the rig
-    multiplies it back by the live one, so the two must be the same
-    construction; sharing wire_aim_frame makes that true by construction
-    rather than by a reading of what aimMatrix does with primaryMode.
+    multiplies it back by the live one, so both use wire_aim_frame.
 
-    The base control is read live. That needs no rest assumption: whatever
-    pose it is in is inverted out here and multiplied back in at evaluation.
+    The base control is read live. Its pose is inverted out here and
+    multiplied back in at evaluation, so it doesn't have to be at rest.
 
     Arguments
         rest_cvs (list): Driver curve CV positions at rest, world space
@@ -311,10 +342,8 @@ def rest_aim_frames(rest_cvs, params, basectrl, up_plug):
         cmds.setAttr(f'{tmp_poci}.parameter', param)
         frames.append(cmds.getAttr(f'{tmp_aim}.outputMatrix'))
 
-    # remove_nodes, not cmds.delete: the up node is upstream of tmp_aim and
-    # this is the only thing reading it yet, so a bare delete cascades back
-    # through that connection and takes it with them - leaving the runtime
-    # frames below with no roll reference to wire.
+    # remove_nodes, not cmds.delete, which would also delete the up node
+    # upstream of tmp_aim. The runtime frames still need it.
     rt_maya.remove_nodes([tmp_aim, tmp_poci, tmp_curve])
     return frames
 
@@ -322,8 +351,8 @@ def rest_aim_frames(rest_cvs, params, basectrl, up_plug):
 def connect_driver_to_solver_curve(rigname, driver_curve, solver_curve, typ,
                                    jnt_pos=None):
     '''
-    Wire the cluster-deformed driver curve into the solver curve, as an
-    OFFSET FROM REST rather than an absolute position.
+    Connect the driver curve, which the clusters deform, into the solver
+    curve as an offset from rest rather than an absolute position.
 
     Each solver CV gets a pointOnCurveInfo sampling the driver curve at a
     fixed parameter, and is driven as::
@@ -331,32 +360,24 @@ def connect_driver_to_solver_curve(rigname, driver_curve, solver_curve, typ,
         solver_cv[i] = driver_sample(t_i) + (rest_cv[i] - driver_rest(t_i))
 
     The bracketed term is a build-time constant: how far the low-CV driver
-    curve falls short of the real shape at that CV. Driving absolute
-    positions instead cuts the corner on a base bend and leaves the curve
-    shorter than the joint chain, pushing the last joints off the end of it.
+    curve falls short of the real shape at that CV. The header says why
+    absolute positions don't work.
 
-    The constant is stored as a local displacement, never a fixed world
-    vector. Every cluster handle is parentConstrained to controls under the
-    cog, so turning the character rotates the whole set of driver CVs in
-    world space, and an offset that stayed put while they rotated would
-    deform the tail by up to its own length. A pointMatrixMult in
-    vectorMultiply mode multiplies it back out through a live frame each
-    evaluation (3x3 only: this is a displacement, not a position).
+    The constant is a local displacement, not a world vector, because it
+    has to turn with the character. A pointMatrixMult in vectorMultiply
+    mode multiplies it out through a live frame (3x3 only, since it is a
+    displacement and not a position).
 
-    That frame is the DRIVER CURVE's, not the base control's. basectrl sits
-    upstream of every IK control, so a correction riding it answers only to
-    the whole rig moving: bend the tail and the driver sample swings to its
-    new position while the correction still points where it pointed at rest,
-    bowing an S into the curve. An aimMatrix per CV takes its aim from the
-    tangent the same pointOnCurveInfo computes, putting the frame downstream
-    of the controls so it turns with a local bend too. inputMatrix stays
-    basectrl, which keeps the rig's global scale in the correction.
+    That frame follows the driver curve, not the base control. In the base
+    control's frame the correction wouldn't turn when the tail bends, and
+    would push an S into the curve. An aimMatrix per CV takes its aim from
+    the tangent of the same pointOnCurveInfo. inputMatrix is basectrl, which
+    keeps the rig's global scale in the correction.
 
-    A weighted deformer would not sharpen any of this: a cluster owns a
-    single CV with the handle's rotate pivot on it, so rotating an IK
-    control is a no-op and the deformation is translation-only. That same
-    property is why the control-to-cluster constraints in rig_tail_connect
-    are safe without maintainOffset.
+    A cluster owns a single CV with the handle's rotate pivot on it, so
+    rotating an IK control does nothing to the curve. That is also why the
+    control-to-cluster constraints in rig_tail_connect are safe without
+    maintainOffset.
 
     Arguments
         rigname (str): Name of rig component
@@ -391,18 +412,18 @@ def connect_driver_to_solver_curve(rigname, driver_curve, solver_curve, typ,
     logger.trace(f'Solver param range: {solver_min_param:.3f} to {solver_max_param:.3f}')
     logger.trace(f'Driver param range: {driver_min_param:.3f} to {driver_max_param:.3f}')
 
-    # Rest reference for the offset. Both sides are derived from jnt_pos, not
-    # read from the scene, so this is identical on every rebuild. Lengths
-    # must line up: the solver curve is one CV per joint (see create_curve),
-    # so anything else means the two were built from different joint sets and
-    # a correction would be guesswork.
-    # The correction rides a frame aimed down the driver curve (see the
-    # docstring), and that frame still takes its roll and the rig's global
-    # scale from the base control. Without a basectrl there is nothing to
-    # anchor either to, so skip the correction rather than bake a
-    # world-locked offset.
-    # Parameters first: the rest frames are read in one sweep of a throwaway
-    # curve rather than one per CV inside the loop.
+    # Rest reference for the offset. Both sides come from jnt_pos, not from
+    # the scene, so this is the same on every rebuild. The lengths must
+    # match: the solver curve is one CV per joint (see create_curve), so
+    # anything else means the two were built from different joints, and a
+    # correction would be a guess.
+    # The correction is held in a frame aimed down the driver curve (see
+    # the docstring), and that frame still takes its roll and the rig's
+    # global scale from the base control. Without a basectrl there is
+    # nothing to take either from, so skip the correction rather than store
+    # an offset fixed in world space.
+    # Parameters first: the rest frames are read in one pass over a
+    # temporary curve, rather than one per CV inside the loop.
     if solver_num_cv == 1:
         driver_params = [driver_min_param + (driver_param_range * 0.5)]
     else:
@@ -413,9 +434,9 @@ def connect_driver_to_solver_curve(rigname, driver_curve, solver_curve, typ,
     rest_cv = None
     basectrl = rt_naming.fstr(rigname, rt_constants.BASECTRL)
     if jnt_pos and len(jnt_pos) == solver_num_cv and cmds.objExists(basectrl):
-        # NOT jnt_pos itself: a degree-3 curve does not pass through its own
-        # CVs, so aiming the correction at the joints leaves the spline
-        # settling them off it. solver_curve_cvs solves for the CVs that put
+        # Not jnt_pos itself: a degree-3 curve doesn't pass through its own
+        # CVs, so aiming the correction at the joints would leave the spline
+        # placing them off it. solver_curve_cvs solves for the CVs that put
         # the joints where they belong (see there).
         rest_cv = solver_curve_cvs(jnt_pos, min(3, len(jnt_pos)-1))
         driver_rest_cv = driver_curve_positions(jnt_pos)
@@ -449,8 +470,8 @@ def connect_driver_to_solver_curve(rigname, driver_curve, solver_curve, typ,
         src = poci
         src_attr = ('positionX', 'positionY', 'positionZ')
         if rest_cv is not None:
-            # rest correction: what the low-CV driver curve cannot express at
-            # this CV, held in the curve's own frame here so it turns with a
+            # Rest correction: what the low-CV driver curve can't follow at
+            # this CV, held in the curve's own frame here, so it turns with a
             # local bend and not only with the rig
             sample = rt_math.bspline_point(driver_rest_cv, driver_param)
             offset = [rest_cv[cv_i][k] - sample[k] for k in range(3)]
@@ -500,54 +521,56 @@ def connect_driver_to_solver_curve(rigname, driver_curve, solver_curve, typ,
 
 # SPLINE ===============================================================
 
+# The fewest joints the spline handle is made for. The check and its
+# message both read it, so the two can't disagree
+SPLINE_MIN_JOINTS = 3
+
+
 def create_spline_handle(rigname, joints, curve, typ=rt_constants.TYPE_IK):
     '''
     Create a spline IK handle reading the given solver curve.
 
-    Left to itself, cmds.ikHandle builds its own curve and simplifies it to
-    a handful of CVs. That simplification is the curve-creation step rather
-    than the solver, so it is sidestepped: the handle is created with its
-    temporary curve, that curve is disconnected and the solver curve
-    connected to .inCurve in its place, and the temporary one is deleted.
-    The solver then works against one CV per joint, and any smoothing left
-    in the result comes from the low-CV driver curve upstream.
+    cmds.ikHandle builds its own curve and simplifies it to a few CVs. The
+    handle is created with that temporary curve, then the solver curve is
+    connected to .inCurve in its place and the temporary one is deleted.
 
-    Any handle and effector already carrying these names are removed first,
-    so a rebuild that keeps them cannot leave a same-named duplicate for a
-    later short-name lookup to trip on.
+    Any handle and effector with these names are removed first, so there is
+    never a second node with the same name.
 
     Arguments
         rigname (str): Name of rig component
-        joints (list): List of joints for IK chain (minimum 3)
+        joints (list): List of joints for IK chain (at least
+            SPLINE_MIN_JOINTS)
         curve (str): IK solver curve name
         typ (str): Rig type identifier (TYPE_IK)
 
     Return
-        spline_list (list): [ikhandle, effector, curve] after renaming
+        spline_list (list): [ikhandle, effector, curve] after renaming, or
+            None when there are fewer than SPLINE_MIN_JOINTS joints
     '''
-    if len(joints) < 3:
-        logger.error(f"Must have more than 3 joints '{joints}'")
+    if len(joints) < SPLINE_MIN_JOINTS:
+        logger.error(f'Needs at least {SPLINE_MIN_JOINTS} joints, got '
+                     f"{len(joints)}: '{joints}'")
         return None
 
-    # Clean up old spline components. Remove the previous handle and effector
-    # BY NAME, so a rebuild over an existing rig (the light-cleanup path, which
-    # keeps these nodes) cannot leave a same-named duplicate for a later
-    # short-name lookup to trip on ("Too many objects or values"). This must
-    # NOT go through get_spline_handle: it returns [] whenever the handle's
-    # joint-list query is empty -- which is exactly its state on a rebuilt
-    # chain, i.e. exactly when the stale handle needs removing. It also returns
-    # the solver curve in its tuple, and that curve is the one passed in here
-    # (create_curve reuses it) and connected to the fresh handle below, so
-    # removing via that list would delete the curve we are about to use. The
-    # handle and effector are recreated unconditionally by cmds.ikHandle just
-    # below, so removing them by name cannot break a working part -- it only
-    # makes the removal reliable. This mirrors cleanup_rigname's full-teardown
-    # removal, moved into the build so the light path gets it too.
+    # Remove the earlier handle and effector by name, so a rebuild over an
+    # existing rig (the light teardown, which keeps these nodes) can't leave
+    # a second node of the same name for a later short-name lookup to fail
+    # on ("Too many objects or values"). The full teardown removes them the
+    # same way.
+    # Not through get_spline_handle: it returns [] whenever the handle's
+    # joint-list query is empty, which is its state on a rebuilt chain, the
+    # very case where the old handle has to go. It also returns the solver
+    # curve, which is the one passed in here (create_curve reuses it) and
+    # connected to the new handle below, so removing that list would delete
+    # the curve about to be used. cmds.ikHandle below always makes the
+    # handle and effector again, so removing them by name can't break a
+    # working part.
     rt_maya.remove('curveInfo1')
     rt_maya.remove(rt_naming.fstr(rigname, rt_constants.SPLINE_HANDLE, typ))
     rt_maya.remove(rt_naming.fstr(rigname, rt_constants.SPLINE_EFFECTOR, typ))
 
-    # Create IK handle [ikhandle, effector, temp_curve]
+    # Make the IK handle: [ikhandle, effector, temp_curve]
     spline_list = cmds.ikHandle(n=rt_naming.fstr(rigname, rt_constants.SPLINE_HANDLE, typ),
                                 sj=joints[0],
                                 ee=joints[-1],
@@ -557,13 +580,13 @@ def create_spline_handle(rigname, joints, curve, typ=rt_constants.TYPE_IK):
     num_cv, _spans, _degree = rt_maya.get_num_cv(spline_list[2])
     logger.trace(f"ikHandle curve '{spline_list[2]}' has {num_cv} CVs, {_spans} spans, degree {_degree}")
 
-    # Replace ikHandle's curve with our solver curve
+    # Replace the ikHandle's curve with the solver curve
     # Get shape nodes
     ikhandle_crvshape = cmds.listRelatives(spline_list[2], s=1, ni=1)[0]
     ikspline_crvshape = cmds.listRelatives(curve, s=1, ni=1)[0]
-    # Disconnect temp curve from ikHandle. On a rebuild the connection may
-    # already be absent; the force-connect below sets inCurve regardless, so
-    # only disconnect when the connection actually exists.
+    # Disconnect the temporary curve from the ikHandle. On a rebuild the
+    # connection may already be gone; the connection below sets inCurve
+    # either way, so only disconnect when the connection exists.
     if cmds.isConnected(f'{ikhandle_crvshape}.worldSpace[0]', f'{spline_list[0]}.inCurve'):
         cmds.disconnectAttr(f'{ikhandle_crvshape}.worldSpace[0]', f'{spline_list[0]}.inCurve')
     # Connect solver curve to ikHandle
@@ -610,15 +633,15 @@ def get_spline_handle(rigname, joints=None):
 
     Return
         tuple: (ikhandle, effector, curve), or [] when the handle is
-            missing, is not an ikHandle, has no joint list, or spans
-            joints other than the ones given
+            missing, isn't an ikHandle, has no joint list, or spans joints
+            other than the ones given
     '''
     spline_handle = rt_naming.fstr(rigname, rt_constants.SPLINE_HANDLE, rt_constants.TYPE_IK)
 
     if not cmds.objExists(spline_handle):
         return []
 
-    # Check if it's a valid ikHandle (not just a leftover name)
+    # Check that it is an ikHandle, not another node left with the name
     if cmds.nodeType(spline_handle) != 'ikHandle':
         logger.warning(f'{spline_handle} exists but is not an ikHandle')
         return []
@@ -659,7 +682,7 @@ def create_cluster(cluster_names, curve, cv_i):
         cv_i (int or str): CV index, or a CV range string ('curve.cv[1:5]')
 
     Return
-        cluster (list): [cluster_node, cluster_handle]
+        list: [cluster_node, cluster_handle]
     '''
     cluster_node, cluster_handle = cluster_names
 
@@ -677,29 +700,29 @@ def create_cluster(cluster_names, curve, cv_i):
 
 def create_clusters_on_curve(rigname, curve, typ, show_handle=False):
     '''
-    Create the full cluster row on a curve: the upvec pair on the first and
-    last CV, then one control cluster per interior CV.
+    Create the whole row of clusters on a curve: the up-vector pair on the
+    first and last CV, then one control cluster per inner CV.
 
-    IK only, and errors on any other typ. Nothing deforms the FK curve: the
-    varFK controls only read positions off it (set_curveinfo_fk), and FK
-    twist and roll come from their own SDK-layer network
-    (connect_twist_roll). The upvec pair is IK machinery specifically,
-    consumed by build_advanced_twist as the spline handle's world-up
-    objects, which needs an ikHandle to exist at all.
+    IK only; any other typ logs an error and returns []. Nothing deforms
+    the FK curve: the varFK controls only read positions from it
+    (set_curveinfo_fk), and FK twist and roll come from their own SDK-layer
+    network (connect_twist_roll). The up-vector pair is for IK only:
+    build_advanced_twist uses it as the spline handle's world-up objects,
+    which needs an ikHandle.
 
-    Clusters already on the curve are deleted first, handles included, since
-    an orphaned handle name-clashes with the recreated cluster's.
+    Clusters already on the curve are deleted first, handles included,
+    since a handle left behind would clash by name with the new cluster's.
 
     Arguments
         rigname (str): Name of rig component
         curve (str): NURBS curve name
         typ (str): Must be TYPE_IK
-        show_handle (bool): Show Maya clusterHandles in viewport
+        show_handle (bool): Show Maya's clusterHandles in the viewport
 
     Return
-        clusters (list): (cluster_node, cluster_handle) pairs, upvec base
-            and end first, then the control clusters in CV order.
-            create_controls_ik relies on that split.
+        list: (cluster_node, cluster_handle) pairs, the up-vector base and
+            end first, then the control clusters in CV order.
+            create_controls_ik depends on that order
     '''
     if typ != rt_constants.TYPE_IK:
         logger.error(f'Invalid TYPE {typ}. Clusters are IK only.')
@@ -708,8 +731,8 @@ def create_clusters_on_curve(rigname, curve, typ, show_handle=False):
     logger.debug(f"Create clusters on curve '{curve}'")
     clusters = list()
 
-    # Clean up old clusters, including their handle transforms:
-    # an orphaned handle name-clashes with the recreated cluster's handle
+    # Delete old clusters, with their handle transforms: a handle left
+    # behind would clash by name with the new cluster's handle
     crvshape = cmds.listRelatives(curve, shapes=True, noIntermediate=True) or []
     for shape in crvshape:
         deformers = cmds.listHistory(shape) or []
@@ -725,7 +748,7 @@ def create_clusters_on_curve(rigname, curve, typ, show_handle=False):
     num_cv, _spans, _degree = rt_maya.get_num_cv(curve)
     logger.trace(f"Curve '{curve}' has {num_cv} CVs, {_spans} spans, degree {_degree}")
 
-    # IK: Create upvec clusters at first and last CVs
+    # IK: the up-vector clusters at the first and last CVs
     cluster_upv_bse = rt_naming.fstr(rigname, rt_constants.CLUSTER_UPV, typ, TAG='base')
     cluster_handle_bse = rt_naming.fstr(rigname, rt_constants.CLUSTER_UPV_HANDLE, typ, TAG='base')
     cluster_upv_end = rt_naming.fstr(rigname, rt_constants.CLUSTER_UPV, typ, TAG='end')
@@ -734,19 +757,16 @@ def create_clusters_on_curve(rigname, curve, typ, show_handle=False):
     clusters.append(create_cluster([cluster_upv_bse, cluster_handle_bse], curve, 0))
     clusters.append(create_cluster([cluster_upv_end, cluster_handle_end], curve, num_cv-1))
 
-    # Control clusters for interior CVs (1 to num_cv-2). The order matters:
-    # create_controls_ik takes handles[0:2] as the upvec pair and handles[2:]
-    # as the control set (its duplicate_ends flag).
+    # Control clusters for the inner CVs (1 to num_cv-2). The order matters:
+    # create_controls_ik takes handles[0:2] as the up-vector pair and
+    # handles[2:] as the controls (its duplicate_ends flag).
     for i in range(1, num_cv-1):
         cluster_node = rt_naming.fstr(rigname, rt_constants.CLUSTER, typ, i)
         cluster_handle = rt_naming.fstr(rigname, rt_constants.CLUSTER_HANDLE, typ, i)
         clusters.append(create_cluster([cluster_node, cluster_handle], curve, i))
 
-    # Organize under cluster group. Created here if missing rather than
-    # assumed: the callers make it, but a build that switched modes (or
-    # aborted partway through a previous run) can reach this point
-    # without it, and parenting to a name that is not there aborts the
-    # whole build on 'No object matches name'.
+    # Put them under the cluster group. The callers make it, but it can be
+    # missing after a build that was stopped or switched modes.
     cluster_grp = rt_naming.fstr(rigname, rt_constants.CLUSTER_GRP, typ)
     if not cmds.objExists(cluster_grp):
         logger.warning(f"Cluster group '{cluster_grp}' missing, creating it")

@@ -2,40 +2,77 @@
 # rig_tail_build_test.py
 author: Daisy Jane @gnitemouse
 
-Diagnostics for the matrix-based FX rig (per-FX composeMatrix + OPM
-architecture). Read-only test_*/check_* functions validate a built rig;
-fix_* helpers mutate and are opt-in.
+Checks and measurements for a rig that is already built in the open scene.
 
-Ships with the rigTail module, alongside the rig_tail_* scripts it
-diagnoses. Keeping it here means there is one copy on sys.path: a second
-copy in ~/Documents/maya/scripts shadows this one, because Maya adds the
-user script directories ahead of module script directories.
+USING IT
 
-Usage:
-    import rig_tail_build_test as rt_build_test
-    rt_build_test.run_all()               # every read-only check + PASS/FAIL summary
-    rt_build_test.test_matrix()           # FX matrix / OPM node wiring
-    rt_build_test.test_local_trs()        # BN joints have identity local TRS
-    rt_build_test.test_fx_order()         # FX multiplies before baseLocal
-    rt_build_test.test_alignment()        # BN vs IK/FK world-position alignment
-    rt_build_test.test_matrix_opm()       # offsetParentMatrix parent-space math
-    rt_build_test.show_data_flow()        # per-joint data-flow diagram
-    rt_build_test.test_wave() / rt_build_test.test_curl()
-    rt_build_test.test_time_evaluation()  # time-varying FX across frames
-    rt_build_test.test_twist_roll_offset('C_fintail')        # twist/roll/offset in FK and IK (MUTATES)
-    rt_build_test.test_stretch('C_fintail')                  # Stretch lengthens, equally in FK and IK (MUTATES)
-    rt_build_test.test_global_scale('C_fintail')             # root_ctrl scale scales every mode (MUTATES)
-    rt_build_test.test_override_routing('C_fintail')         # Override All gates the IKFK mode (MUTATES)
-    rt_build_test.test_solver_curve_shape('L_sidetail')      # bending does not S-curve the solver curve (MUTATES)
-    rt_build_test.report_bend('C_fintail')                   # current bend, read-only (manual before/after)
-    rt_build_test.measure_rebuild_degradation('C_fintail')   # curvature loss across rebuilds (MUTATES)
-    rt_build_test.test_build_exclusion('C_tail')             # Excluded part survives a rebuild (MUTATES)
-    rt_build_test.test_remove_rig()                          # Remove Rig leaves a clean scene (MUTATES)
-    rt_build_test.profile_build()                            # which Maya command the build time goes to (MUTATES)
-    rt_build_test.test_sin_curve('C_fintail')                # wave's sin curve, shape and cycling
-    rt_build_test.test_wave_values('C_fintail')              # wave network vs the formula
-    rt_build_test.fx_census()                                # FX node counts, and which checkout is loaded
-    rt_build_test.bench_playback()                           # ms/frame of playback
+        import rig_tail_build_test as rt_build_test
+        rt_build_test.run_all('L_tail')               # changes nothing
+        rt_build_test.test_stretch('L_tail')          # moves the rig
+        rt_build_test.fx_census()
+
+    run_all runs only the checks that change nothing. They read the rig part
+    from its manifest, so they work on a scene that was only opened. Call
+    the others one at a time, with the name of a rig part. Reload the scene
+    after a test under Builds or Repairs, and after test_wave and test_curl.
+
+    The tests are on the path only when Rig Tail runs from a checkout. Don't
+    copy this file to ~/Documents/maya/scripts. Maya looks there first and
+    would load the copy.
+
+Functions:
+    Run:
+        run_all: every check that changes nothing, with a summary
+    The matrix network:
+        test_matrix: the nodes of each joint and their connections
+        test_local_trs: BN joints have no transform of their own
+        test_fx_order: the effects come before baseLocal
+        test_matrix_opm: offsetParentMatrix against the expected matrix
+        test_alignment: BN joints are where the FK or IK joints are
+        test_joint_orient: joint orientations of the BN and IK chains
+        show_data_flow: what drives one joint, as a diagram
+    Controls and attributes (they move the rig and put it back):
+        test_ikfk_drive: the switch moves the joints
+        test_inherit_routing: a tail's own switch sets its mode
+        test_twist_roll_offset: the three attributes work in every mode
+        test_stretch: Stretch lengthens every mode by the same amount
+        test_global_scale: scaling the root scales every mode
+        test_indiv_fk_gain: Indiv FK controls turn their joints fully
+        test_spline_mid_rot: the tail's tip follows mid_rot
+        test_solver_curve_shape: a bend puts no S in the solver curve
+    Effects:
+        test_wave: turn wave on, and print whether it moves the joints
+        test_curl: the same for curl
+        test_sin_curve: the sine curve against a real sine
+        test_wave_values: the wave network against its formula
+        test_time_evaluation: the effects change over time
+        check_expression_flags: the expressions follow time
+        fx_census: how many effect nodes there are
+    Builds (they change the scene):
+        test_build_exclusion: an excluded part survives a rebuild
+        test_cog_layout: a new tail keeps the cog's attributes in order
+        test_remove_rig: Remove Rig leaves a clean scene
+        measure_rebuild_degradation: the shape lost over several rebuilds
+    Speed:
+        profile_build: the Maya commands a build spends its time on
+        profile_cmds: the same for any block of code
+        report_cmds: print such a profile
+        bench_playback: milliseconds per frame of playback
+        cached_playback_off: turn Cached Playback off for a block
+    Printing:
+        report_bend: how much each chain bends
+        chain_bend: the bend of a list of joints
+        probe: the shape of every chain at one stage of a build
+        probe_joint: where one joint holds its transform
+        print_chain: the matrices of a chain
+        print_chain_ends: those of its first and last joints
+        dump_chain: every value of a chain
+        print_matrix: one matrix
+        decompose_mtx: the parts of a matrix
+        bn_joints: the BN joints of a tail
+    Repairs (they change the rig):
+        fix_bn_local_trs: clear the transforms of BN joints
+        fix_expression_time_dependency: make expressions follow time
 '''
 import contextlib
 import math
@@ -58,15 +95,12 @@ import rig_tail_mirror as rt_mirror
 #
 # Find the build stage where a joint chain loses its shape.
 #
-# 'bend' is the total angle the chain turns through, summed over every
-# pair of consecutive bones. A chain that follows a curve has a bend of
-# tens of degrees; a chain that has been flattened into a straight line
-# reads 0. Print it at each stage of a build and the stage where the
-# number collapses is the stage that broke it.
+# 'bend' is the total angle the chain turns through, summed over every pair
+# of consecutive bones. A straight chain reads 0. Print it at each stage of
+# a build, and the stage where it drops is the one that broke the chain.
 #
-# The per-joint lines then say WHERE the shape is currently held -
-# jointOrient, rotate, or offsetParentMatrix - so a stage that zeroes one
-# without baking it into another is visible directly.
+# The per-joint lines say where the shape is held: jointOrient, rotate, or
+# offsetParentMatrix.
 #
 # Read-only, and every call is wrapped so a probe can never break a build.
 
@@ -77,10 +111,10 @@ def chain_bend(joints):
     '''
     Total angle (degrees) a joint chain turns through.
 
-    Arguments:
+    Arguments
         joints (list): Joint chain, base to tip
 
-    Return:
+    Return
         tuple: (total bend, largest single bend, number of bones measured)
     '''
     pts = [cmds.xform(j, q=1, ws=1, t=1) for j in joints if cmds.objExists(j)]
@@ -107,7 +141,7 @@ def probe(stage='', rigname=None, count=4):
         [PROBE] after set_joints   C_fintail  BN bend=29.3  FK bend=29.3  IK bend=29.3
         [PROBE] after build        C_fintail  BN bend=29.3  FK bend= 0.0  IK bend=29.3
 
-    Arguments:
+    Arguments
         stage (str): Label for this call site, printed on every line
         rigname (str): Single rig part, or None for all of RIGPARTS
         count (int): How many joints to detail per chain (0 for none)
@@ -142,10 +176,10 @@ def probe_joint(jnt):
     '''
     One-line description of where a joint's transform is currently held.
 
-    Arguments:
+    Arguments
         jnt (str): Joint name
 
-    Return:
+    Return
         str: Joint name with jointOrient, rotate, translate, whether its
             offsetParentMatrix is identity, and its parent
     '''
@@ -171,30 +205,27 @@ def probe_joint(jnt):
 
 # REBUILD DEGRADATION ========================================
 #
-# Quantify how much curvature a chain loses across repeated rebuilds.
-# Curved chains (the L/R/C fintails on the squid) flatten a little on every
-# rebuild; straight chains do not, so measure the fintails. See the memory
-# note 'ikfk-rebuild-degradation' for the root cause.
+# Measure how much curvature a chain loses over repeated rebuilds. A curved
+# chain can flatten a little on a rebuild and a straight one can't, so
+# measure curved chains, such as the L, R and C fintails of the squid scene.
 #
-# Unlike the read-only test_*/check_* helpers, this MUTATES the scene: it
-# rebuilds the rig. Keep it out of run_all().
+# Unlike the read-only test_* and check_* helpers, this changes the scene:
+# it rebuilds the rig. Keep it out of run_all().
 
 
 def _chain_from_scene(rigname, typ):
     '''
-    Locate a rig part's joint chain in the scene by naming convention, base to
-    tip, excluding the _ee_ tip.
+    A rig part's joint chain in the scene, found by the naming convention,
+    base to tip, without the _ee_ tip.
 
-    Reads the scene directly (cmds.ls) instead of the rt_constants.JOINTS_* session
-    cache, so it works on a freshly loaded build: the cache is empty until a
-    build runs in the current Python session, which is why the first version of
-    this test reported "nothing measured" on a just-opened scene.
+    Reads the scene (cmds.ls) instead of the rt_constants.JOINTS_* cache,
+    which is empty until a build runs in this Python session.
 
-    Arguments:
+    Arguments
         rigname (str): Rig part name
         typ (str): Joint type prefix (rt_constants.TYPE_BN / _FK / _IK)
 
-    Return:
+    Return
         list: Joint names, base to tip, ee excluded (empty if none found)
     '''
     pattern = f'{typ}_{rigname}_*_{rt_constants.JNT}'
@@ -215,8 +246,8 @@ def _chain_from_scene(rigname, typ):
 def _bend_snapshot(parts):
     '''Total bend (deg) of every part's BN/FK/IK chain, keyed [part][label].
 
-    Resolves joints from the scene (see _chain_from_scene), independent of the
-    session cache. A chain with fewer than two joints records None so it is
+    Finds the joints in the scene (see _chain_from_scene), not in the
+    session cache. A chain with fewer than two joints records None, so it is
     skipped rather than counted as 0.
     '''
     types = {'BN': rt_constants.TYPE_BN, 'FK': rt_constants.TYPE_FK, 'IK': rt_constants.TYPE_IK}
@@ -233,66 +264,66 @@ def measure_rebuild_degradation(rignames, rebuilds=2, tol=1.0,
                                 force_full=True, invalidate_cache=False,
                                 scope=True, detail=True):
     '''
-    Measure curvature loss across repeated rebuilds.
+    Measure how much curvature a chain loses over repeated rebuilds.
 
-    Records chain_bend (total turn angle) of each part's BN, FK and IK chains
-    BEFORE any rebuild, then AFTER each of `rebuilds` consecutive rebuilds, and
-    prints the per-chain sequence with its drift from the baseline. A rig that
-    reproduces its shape holds each number steady; a degrading rig shows the
-    bend fall on every rebuild. BN is the one that matters most -- it is the
-    source pose; if BN drops, the rig cannot be reproduced (see the memory note
-    'ikfk-rebuild-degradation').
+    Records chain_bend (the total turn angle) of each part's BN, FK and IK
+    chains before any rebuild, then after each of `rebuilds` rebuilds in a
+    row, and prints each chain's numbers with their drift from the first. A
+    rig that keeps its shape holds each number steady; one that loses it
+    shows the bend fall on every rebuild. BN matters most, since it is the
+    source pose.
 
-    Works on a freshly loaded build: chains are read from the scene, not the
-    session cache. MUTATES the scene: rebuilds the rig via
-    rig_tail.rig_tail_multiple, as the UI Build button does.
+    Works on a build that was just opened: the chains are read from the
+    scene, not the session cache. Changes the scene: it rebuilds the rig
+    through rig_tail.rig_tail_multiple, as the Build button does.
 
-    Knobs:
-      scope=True  -- rebuild ONLY the measured parts (RIGPARTS is narrowed to
-          `rignames` for the duration, then restored). This both makes the
-          rebuild actually cover the parts on a fresh scene and keeps it fast
-          -- rebuilding one fintail instead of all twelve tails. The existing
-          root group is detected and reused so no hierarchy is renamed.
-      force_full=True  -- force the full-cleanup path (FORCE_REBUILD). The light
-          path reuses the IK curve, so it does NOT resample and will not show
-          curve-side degradation.
-      invalidate_cache=True -- clear the in-memory joint caches for these parts
-          before each rebuild. Clearing them does not on its own force a
-          re-duplication: set_joints recovers the FK/IK chains from the scene
-          and reuses them where they still sit on BN. force_full is what sends
-          the rebuild down the re-duplication path the memory note identifies.
+    The options:
 
-    FORCE_REBUILD, RIGPARTS and ROOT are saved and restored on exit.
+      scope=True: rebuild only the measured parts. RIGPARTS is narrowed to
+          `rignames` for the run and then put back, so the rebuild covers
+          the parts in a scene that was just opened, and stays fast. The
+          scene's root group is found and used, so no hierarchy is renamed.
+      force_full=True: take the full teardown path (FORCE_REBUILD). A light
+          rebuild uses the IK curve that is there, so it doesn't resample
+          and won't show a loss on the curve side.
+      invalidate_cache=True: clear the stored joint lists for these parts
+          before each rebuild. That alone doesn't make the build copy the
+          chains again: set_joints finds the FK and IK chains in the scene
+          and uses them where they still sit on BN. force_full makes the
+          rebuild copy them again.
 
-    Usage:
+    FORCE_REBUILD, RIGPARTS and ROOT are saved and put back at the end.
+
         import rig_tail_build_test as rt_build_test
-        # scoped to one fintail, 2 rebuilds, full-cleanup path:
+        # one fintail, 2 rebuilds, full teardown:
         rt_build_test.measure_rebuild_degradation('C_fintail')
-        # fresh-session re-duplication path (re-duplicates FK/IK from BN):
+        # as in a new session, copying FK and IK from BN again:
         rt_build_test.measure_rebuild_degradation('C_fintail', invalidate_cache=True)
-        # measure several parts at once:
+        # several parts at once:
         rt_build_test.measure_rebuild_degradation(['C_fintail', 'L_fintail'])
 
-        REOPEN the scene between runs. The test degrades the part it measures,
-        so a second run starts from the first run's degraded end-state, not the
-        original rest pose -- baselines will not be comparable otherwise.
+    Open the scene again between runs. The test changes the part it
+    measures, so a second run would start from the first run's end state,
+    not the original rest pose, and the two couldn't be compared.
 
-    Arguments:
+    Arguments
         rignames (str or list): Part(s) to measure. Required.
-        rebuilds (int): Rebuilds to run after the baseline capture. Needs >= 2
-            to measure consistency (the spread among post-first-build states).
-        tol (float): Max allowed spread (deg) of a chain's bend ACROSS rebuilds
-            (after the first build) before it is reported FAIL. The one-time
-            first-build smoothing of the raw pose is reported separately and
-            does not count against this.
+        rebuilds (int): Rebuilds to run after the first measurement. At
+            least 2 to measure whether the rebuilds agree (the spread of the
+            states after the first build).
+        tol (float): Largest spread (deg) of a chain's bend over the
+            rebuilds after the first before it is reported FAIL. The
+            smoothing that the first build gives the raw pose is reported
+            apart and doesn't count against this.
         force_full (bool): Force the full-rebuild cleanup path.
         invalidate_cache (bool): Clear joint caches before each rebuild.
         scope (bool): Narrow RIGPARTS to `rignames` while rebuilding.
         detail (bool): Print the per-rebuild sequence, not only PASS/FAIL.
 
-    Return:
-        bool: True if every measured chain stayed within tol across all
-            rebuilds; False if any drifted past tol. None if nothing measured.
+    Return
+        bool: True if every measured chain stayed within tol over all
+            rebuilds; False if any drifted past tol. None if nothing was
+            measured.
     '''
     import rig_tail            # lazy import: both modules are loaded by call time
     import rig_tail_cleanup as rt_cleanup
@@ -302,11 +333,11 @@ def measure_rebuild_degradation(rignames, rebuilds=2, tol=1.0,
         print('[DEGRADE] No rig parts given to measure')
         return None
 
-    history = [_bend_snapshot(parts)]   # index 0 = baseline (pre-rebuild)
+    history = [_bend_snapshot(parts)]   # index 0: before any rebuild
 
-    # Reuse the scene's existing root group so a scoped rebuild does not rename
-    # the hierarchy (set_root would otherwise rename whatever root it finds to
-    # the ROOT template name).
+    # Use the scene's root group so a scoped rebuild doesn't rename the
+    # hierarchy (set_root would otherwise rename whatever root it finds to
+    # the ROOT setting).
     existing_root = rt_cleanup.find_existing_root_grp()
     root_arg = existing_root if existing_root else rt_constants.ROOT
 
@@ -352,11 +383,11 @@ def measure_rebuild_degradation(rignames, rebuilds=2, tol=1.0,
                 continue
             measured_any = True
             baseline = series[0]
-            # Consistency is measured AFTER the first rebuild: the first build
-            # applies an accepted one-time smoothing of the raw pose, so drift
-            # from the raw baseline is not degradation. Degradation is when
-            # rebuilds keep changing -- the spread among the post-first-build
-            # snapshots. That is the pass/fail metric.
+            # Measured from the first rebuild on: the first build smooths the
+            # raw pose once, on purpose, so drift from the raw pose isn't a
+            # loss. A loss is rebuilds that keep changing the bend: the
+            # spread of the measurements after the first build. That spread
+            # decides PASS or FAIL.
             built = [v for v in series[1:] if v is not None]
             if built:
                 ref = built[0]
@@ -398,21 +429,20 @@ def report_bend(rignames):
     '''
     Print each part's current BN/FK/IK total bend, read from the scene.
 
-    Read-only, no rebuild -- the cheapest way to measure degradation: call it,
-    run your own Build (UI or rig_tail_multiple), then call it again and compare
-    the BN row. That is one build instead of the N that measure_rebuild_
-    degradation runs.
+    Read-only, with no rebuild, so it is the cheapest way to measure a
+    loss: call it, run a build yourself (the window or rig_tail_multiple),
+    then call it again and compare the BN row. That is one build instead of
+    the several that measure_rebuild_degradation runs.
 
-    Usage:
         import rig_tail_build_test as rt_build_test
         rt_build_test.report_bend('C_fintail')   # before
         # ... press Build once (UI), or rig_tail_multiple(...) ...
         rt_build_test.report_bend('C_fintail')   # after; compare the BN number
 
-    Arguments:
+    Arguments
         rignames (str or list): Part(s) to report.
 
-    Return:
+    Return
         dict: {part: {'BN'/'FK'/'IK': bend or None}}
     '''
     parts = [rignames] if isinstance(rignames, str) else list(rignames)
@@ -427,28 +457,29 @@ def report_bend(rignames):
 
 def test_build_exclusion(rigname, root=None):
     '''
-    An Excluded rig part survives a rebuild untouched (RIGPARTS_EXCLUDE).
+    An excluded rig part comes through a rebuild unchanged
+    (RIGPARTS_EXCLUDE).
 
-    MUTATING: runs one full rebuild with `rigname` excluded, so run it on a
-    scene you can reload. Everything else in RIGPARTS is rebuilt as usual;
-    this only checks that the excluded part was left alone.
+    Changes the scene: it runs one full rebuild with `rigname` excluded, so
+    run it on a scene you can open again. Everything else in RIGPARTS is
+    rebuilt as usual; this only checks that the excluded part was left
+    alone.
 
-    Snapshots the part's nodes and its SDK animation curves, rebuilds, then
-    verifies nothing of its own went missing. The SDK curves are the point
-    of the check: cleanup_rig sweeps them in one scene-wide call, and
-    cleanup.excluded_sdk_curves is what holds this part's back.
+    Records the part's nodes and its SDK animation curves, rebuilds, then
+    checks that nothing of its own is missing. The SDK curves are what the
+    check is for: cleanup_rig deletes them in one call for the whole scene,
+    and cleanup.part_sdk_curves is what keeps this part's curves out of it.
 
-    RIGPARTS_EXCLUDE is restored afterwards whatever happens.
+    RIGPARTS_EXCLUDE is put back afterwards whatever happens.
 
-    Usage:
         import rig_tail_build_test as rt_build_test
         rt_build_test.test_build_exclusion('C_tail')
 
-    Arguments:
+    Arguments
         rigname (str): Part to exclude from the rebuild.
         root (str): Rig root; defaults to the scene's existing root group.
 
-    Return:
+    Return
         bool: True if the part came through the rebuild intact.
     '''
     import rig_tail as rig_tail
@@ -468,7 +499,7 @@ def test_build_exclusion(rigname, root=None):
     def _owned_curves():
         curves = cmds.ls(type=['animCurveUU', 'animCurveUL',
                                'animCurveUA', 'animCurveTT']) or []
-        return set(rt_cleanup.excluded_sdk_curves(curves))
+        return rt_cleanup.part_sdk_curves(curves, [rigname])
 
     saved_exclude = list(rt_constants.RIGPARTS_EXCLUDE or [])
     existing_root = rt_cleanup.find_existing_root_grp()
@@ -507,49 +538,192 @@ def test_build_exclusion(rigname, root=None):
     return ok
 
 
+def test_cog_layout(force=False):
+    '''
+    The cog lists TAIL IKFK, ALL TAILS and INHERIT in order, including a
+    tail added on a light rebuild. Opens a new scene and builds a fixture.
+
+    A light rebuild that adds a tail keeps the other tails' controls, and
+    the new tail's switch and flag are made at the bottom of the cog. The
+    end of the build makes the cog's attributes again in order, with every
+    control's proxies (rig_tail_layout), keeping each attribute's value,
+    keys and connections. A Force Rebuild then changes nothing.
+
+    The controls start with the labels of older builds, ALL TAILS and
+    Inherit, and get the new ones on the light rebuild. The flags start with
+    the default of older builds, Cog. Every rebuild switches a tail on Cog
+    to Base with its motion kept, unless its flag has keys.
+
+    Arguments
+        force (bool): Discard unsaved changes in the open scene
+
+    Return
+        bool: True when every check passed
+    '''
+    import rig_tail_maya as rt_maya
+    import rig_tail_test_fixture as rt_fixture
+    print('\n=== COG LAYOUT ===\n')
+    results = []
+
+    def check(label, ok, detail=''):
+        results.append(ok)
+        print(f'  {"PASS" if ok else "FAIL"}  {label}' + (f'  ({detail})' if detail else ''))
+
+    with rt_fixture.isolated_constants():
+        rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
+                                        force=force)
+        cog = rigs['L_tail'].cog
+
+        # State that making the attributes again has to keep
+        check('a new tail is on Base', all(
+            cmds.getAttr(f'{cog}.{p}_override') == 1 for p in rigs))
+        for part, value in (('L_tail', 1), ('R_tail', 0)):
+            rt_maya.edit_attribute(f'{cog}.{part}_override', dv=0)
+            cmds.setAttr(f'{cog}.{part}_override', value)
+        for t, v in ((1, 0.0), (10, 5.0)):
+            cmds.setKeyframe(cog, attribute='all_stretch', t=t, v=v)
+        for t, v in ((1, 0), (10, 3)):
+            cmds.setKeyframe(cog, attribute='R_tail_ikfk', t=t, v=v, ott='step')
+        cmds.setAttr(f'{cog}.all_twist', 40)
+        cmds.setAttr('IK_R_tail_ik_03_ctrl.translateY', 1)
+        frames = (1, 5, 10)
+        shown = rt_fixture.motion(rigs['R_tail'], frames)
+
+        controls = [c for rig in rigs.values() for c in rig.controls()
+                    if cmds.attributeQuery('override_all_divider', n=c, exists=True)]
+        for control in controls:
+            divider = f'{control}.override_all_divider'
+            cmds.setAttr(divider, lock=False)
+            cmds.addAttr(divider, e=True, at='enum', en='ALL TAILS')
+            cmds.setAttr(divider, lock=True)
+            flag = next(a for a in cmds.listAttr(control, ud=True)
+                        if a.endswith('_override'))
+            cmds.addAttr(f'{control}.{flag}', e=True, nn='Inherit')
+
+        def control_labels():
+            out = set()
+            for control in controls:
+                for attr in cmds.listAttr(control, ud=True):
+                    if attr == 'override_all_divider':
+                        out.add(cmds.attributeQuery(attr, n=control, le=True)[0])
+                    elif attr.endswith('_override'):
+                        out.add(cmds.attributeQuery(attr, n=control, nn=True))
+            return out
+
+        check('the controls have the old labels',
+              control_labels() == {'ALL TAILS', 'Inherit'}, str(control_labels()))
+        attrs = {c: sorted(cmds.listAttr(c, ud=True)) for c in controls}
+        uuids = cmds.ls(controls, uuid=True)
+
+        cmds.parent(rt_fixture._make_chain('C_tail', 12), rt_fixture.FIXTURE_ROOT)
+        parts = ('L_tail', 'R_tail', 'C_tail')
+        rigs = rt_fixture.build_fixture(parts, main_controller=True, new_scene=False)
+        wanted = rt_ctrlall.cog_layout(True, True)
+
+        def flags():
+            return [cmds.getAttr(f'{cog}.{p}_override') for p in parts]
+
+        def layout():
+            return [a for a in cmds.listAttr(cog, ud=1) or [] if a in wanted]
+
+        check('a light rebuild adding a tail lays the cog down in order',
+              layout() == wanted, ', '.join(layout()))
+        check('it keeps the controls', cmds.ls(controls, uuid=True) == uuids)
+        check('and gives them the new labels',
+              control_labels() == {'INHERIT', 'Attrs from'}, str(control_labels()))
+        check('on the attributes they had, with none added',
+              all(sorted(cmds.listAttr(c, ud=True)) == attrs[c] for c in controls))
+        check('every tail is on Base', flags() == [1, 1, 1], str(flags()))
+        check('and has it as the default', all(
+            cmds.addAttr(f'{cog}.{p}_override', q=True, dv=True) == 1 for p in parts))
+        base = rigs['R_tail'].basectrl
+        check('the tail that was on Cog has the ALL TAILS values and keys',
+              cmds.getAttr(f'{base}.twist') == 40
+              and cmds.keyframe(f'{base}.stretch', q=True) == [1, 10],
+              str(cmds.keyframe(f'{base}.stretch', q=True)))
+        drift = rt_fixture.motion_drift(shown, rt_fixture.motion(rigs['R_tail'], frames))
+        check('and moves as it did', drift[0] < 1e-3, str(drift))
+        cmds.setAttr(f'{cog}.R_tail_override', 0)
+        cmds.setKeyframe(cog, attribute='L_tail_override', time=1, value=0)
+        check('ALL TAILS keys survive',
+              abs(cmds.getAttr(f'{cog}.all_stretch', time=10) - 5.0) < 1e-6,
+              str(cmds.getAttr(f'{cog}.all_stretch', time=10)))
+        check('switch keys survive',
+              cmds.getAttr(f'{cog}.R_tail_ikfk', time=10) == 3,
+              str(cmds.getAttr(f'{cog}.R_tail_ikfk', time=10)))
+        rigs = rt_fixture.build_fixture(parts, main_controller=True,
+                                        new_scene=False, force_rebuild=True)
+        check('a Force Rebuild keeps it in order', layout() == wanted,
+              ', '.join(layout()))
+        check('and puts a tail set to Cog since then on Base', flags()[1:] == [1, 1],
+              str(flags()))
+        check('a flag with keys keeps them', flags()[0] == 0 and cmds.keyframe(
+            f'{cog}.L_tail_override', q=True) == [1], str(flags()))
+        cond = rt_ctrlall.condition_node('L_tail', 'stretch')
+        check('the conditions read the flags again',
+              cmds.isConnected(f'{cog}.L_tail_override', f'{cond}.firstTerm'))
+        base = rigs['L_tail'].basectrl
+        check('the controls proxy the new flags',
+              cmds.listConnections(f'{base}.L_tail_override', s=1, d=0, p=1)
+              == [f'{cog}.L_tail_override'])
+        labels = {
+            'ALL TAILS divider': (cog, 'all_divider', ['ALL TAILS']),
+            'INHERIT divider': (cog, 'override_divider', ['INHERIT']),
+            'flag labels': (cog, 'L_tail_override', ['Cog:Base']),
+            'proxy labels': (base, 'L_tail_override', ['Cog:Base']),
+            'control divider': (base, 'override_all_divider', ['INHERIT']),
+        }
+        for label, (node, attr, want) in labels.items():
+            got = cmds.attributeQuery(attr, n=node, le=True)
+            check(label, got == want, str(got))
+        for node, attr, want in ((cog, 'L_tail_override', 'L Tail Inherit'),
+                                 (base, 'L_tail_override', 'Attrs from')):
+            got = cmds.attributeQuery(attr, n=node, nn=True)
+            check(f'{node} nice name', got == want, got)
+    ok = all(results)
+    print('RESULT:', 'PASS' if ok else 'FAIL')
+    return ok
+
+
 def test_remove_rig(tolerance=0.001):
     '''
-    Remove Rig strips the rig and leaves the scene clean.
+    Remove Rig takes the rig away and leaves nothing of it in the scene.
 
-    MUTATING, and not undoable in any reliable way: it removes the rig in
-    the current scene, so run it on a scene you can reload. It is the only
-    way to check the teardown - the thing being verified is what the scene
-    looks like afterwards.
+    Changes the scene: it removes the rig in the open scene, so run it on a
+    scene you can open again.
 
     Checks, in the order they matter:
       1. the rig root group is gone
-      2. every BN joint still exists, in the same world position and
-         orientation it held while the rig drove it (this is the check that
+      2. every BN joint still exists, in the world position and orientation
+         of the rest pose the build stored (this is the check that
          catches the skeleton collapsing: the build zeroes BN local TRS and
          poses through offsetParentMatrix, so a teardown that deletes the
          matrix network without baking the pose back flattens the chain)
       3. BN joints are plain joints again: identity offsetParentMatrix, no
          incoming connections, no constraints
-      4. geometry survived and is still skinned, with the same influence
-         count - the mesh must keep deforming
-      5. nothing rig-shaped is left in the scene (rig_leftovers): no root,
-         no FK/IK/FX-prefixed nodes, no orphaned SDK curves, condition
-         nodes or FX expressions
+      4. the geometry is still there and still skinned, with the same
+         number of influences, so the mesh keeps deforming
+      5. nothing of the rig is left in the scene (rig_leftovers): no root,
+         no FK, IK or FX nodes, and no SDK curves, condition nodes or FX
+         expressions left with nothing connected
 
-    Usage:
         import rig_tail_build_test as rt_build_test
         rt_build_test.test_remove_rig()
 
-    Arguments:
-        tolerance (float): allowed world-position drift per joint, in
+    Arguments
+        tolerance (float): how far each joint may move in world space, in
             scene units.
 
-    Return:
+    Return
         bool: True when every check passed.
     '''
-    import rig_tail_cache as rt_cache
     import rig_tail_cleanup as rt_cleanup
     import rig_tail_maya as rt_maya
+    import rig_tail_restpose as rt_rest
 
-    # The included roster only: an excluded part is left built on purpose,
-    # so it must NOT be checked for removal (see rt_cleanup.remove_rig)
-    parts = rt_cache.active_parts()
-    kept = [p for p in rt_constants.RIGPARTS if p not in parts]
+    # A built excluded part is left built on purpose, so it isn't checked
+    # for removal
+    parts, kept = rt_cleanup.removal_scope()
     root_grp = rt_cleanup.find_existing_root_grp()
     print('\n--- REMOVE RIG ---')
     if not root_grp:
@@ -559,15 +733,19 @@ def test_remove_rig(tolerance=0.001):
         print('  SKIP: every rig part is excluded, nothing to remove')
         return False
 
-    # BEFORE: skeleton pose, and the skin on every mesh the parts own
+    # Before: the rest pose, and the skin on every mesh the parts own. The
+    # built rig sits slightly off the rest pose, which is what a removal
+    # puts back
     before_jnts = {}
     for part in parts:
         for jnt in rt_constants.JOINTS_BN.get(part, []):
             path = rt_cleanup.unique_path(jnt)
             if path:
+                rest = om.MTransformationMatrix(om.MMatrix(
+                    cmds.getAttr(f'{path}.{rt_rest.REST_ATTR}')))
                 before_jnts[path.split('|')[-1]] = (
-                    cmds.xform(path, q=1, ws=1, t=1),
-                    cmds.xform(path, q=1, ws=1, ro=1))
+                    list(rest.translation(om.MSpace.kWorld)),
+                    [math.degrees(a) for a in rest.rotation()])
     before_skin = {}
     for part in parts:
         for geo in rt_maya.find_geometry_for_rigname(part):
@@ -587,8 +765,8 @@ def test_remove_rig(tolerance=0.001):
     if not removed:
         fails.append('remove_rig() returned False')
 
-    # 1. Root group gone - unless parts were excluded, in which case their
-    # rig is still built and the hierarchy has to stay standing for it
+    # 1. Root group gone, unless parts were excluded: their rig is still
+    # built, and the hierarchy has to stay for it
     if kept:
         if not cmds.objExists(root_grp):
             fails.append(f"rig root group '{root_grp}' was deleted, but "
@@ -633,7 +811,7 @@ def test_remove_rig(tolerance=0.001):
                      f'(connection, constraint or non-identity opm): '
                      f'{", ".join(driven[:5])}')
 
-    # 4. Geometry survived, still skinned. The meshes were reparented out
+    # 4. Geometry still there, still skinned. The meshes were reparented out
     # of the deleted rig hierarchy, so they are found by leaf name now.
     unskinned = []
     for leaf, influences in before_skin.items():
@@ -652,7 +830,7 @@ def test_remove_rig(tolerance=0.001):
         fails.append(f'{len(unskinned)} mesh(es) lost their bind: '
                      f'{", ".join(unskinned[:5])}')
 
-    # 5. No strays
+    # 5. Nothing of the rig left
     leftovers = rt_cleanup.rig_leftovers(parts)
     for label, nodes in leftovers.items():
         if nodes:
@@ -671,22 +849,13 @@ def test_remove_rig(tolerance=0.001):
 
 # BUILD PROFILING ============================================
 #
-# Where the build's time actually goes, by Maya command.
+# Which Maya commands a build spends its time on.
 #
-# The phase timer (rt_maya.build_timer) says which phase is slow and the
-# step timings say which step, but neither settles the question the numbers
-# raise: is the build slow because it issues too many commands, or because
-# a handful of commands are individually expensive? Those have opposite
-# fixes - batching versus not calling the command at all - and the answer
-# is different for cleanup, build and connect.
-#
-# So measure it. profile_cmds wraps maya.cmds for the duration of a call
-# and reports, per command name: how many times it was called, how long
-# those calls took in total, and the mean. The summary line compares the
-# total time spent inside commands against wall-clock time, which is the
-# actual test of the 'command overhead is the ceiling' hypothesis: if
-# commands account for most of the wall time, batching is the only lever
-# left; if they do not, the time is in the Python around them.
+# rt_maya.build_timer says which phase and step are slow. This says whether
+# that is because of many commands or a few expensive ones. profile_cmds
+# wraps maya.cmds during a call and reports, for each command, the number of
+# calls, their total time and the mean. The summary line compares the time
+# inside commands with the whole. What is left is the Python around them.
 
 
 @contextlib.contextmanager
@@ -694,36 +863,31 @@ def profile_cmds(top=25, threshold=0.05, callers_for=()):
     '''
     Count and time every maya.cmds call made inside the block.
 
-    Every callable in maya.cmds is temporarily replaced with a counting
-    wrapper. Modules that did 'import maya.cmds as cmds' look the function
+    Every callable in maya.cmds is replaced with a counting wrapper for the
+    block. Modules that did 'import maya.cmds as cmds' look the function
     up on the module object at call time, so they get the wrapper too
     without being reloaded. Everything is restored in a finally block.
 
-    The wrapper itself costs roughly a microsecond per call - visible in the
-    mean for trivial commands like objExists, negligible for the ones that
-    matter. Do not read the totals as absolute build cost; read them
-    against each other.
+    The wrapper adds a little time to every call, so compare the totals with
+    each other and don't read them as the cost of a build.
 
-    A command's total says WHAT is expensive, never WHERE it is issued from,
-    and the answer is rarely the obvious call site: 'ls' turned out to be
-    one line inside break_connection, not the pattern scans in cleanup. Name
-    commands in callers_for to get a per-call-site breakdown for them:
-
-        rt_build_test.profile_build(callers_for=['ls', 'delete', 'setAttr'])
-
-    Usage:
         with rt_build_test.profile_cmds():
             rig_tail.rig_tail_multiple(root='squid')
 
-    Arguments:
+    To see where a command is called from, name it in callers_for:
+
+        rt_build_test.profile_build(callers_for=['ls', 'delete', 'setAttr'])
+
+    Arguments
         top (int): How many commands to list, slowest first.
         threshold (float): Also list any command whose mean call time
             exceeds this many milliseconds, however rarely it is called.
         callers_for (list): Commands to also break down by call site.
             Costs an extra frame lookup per call of those commands only.
 
-    Yield:
-        dict: name -> [calls, seconds], live during the block.
+    Return
+        dict: the with target, name -> [calls, seconds], filled in during
+            the block.
     '''
     stats = {}
     originals = {}
@@ -784,7 +948,7 @@ def report_cmds(stats, wall, top=25, threshold=0.05, callers=None):
     the worst mean call time, then the totals, then any per-call-site
     breakdown that was collected.
 
-    Arguments:
+    Arguments
         stats (dict): name -> [calls, seconds] from profile_cmds
         wall (float): Wall-clock seconds the profiled block took
         top (int): How many commands to list, slowest first
@@ -826,23 +990,22 @@ def profile_build(root=None, fk=None, ik=None, callers_for=()):
     '''
     Run a full rebuild under profile_cmds and print the command profile.
 
-    MUTATING: this is a real build of the current scene, with the current
-    settings. Run it when a timing report needs explaining - the phase and
-    step lines say where, this says what.
+    Changes the scene: this is a real build of the open scene, with the
+    current settings. Run it when a timing report needs explaining: the
+    phase and step lines say where the time goes, and this says on what.
 
-    Usage:
         import rig_tail_build_test as rt_build_test
         rt_build_test.profile_build()
         rt_build_test.profile_build(callers_for=['ls', 'delete'])
 
-    Arguments:
+    Arguments
         root (str): Rig root; defaults to the scene's existing root group.
         fk (bool): Build FK; defaults to the BUILD_FK setting.
         ik (bool): Build IK; defaults to the BUILD_IK setting.
         callers_for (list): Commands to break down by call site, for when
             the totals say what is expensive but not which line issues it.
 
-    Return:
+    Return
         dict: name -> [calls, seconds] for every command the build used.
     '''
     import rig_tail as rig_tail
@@ -860,14 +1023,14 @@ def fx_census():
     '''
     Count the FX nodes in the scene, and say which checkout built them.
 
-    Both halves matter to a before/after. The counts are what a change to
-    the FX layout is supposed to move, and they move deterministically
-    where a frame time drifts with the machine. The module path is the
-    other half: a stale sys.path serving a different checkout reads as 'no
-    change', so print the file actually loaded rather than trusting the
+    A before and after comparison needs both. The counts are what a change
+    to the FX layout should move, and they change the same way on every
+    run, where a frame time varies with the machine. The module path is the
+    other half: an old sys.path that loads another checkout looks like 'no
+    change', so print the file that was loaded rather than trusting the
     one that was edited.
 
-    Return:
+    Return
         dict: node type -> count
     '''
     counts = {
@@ -891,15 +1054,9 @@ def cached_playback_off():
     '''
     Turn Cached Playback off for the block, and put it back after.
 
-    Without this there is nothing to measure. Cached Playback stores each
-    frame's result the first time it is evaluated, so a second pass over
-    the same frames reports the cost of reading the cache - the number
-    falls, the rig has not got faster, and the effect is strongest for the
-    heavy rig that most needs measuring. The evaluator does not exist in
-    DG mode, where the RuntimeError is the answer.
-
-    Restored on the way out because it is a scene-wide setting the
-    animator has to live with afterwards, not a knob local to the bench.
+    Cached Playback stores each frame's result, so a second pass over the
+    same frames would measure reading the cache and not the rig. The
+    evaluator doesn't exist in DG mode, which raises a RuntimeError.
     '''
     try:
         was_on = cmds.evaluator(name='cache', query=True, enable=True)
@@ -918,31 +1075,24 @@ def bench_playback(start=None, end=None, runs=3, refresh=True):
     '''
     Milliseconds per frame of timeline playback, as a repeatable number.
 
-    BEST of N runs, not the mean of one. Wall time on this machine drifts
-    by tens of percent between sessions and jitters within them, and the
-    noise is one-sided - nothing makes a frame evaluate faster than it
-    can, so the fastest run is the closest to the rig's own cost. Run the
-    baseline and the change back to back in ONE session even so, and read
-    fx_census alongside to confirm the tree under test is the one edited.
+    The best of several runs, since other programs can only make a run
+    slower. To compare two versions, run both in one session, and check
+    with fx_census that the right one is loaded.
 
-    Frames are stepped by hand rather than played, because cmds.play is
-    asynchronous and drops frames to keep real time - it would report the
-    frame rate the viewport settled for, not the cost of evaluating one.
-    The refresh is what forces that evaluation; without it currentTime
-    only dirties the graph and the work lands on whatever pulls next.
+    Frames are stepped by hand, because cmds.play drops frames to keep real
+    time. The refresh forces each frame to evaluate.
 
-    Usage:
         import rig_tail_build_test as rt_build_test
         rt_build_test.fx_census()
         rt_build_test.bench_playback()
 
-    Arguments:
+    Arguments
         start (int): First frame; defaults to the playback range start.
         end (int): Last frame; defaults to the playback range end.
         runs (int): Passes over the range; the fastest is reported.
         refresh (bool): Redraw each frame. False times the DG alone.
 
-    Return:
+    Return
         float: milliseconds per frame
     '''
     start = int(cmds.playbackOptions(q=True, min=True)) if start is None else start
@@ -958,7 +1108,7 @@ def bench_playback(start=None, end=None, runs=3, refresh=True):
     with cached_playback_off():
         try:
             for _ in range(runs):
-                # First frame outside the timing: it carries the compile
+                # First frame outside the timing: it pays for the compile
                 # and the first fill of every cache downstream
                 cmds.currentTime(start, edit=True)
                 cmds.refresh(force=True)
@@ -989,13 +1139,22 @@ def run_all(rigname='tail'):
     '''
     Run every read-only check and print a PASS/FAIL/RAN/ERROR summary.
 
-    Mutating helpers (fix_*) and verbose dumps (print_*/show_*/dump_*) are
-    excluded. Each check's return value is interpreted as:
+    The helpers that change the rig (fix_*) and the long printouts
+    (print_*, show_*, dump_*) are left out. Each check's return value reads
+    as:
         True  -> PASS        False -> FAIL
-        None  -> RAN         (informational; no explicit verdict)
+        None  -> RAN         (printed only, no verdict)
         raise -> ERROR
-    Returns True only when no check FAILs or ERRORs.
+
+    A name that isn't a rig part in the scene stops it before any check,
+    with a warning that lists the rig parts there.
+
+    Return
+        bool: True when no check fails or raises
     '''
+    if _rig(rigname) is None:
+        print('  RESULT: NOT RUN')
+        return False
     checks = [
         test_local_trs,      # BN local TRS is identity
         test_fx_order,       # FX before baseLocal in final_multMatrix
@@ -1035,22 +1194,27 @@ def run_all(rigname='tail'):
 
 def test_matrix(rigname='tail'):
     '''
-    Diagnostic for pure matrix OPM architecture.
+    Check the nodes that drive each BN joint and how they are connected, as
+    rig_tail_matrix builds them.
 
-    Expected node names per joint (matching rig_tail_matrix.py):
-        {rigname}_{NN:02d}_ikfk_blendMatrix
-        {rigname}_{NN:02d}_baseLocal_multMatrix
-        {rigname}_{NN:02d}_final_multMatrix      (only when fx_list is non-empty)
-        {rigname}_{NN:02d}_{fx}_composeMatrix    (one per FX, all joints including 00)
+    A joint's offsetParentMatrix is the product of these, in this order:
+        {rigname}_{NN}_{fx}_composeMatrix        one for each effect that is on
+        {rigname}_{NN}_baseLocal_multMatrix
+        {rigname}_{NN-1}_squashInv_composeMatrix with Stretchy, not on joint 00
 
-    BN.offsetParentMatrix source:
-        With FX:    final_multMatrix.matrixSum
-        Without FX: baseLocal_multMatrix.matrixSum
+    They are multiplied in {rigname}_{NN}_final_multMatrix. With only
+    baseLocal, that drives the joint directly.
 
-    Joint 00 differs from 01+ only in baseLocal_multMatrix wiring:
-        Joint 00:  blendMatrix.outputMatrix → matrixIn[0]  (no parent inverse)
-        Joint 01+: bn_parent.worldInverseMatrix → matrixIn[0]
-                   blendMatrix.outputMatrix     → matrixIn[1]
+    baseLocal multiplies the joint's ikfk_blendMatrix by the inverse of its
+    parent's. Joint 00 has the inverse of its scene parent instead.
+
+    Which effects the rig has is read from its nodes (_effects), so an
+    effect missing from every joint isn't reported, only one missing from
+    some.
+
+    Return
+        bool or None: True when nothing is wrong, False when something is
+            or there is no such rig part, None without BN joints
     '''
     header = '''
 ================================================================================
@@ -1059,61 +1223,55 @@ def test_matrix(rigname='tail'):
 '''
     print(header)
 
-    if rigname not in rt_constants.JOINTS_BN:
-        print(f'x No BN joints defined for {rigname}')
-        return
-
-    joints = rt_constants.JOINTS_BN[rigname]
+    rig = _rig(rigname)
+    if rig is None:
+        return False
+    joints = rig.bn_joints
+    if not joints:
+        print(f'x No BN joints for {rigname}')
+        return None
     print(f'Found {len(joints)} BN joints\n')
 
-    fx_list = []
-    if rt_constants.EFFECTS.get('curl'):
-        fx_list.append('curl')
-    if rt_constants.EFFECTS.get('wave'):
-        fx_list.append('wave')
-    if rt_constants.EFFECTS.get('noise'):
-        fx_list.append('noise')
+    pre = _prefix(rig)
+    fx_list, stretchy = _effects(rig)
 
     issues = []
     warnings = []
 
     # === JOINT ORIENT CHECK ===
-    # JO must NOT be zeroed - zeroing it changes BN worldMatrix and corrupts
-    # all child baseLocal computations via bn_parent.worldInverseMatrix
-    section = '''JOINT ORIENT CHECK (JO must be preserved, not zeroed):
+    # The pose of a BN joint is in its offsetParentMatrix. Any jointOrient
+    # would turn the joint again on top of that.
+    section = '''JOINT ORIENT CHECK (must be zero on every BN joint):
 --------------------------------------------------------------------------------'''
     print(section)
 
-    for i, jnt in enumerate(joints):
+    oriented = 0
+    for jnt in joints:
         NN = rt_naming.get_index_from_name(jnt)
-        if not cmds.attributeQuery('jointOrient', node=jnt, exists=True):
-            continue
         jo = cmds.getAttr(f'{jnt}.jointOrient')[0]
-        if i == 0:
-            # Root joint - check IK JO matches BN JO (they should be identical)
-            ik_joints = rt_constants.JOINTS_IK.get(rigname, [])
-            if ik_joints:
-                ik_jo = cmds.getAttr(f'{ik_joints[0]}.jointOrient')[0]
-                jo_match = all(abs(jo[k] - ik_jo[k]) < 0.001 for k in range(3))
-                if not jo_match:
-                    issues.append(
-                        f'Joint 00: BN JO {[round(v,3) for v in jo]} != '
-                        f'IK JO {[round(v,3) for v in ik_jo]} - axes will mismatch'
-                    )
-                else:
-                    print(f'  Jnt 00: JO = {[round(v,3) for v in jo]} (matches IK) OK')
-            # Warn if JO was zeroed on root - this is the primary spiral cause
-            if all(abs(jo[k]) < 0.001 for k in range(3)):
-                ik_joints = rt_constants.JOINTS_IK.get(rigname, [])
-                if ik_joints:
-                    ik_jo = cmds.getAttr(f'{ik_joints[0]}.jointOrient')[0]
-                    if any(abs(ik_jo[k]) > 0.1 for k in range(3)):
-                        issues.append(
-                            f'Joint 00: BN JO is (0,0,0) but IK JO is '
-                            f'{[round(v,3) for v in ik_jo]} - '
-                            f'JO was zeroed, this causes spiral in all children'
-                        )
+        if any(abs(v) > 0.001 for v in jo):
+            oriented += 1
+            issues.append(f'Joint {NN:02d}: BN jointOrient is '
+                          f'{[round(v, 3) for v in jo]}, should be zero')
+    if not oriented:
+        print(f'  jointOrient is zero on all {len(joints)} joints OK')
     print()
+
+    def source(plug):
+        '''The plug that drives this one, without its array index, or None.'''
+        if not cmds.objExists(plug):
+            return None
+        src = cmds.listConnections(plug, s=True, d=False, p=True) or [None]
+        return src[0] and src[0].replace('worldInverseMatrix[0]',
+                                         'worldInverseMatrix')
+
+    def check_inputs(NN, node, plugs):
+        '''A multMatrix must read these plugs in this order and no others.'''
+        got = [source(f'{node}.matrixIn[{n}]')
+               for n in cmds.getAttr(f'{node}.matrixIn', mi=True) or []]
+        if got != plugs:
+            issues.append(f'Joint {NN:02d}: {node} should multiply '
+                          f'{plugs}, got {got}')
 
     # === MATRIX NETWORK CHECK ===
     section = '''MATRIX NETWORK CHECK:
@@ -1124,7 +1282,7 @@ def test_matrix(rigname='tail'):
         NN = rt_naming.get_index_from_name(jnt)
 
         # --- blendMatrix ---
-        blend_mtx = f'{rigname}_{NN:02d}_ikfk_blendMatrix'
+        blend_mtx = f'{pre}_{NN:02d}_ikfk_blendMatrix'
         if not cmds.objExists(blend_mtx):
             issues.append(f'Joint {NN:02d}: Missing ikfk_blendMatrix')
         else:
@@ -1135,107 +1293,62 @@ def test_matrix(rigname='tail'):
                 print(f'  Jnt {NN:02d}: blendMatrix <- {input_conn[0]}')
 
         # --- baseLocal_multMatrix ---
-        baselocal = f'{rigname}_{NN:02d}_baseLocal_multMatrix'
+        baselocal = f'{pre}_{NN:02d}_baseLocal_multMatrix'
         if not cmds.objExists(baselocal):
             issues.append(f'Joint {NN:02d}: Missing baseLocal_multMatrix')
         else:
-            m0 = cmds.listConnections(f'{baselocal}.matrixIn[0]', s=1, d=0, p=1) or []
-            m1 = cmds.listConnections(f'{baselocal}.matrixIn[1]', s=1, d=0, p=1) or []
-
             if i == 0:
-                # Root: matrixIn[0] = blendMatrix.outputMatrix, matrixIn[1] unused
-                if not m0:
-                    issues.append(f'Joint 00: baseLocal_multMatrix.matrixIn[0] not connected')
-                elif 'blendMatrix' not in m0[0]:
-                    issues.append(
-                        f'Joint 00: baseLocal_multMatrix.matrixIn[0] should be '
-                        f'blendMatrix, got {m0[0]}'
-                    )
-                else:
-                    print(f'  Jnt 00: baseLocal = blendMatrix only (root, no parent inverse) OK')
+                parent = cmds.listRelatives(jnt, p=True) or []
+                inverse = f'{parent[0]}.worldInverseMatrix' if parent else None
             else:
-                # Non-root: matrixIn[0] = blendMatrix (driver), matrixIn[1] = parent worldInverseMatrix
-                if not m0:
-                    issues.append(f'Joint {NN:02d}: baseLocal_multMatrix.matrixIn[0] not connected')
-                elif 'blendMatrix' not in m0[0]: # [0] is driver now
-                    issues.append(
-                        f'Joint {NN:02d}: baseLocal.matrixIn[0] should be '
-                        f'blendMatrix, got {m0[0]}'
-                    )
-                if not m1:
-                    issues.append(f'Joint {NN:02d}: baseLocal_multMatrix.matrixIn[1] not connected')
-                elif 'worldInverseMatrix' not in m1[0]: # [1] is parent inverse now
-                    issues.append(
-                        f'Joint {NN:02d}: baseLocal.matrixIn[1] should be '
-                        f'worldInverseMatrix, got {m1[0]}'
-                    )
-                if m0 and m1 and 'blendMatrix' in m0[0] and 'worldInverseMatrix' in m1[0]:
-                    print(f'  Jnt {NN:02d}: baseLocal = blendMatrix * parentInv OK')
+                inverse = f'{pre}_{NN:02d}_driverParentInv_inverseMatrix.outputMatrix'
+                parent_blend = f'{pre}_{NN - 1:02d}_ikfk_blendMatrix.outputMatrix'
+                got = source(f'{pre}_{NN:02d}_driverParentInv_inverseMatrix.inputMatrix')
+                if got != parent_blend:
+                    issues.append(f'Joint {NN:02d}: driverParentInv should read '
+                                  f'{parent_blend}, got {got}')
+            check_inputs(NN, baselocal, [f'{blend_mtx}.outputMatrix']
+                         + ([inverse] if inverse else []))
 
         # --- FX composeMatrix nodes ---
         for fx_name in fx_list:
-            fx_compose = f'{rigname}_{NN:02d}_{fx_name}_composeMatrix'
+            fx_compose = f'{pre}_{NN:02d}_{fx_name}_composeMatrix'
             if not cmds.objExists(fx_compose):
                 issues.append(f'Joint {NN:02d}: Missing {fx_name}_composeMatrix')
-            else:
-                # Translation must be zero
-                trans = cmds.getAttr(f'{fx_compose}.inputTranslate')[0]
-                if any(abs(t) > 0.001 for t in trans):
-                    issues.append(
-                        f'Joint {NN:02d}: {fx_name}_composeMatrix has '
-                        f'non-zero translation {[round(v,4) for v in trans]}'
-                    )
-                # Check rotation input is connected
-                has_rot_conn = any(
-                    cmds.listConnections(f'{fx_compose}.inputRotate{ax}', s=1, d=0)
-                    for ax in ('X', 'Y', 'Z')
+                continue
+            trans = cmds.getAttr(f'{fx_compose}.inputTranslate')[0]
+            if any(abs(t) > 0.001 for t in trans):
+                issues.append(
+                    f'Joint {NN:02d}: {fx_name}_composeMatrix has '
+                    f'non-zero translation {[round(v,4) for v in trans]}'
                 )
-                if not has_rot_conn:
-                    warnings.append(
-                        f'Joint {NN:02d}: {fx_name}_composeMatrix.inputRotate not connected'
-                    )
+            # The effects don't turn joint 00
+            if i > 0 and not any(source(f'{fx_compose}.inputRotate{ax}')
+                                 for ax in 'XYZ'):
+                warnings.append(
+                    f'Joint {NN:02d}: {fx_name}_composeMatrix.inputRotate not connected'
+                )
 
-        # --- final_multMatrix (only exists when fx_list non-empty) ---
-        if fx_list:
-            final_mult = f'{rigname}_{NN:02d}_final_multMatrix'
+        # --- offsetParentMatrix ---
+        plugs = [f'{pre}_{NN:02d}_{fx}_composeMatrix.outputMatrix'
+                 for fx in fx_list]
+        plugs.append(f'{baselocal}.matrixSum')
+        if i > 0 and stretchy:
+            plugs.append(f'{pre}_{NN - 1:02d}_squashInv_composeMatrix.outputMatrix')
+        expected = plugs[0]
+        if len(plugs) > 1:
+            final_mult = f'{pre}_{NN:02d}_final_multMatrix'
+            expected = f'{final_mult}.matrixSum'
             if not cmds.objExists(final_mult):
                 issues.append(f'Joint {NN:02d}: Missing final_multMatrix')
             else:
-                m0 = cmds.listConnections(f'{final_mult}.matrixIn[0]', s=1, d=0, p=1) or []
-                if not m0 or 'baseLocal_multMatrix' not in m0[0]:
-                    issues.append(
-                        f'Joint {NN:02d}: final_multMatrix.matrixIn[0] should be '
-                        f'baseLocal_multMatrix.matrixSum, got {m0[0] if m0 else "nothing"}'
-                    )
-                # Check each FX compose is wired in
-                for idx, fx_name in enumerate(fx_list, start=1):
-                    mx = cmds.listConnections(
-                        f'{final_mult}.matrixIn[{idx}]', s=1, d=0, p=1
-                    ) or []
-                    if not mx or fx_name not in mx[0]:
-                        issues.append(
-                            f'Joint {NN:02d}: final_multMatrix.matrixIn[{idx}] '
-                            f'should be {fx_name}_composeMatrix, got '
-                            f'{mx[0] if mx else "nothing"}'
-                        )
-
-        # --- OPM source ---
-        opm_conn = cmds.listConnections(f'{jnt}.offsetParentMatrix', s=1, d=0, p=1) or []
-        if not opm_conn:
-            issues.append(f'Joint {NN:02d}: offsetParentMatrix not connected')
+                check_inputs(NN, final_mult, plugs)
+        got = source(f'{jnt}.offsetParentMatrix')
+        if got != expected:
+            issues.append(f'Joint {NN:02d}: offsetParentMatrix should read '
+                          f'{expected}, got {got}')
         else:
-            expected_src = (
-                f'{rigname}_{NN:02d}_final_multMatrix.matrixSum'
-                if fx_list
-                else f'{rigname}_{NN:02d}_baseLocal_multMatrix.matrixSum'
-            )
-            if expected_src not in opm_conn[0]:
-                issues.append(
-                    f'Joint {NN:02d}: offsetParentMatrix connected to wrong source. '
-                    f'Expected {expected_src.split(".")[0]}, got {opm_conn[0]}'
-                )
-            else:
-                print(f'  Jnt {NN:02d}: OPM <- {opm_conn[0]} OK')
+            print(f'  Jnt {NN:02d}: OPM <- {got}')
 
     print()
 
@@ -1253,70 +1366,35 @@ def test_matrix(rigname='tail'):
             issues.append(f'Joint {NN:02d}: translate = {[round(v,4) for v in trans]}')
         if any(abs(r) > 0.001 for r in rot):
             issues.append(f'Joint {NN:02d}: rotate = {[round(v,4) for v in rot]}')
-        if any(abs(s - 1.0) > 0.001 for s in scale):
+        # The squash drives scale, so only a value that nothing drives is wrong
+        if any(abs(v - 1.0) > 0.001 and not source(f'{jnt}.scale{ax}')
+               for v, ax in zip(scale, 'XYZ')):
             issues.append(f'Joint {NN:02d}: scale = {[round(v,4) for v in scale]}')
 
     if not any('translate' in x or 'rotate' in x or 'scale' in x for x in issues):
         print('  OK All BN joints have identity local TRS')
     print()
 
-    # === OPM NUMERIC CHECK ===
-    # First-row X value should be ~1.0 for all joints after root.
-    # Growing deviation indicates accumulation from a mismatched BN worldMatrix
-    # (most commonly caused by zeroed JO on root joint).
-    section = '''OPM NUMERIC CHECK (first-row X should be ~1.0, off-diag ~0.0):
---------------------------------------------------------------------------------'''
-    print(section)
-
-    opm_drift_warned = False
-    for i, jnt in enumerate(joints):
-        NN = rt_naming.get_index_from_name(jnt)
-        # The root's OPM carries the chain's base orientation, so its first
-        # row is the aim axis in world terms and has no reason to be ~1.0.
-        # Only joints below it sit in a parent frame this holds for.
-        if i == 0:
-            continue
-        opm = cmds.getAttr(f'{jnt}.offsetParentMatrix')
-        if opm:
-            diag_x = opm[0]   # should be ~1.0
-            off_y = opm[1]    # should be ~0.0
-            off_z = opm[2]    # should be ~0.0
-            drift = abs(diag_x - 1.0) + abs(off_y) + abs(off_z)
-            if drift > 0.01 and not opm_drift_warned:
-                issues.append(
-                    f'Joint {NN:02d}: OPM first row [{round(diag_x,6)}, '
-                    f'{round(off_y,6)}, {round(off_z,6)}] - '
-                    f'significant deviation, likely JO zeroed on root'
-                )
-                opm_drift_warned = True
-                print(f'  Jnt {NN:02d}: OPM first row [{round(diag_x,6)}, {round(off_y,8)}, {round(off_z,8)}] DRIFT DETECTED')
-            elif drift > 1e-10:
-                print(f'  Jnt {NN:02d}: OPM first row [{round(diag_x,6)}, {off_y:.2e}, {off_z:.2e}] (fp noise, ok)')
-            else:
-                print(f'  Jnt {NN:02d}: OPM first row [{round(diag_x,6)}, {off_y:.2e}, {off_z:.2e}] OK')
-    print()
-
     # === ALIGNMENT CHECK ===
-    if rigname in rt_constants.JOINTS_IK:
-        section = '''POSITION ALIGNMENT CHECK (BN vs IK world positions):
+    ref_joints, ref_type = _driver_chain(rig)
+    if ref_joints:
+        section = f'''POSITION ALIGNMENT CHECK (BN vs {ref_type} world positions):
 --------------------------------------------------------------------------------'''
         print(section)
         max_misalign = 0
         worst_joint = 0
 
-        for i, (bn_jnt, ik_jnt) in enumerate(
-            zip(joints, rt_constants.JOINTS_IK[rigname])
-        ):
+        for i, (bn_jnt, ref_jnt) in enumerate(zip(joints, ref_joints)):
             bn_pos = cmds.xform(bn_jnt, q=1, ws=1, t=1)
-            ik_pos = cmds.xform(ik_jnt, q=1, ws=1, t=1)
-            dist = sum((bn_pos[j] - ik_pos[j])**2 for j in range(3)) ** 0.5
+            ref_pos = cmds.xform(ref_jnt, q=1, ws=1, t=1)
+            dist = sum((bn_pos[j] - ref_pos[j])**2 for j in range(3)) ** 0.5
 
             if dist > max_misalign:
                 max_misalign = dist
                 worst_joint = i
 
             if dist > 0.5:
-                warnings.append(f'Joint {i:02d}: BN misaligned from IK by {dist:.3f} units')
+                warnings.append(f'Joint {i:02d}: BN misaligned from {ref_type} by {dist:.3f} units')
 
         print(f'  Max misalignment: {max_misalign:.4f} units at joint {worst_joint:02d}')
         if max_misalign < 0.01:
@@ -1344,26 +1422,32 @@ def test_matrix(rigname='tail'):
         print('OK Pure matrix OPM architecture looks correct.')
         print('   If deformation is still wrong, check that IK/FK joints')
         print('   are at correct positions and run test_alignment().')
+    return not issues
 
 
 def test_local_trs(rigname='tail'):
     '''
-    Check every BN joint has identity local TRS ([0,0,0]/[0,0,0]/[1,1,1]).
+    Check that every BN joint has identity local TRS ([0,0,0], [0,0,0],
+    [1,1,1]).
 
     The whole pose arrives through offsetParentMatrix, so anything left
     on a local channel is added on top of it and moves the joint off
-    where the rig put it.
+    where the rig put it. The squash drives scale, so only a scale that
+    nothing drives has to be 1.
 
-    Return:
-        bool: True when every joint passes
+    Return
+        bool or None: True when every joint passes, False when one
+            doesn't or there is no such rig part, None without BN joints
     '''
     print('\n=== LOCAL TRS CHECK ===\n')
 
-    if rigname not in rt_constants.JOINTS_BN:
+    rig = _rig(rigname)
+    if rig is None:
+        return False
+    joints = rig.bn_joints
+    if not joints:
         print(f'× No BN joints for {rigname}')
         return None
-
-    joints = rt_constants.JOINTS_BN[rigname]
     all_good = True
 
     for i, jnt in enumerate(joints):
@@ -1374,7 +1458,10 @@ def test_local_trs(rigname='tail'):
 
         trans_ok = all(abs(t) < 0.001 for t in trans)
         rot_ok = all(abs(r) < 0.001 for r in rot)
-        scale_ok = all(abs(s - 1.0) < 0.001 for s in scale)
+        scale_ok = all(abs(s - 1.0) < 0.001
+                       or cmds.listConnections(f'{jnt}.scale{ax}', s=True, d=False)
+                       or cmds.listConnections(f'{jnt}.scale', s=True, d=False)
+                       for s, ax in zip(scale, 'XYZ'))
 
         if not (trans_ok and rot_ok and scale_ok):
             all_good = False
@@ -1399,8 +1486,8 @@ def fix_bn_local_trs(rigname='tail'):
     '''
     Zero every BN joint's local TRS.
 
-    MUTATES, and breaks the existing offsetParentMatrix connections.
-    Only worth running when the matrix network is about to be rebuilt.
+    Changes the rig, and breaks the offsetParentMatrix connections. Only
+    worth running when the matrix network is about to be rebuilt.
     '''
     print('\n=== FIXING BN LOCAL TRS ===\n')
 
@@ -1423,45 +1510,45 @@ def fix_bn_local_trs(rigname='tail'):
 
 def test_fx_order(rigname='tail'):
     '''
-    Verify FX matrices multiply BEFORE baseLocal in final_multMatrix.
+    Check that the effect matrices come before baseLocal in
+    final_multMatrix.
 
-    Correct order (rotate about own pivot):
+    The right order, where each joint turns about its own pivot:
         matrixIn[0..n-1] = fx composeMatrix nodes
         matrixIn[n]      = baseLocal_multMatrix.matrixSum
-    Wrong order (zig-zag / lengthening):
+    The wrong order, which zigzags and lengthens the chain:
         matrixIn[0]      = baseLocal, fx after
 
-    Returns True if every FX chain has the correct order, False if any is
-    wrong, or None when there is nothing to check.
+    Return
+        bool or None: True if every joint has the right order, False if
+            any has the wrong one or there is no such rig part, None when
+            there is nothing to check
     '''
     print('\n=== FX MULTIPLY ORDER CHECK ===\n')
 
-    if rigname not in rt_constants.JOINTS_BN:
+    rig = _rig(rigname)
+    if rig is None:
+        return False
+    joints = rig.bn_joints
+    if not joints:
         print(f'x No BN joints for {rigname}')
         return None
 
-    fx_list = []
-    if rt_constants.EFFECTS.get('curl'):
-        fx_list.append('curl')
-    if rt_constants.EFFECTS.get('wave'):
-        fx_list.append('wave')
-    if rt_constants.EFFECTS.get('noise'):
-        fx_list.append('noise')
-
+    fx_list = _effects(rig)[0]
     if not fx_list:
-        print('  No FX enabled, nothing to check')
+        print('  The rig has no effects, nothing to check')
         return None
 
-    joints = rt_constants.JOINTS_BN[rigname]
+    pre = _prefix(rig)
     bad = 0
 
     for jnt in joints:
         NN = rt_naming.get_index_from_name(jnt)
-        final_mult = f'{rigname}_{NN:02d}_final_multMatrix'
+        final_mult = f'{pre}_{NN:02d}_final_multMatrix'
         if not cmds.objExists(final_mult):
             continue
 
-        # What is wired into matrixIn[0]? Should be an fx composeMatrix, NOT baseLocal.
+        # matrixIn[0] has to be an fx composeMatrix, not baseLocal
         first = cmds.listConnections(f'{final_mult}.matrixIn[0]', s=1, d=0, p=1) or []
         last_idx = len(fx_list)
         last = cmds.listConnections(f'{final_mult}.matrixIn[{last_idx}]', s=1, d=0, p=1) or []
@@ -1493,12 +1580,13 @@ def test_fx_order(rigname='tail'):
 
 def test_ikfk_drive(rigname='tail', joint_index=3):
     '''
-    Diagnose FK control -> FK joint -> BN propagation at both switch extremes.
+    Print how an FK control drives its FK joint and the BN joint, at both
+    ends of the switch.
 
-    Checks, for one sample joint:
-      1. What drives FK_jnt.rotate, and whether the control is actually connected
-      2. blendMatrix target weight when switch is set low vs high
-      3. Whether BN world position tracks IK vs FK as the switch moves
+    Checks, for one joint:
+      1. What drives FK_jnt.rotate, and whether the control is connected
+      2. The blendMatrix target weight with the switch low and high
+      3. Whether the BN joint follows IK or FK as the switch moves
     '''
     print(f'\n=== IK/FK DRIVE CHECK (joint {joint_index:02d}) ===\n')
 
@@ -1552,7 +1640,7 @@ def test_ikfk_drive(rigname='tail', joint_index=3):
 
     for val in (0, 3):
         cmds.setAttr(f'{cog_ctrl}.{ikfk_attr}', val)
-        # force eval
+        # Make the rig evaluate
         t = cmds.currentTime(q=1)
         cmds.currentTime(t + 0.01, e=1)
         cmds.currentTime(t, e=1)
@@ -1576,44 +1664,34 @@ def test_ikfk_drive(rigname='tail', joint_index=3):
     print()
 
 
-def test_override_routing(rigname='tail', tolerance=1e-3):
+def test_inherit_routing(rigname='tail', tolerance=1e-3):
     '''
-    Verify the Override All flag actually gates the tail's IKFK mode, and
-    that every control shows the same two dials (MUTATES, restores).
+    Check that the tail's own IKFK switch drives it whatever its Inherit
+    flag is set to, and that every control shows the same two switches
+    (changes the rig and puts it back).
 
-    The joints are what 'the tail is in FK' means, and they reach their
-    mode by a different route from everything else: the visibility and
-    constraint SDKs are keyed on the resolved driver, while the BN blend
-    weight comes off a remap condition wired in rig_tail_matrix. Point
-    that condition at the tail's own switch and the rig LOOKS routed -
-    the controls hide and show on the ALL value - while the joints follow
-    the per-tail switch behind them. Nothing errors; the only thing that
-    sees it is moving the switch and watching what does not move.
+    The flag routes attributes only. A node that routed the mode through it
+    would put the joints in another mode than the controls, so the sweep
+    watches the joints:
 
-    So the sweep is run twice, and it is the FIRST half that catches it:
-
-      Cog       the per-tail switch is swept and the chain must NOT move.
-                Movement here means something downstream reads the raw
-                switch instead of the resolved plug.
-      Basectrl  the same sweep must move the chain, or the override flag
-                is dead in the other direction and the tail can never be
-                driven on its own.
+      Cog   the tail's own switch is swept and the chain must move.
+      Base  the same.
 
     FK is posed first, since with both chains at rest the two modes put
     the joints in the same place and neither half would measure anything.
 
-    The proxy audit is a pre-flight, not a pass condition: a control
-    missing the switch is an inconvenience, a control whose switch is not
-    the cog's is a second source of truth.
+    The proxy check comes first and doesn't decide the result: a control
+    without the switch is an inconvenience, but a control whose switch isn't
+    the cog's is a second switch that can disagree with the first.
 
     Arguments
         rigname (str): Rig part to test
         tolerance (float): Movement below this counts as none
 
     Return
-        bool: True if the flag gates the mode in both directions
+        bool: True if the switch drives the tail under both flag values
     '''
-    print(f'\n=== OVERRIDE ROUTING CHECK: {rigname} ===\n')
+    print(f'\n=== INHERIT ROUTING CHECK: {rigname} ===\n')
 
     cog_ctrl = rt_naming.fstr('', rt_constants.COG_CTRL)
     if not rt_ctrlall.active() or not cmds.objExists(cog_ctrl):
@@ -1622,7 +1700,7 @@ def test_override_routing(rigname='tail', tolerance=1e-3):
 
     ikfk_attr = rt_naming.fstr(rigname, rt_constants.IKFK)
     override_attr = rt_naming.fstr(rigname, rt_constants.OVERRIDE)
-    for attr in (ikfk_attr, override_attr, rt_ctrlall.all_attr('ikfk')):
+    for attr in (ikfk_attr, override_attr):
         if not cmds.attributeQuery(attr, n=cog_ctrl, ex=1):
             print(f'  x {cog_ctrl}.{attr} not found - build with IK and the '
                   f'Main Controller on')
@@ -1638,8 +1716,8 @@ def test_override_routing(rigname='tail', tolerance=1e-3):
         print('  x no distinct FK mode to switch to - build FK and IK')
         return False
 
-    # Proxy audit. A control belongs to this tail when its name carries
-    # the part between separators, which is what keeps 'L_tail1' from
+    # Proxy check. A control belongs to this tail when its name has the
+    # part's name between separators, which is what keeps 'L_tail1' from
     # claiming 'L_tail11'.
     print('PROXIES (should all read the cog):')
     missing, foreign = list(), list()
@@ -1676,24 +1754,22 @@ def test_override_routing(rigname='tail', tolerance=1e-3):
 
     override_plug = f'{cog_ctrl}.{override_attr}'
     ikfk_plug = f'{cog_ctrl}.{ikfk_attr}'
-    all_plug = f'{cog_ctrl}.{rt_ctrlall.all_attr("ikfk")}'
-    saved = {p: cmds.getAttr(p) for p in (override_plug, ikfk_plug, all_plug)}
+    saved = {p: cmds.getAttr(p) for p in (override_plug, ikfk_plug)}
 
     # Something has to differ between the two modes or neither half of the
     # sweep measures anything. The variable-FK controls the animator holds
-    # carry no type prefix and count from 1 (see connect_fk) - naming them
+    # have no type prefix and count from 1 (see connect_fk). Calling them
     # 'FK_<part>_00_ctrl' finds nothing, and a sweep with no pose behind it
-    # reports a dead switch rather than an unposed rig.
+    # reports a dead switch rather than a rig that isn't posed.
     fk_ctrl0 = rt_naming.fstr(rigname, rt_constants.CONTROL, '', 1)
     posed = cmds.objExists(fk_ctrl0)
     saved_rot = cmds.getAttr(f'{fk_ctrl0}.rotate')[0] if posed else None
     if posed:
         cmds.setAttr(f'{fk_ctrl0}.rotate', 0, 0, 30)
 
-    print('\nSWEEP (per-tail switch 0 -> FK, ALL held at 0):')
-    cmds.setAttr(all_plug, 0)
+    print('\nSWEEP (per-tail switch 0 -> FK):')
     travel = dict()
-    for label, flag in (('Cog', 0), ('Basectrl', 1)):
+    for label, flag in (('Cog', 0), ('Base', 1)):
         cmds.setAttr(override_plug, flag)
         cmds.setAttr(ikfk_plug, 0)
         _eval()
@@ -1708,67 +1784,59 @@ def test_override_routing(rigname='tail', tolerance=1e-3):
         cmds.setAttr(plug, value)
     _eval()
 
-    held = travel['Cog'] <= tolerance
-    driven = travel['Basectrl'] > tolerance
-    print(f'  {"Cog":10s} chain moved {travel["Cog"]:9.4f}  '
-          f'{"OK - the flag holds it" if held else "x SWITCH LEAKS PAST THE FLAG"}')
-    print(f'  {"Basectrl":10s} chain moved {travel["Basectrl"]:9.4f}  '
-          f'{"OK - the switch drives it" if driven else "x SWITCH DOES NOTHING"}')
-    if not held:
-        print(f'\n  something downstream reads {ikfk_plug} directly rather '
-              f'than rt_ctrlall.ikfk_driver({rigname!r}). The BN blend '
-              f"weight ('{rigname}_NN_ikfk_remap_condition.firstTerm') is "
-              f'the one to check first: it decides where the joints go, '
-              f'and it is the consumer furthest from the dashboard')
-    if not driven and not posed:
+    driven = {label: moved > tolerance for label, moved in travel.items()}
+    for label, moved in travel.items():
+        print(f'  {label:10s} chain moved {moved:9.4f}  '
+              f'{"OK - the switch drives it" if driven[label] else "x SWITCH DOES NOTHING"}')
+    if not all(driven.values()) and not posed:
         print(f'\n  no FK control {fk_ctrl0} to pose, so the two modes may '
-              f'simply agree - this half proves nothing on its own')
+              f'simply agree - the sweep proves nothing on its own')
 
-    ok = held and driven
+    ok = all(driven.values())
     print('RESULT:', 'PASS' if ok else 'FAIL')
     return ok
 
 
 def test_twist_roll_offset(rigname='tail', amount=45.0, offset_amount=1.0):
     '''
-    Verify twist / roll / offset move the BN chain in EVERY IKFK mode, by
-    both routes: the tail's own basectrl values and the Main Controller's
-    ALL values (MUTATES, restores everything it touches).
+    Check that twist, roll and offset move the BN chain in every IKFK
+    mode, both from the tail's own base control and from the ALL TAILS
+    attributes (changes the rig and puts back everything it touches).
 
-    Each attribute is swept 0 -> value and the chain measured three ways.
-    An attribute counts as wired if EITHER moved or rot changed: spline-IK
-    twist rolls the joints about the curve they are constrained to, so it
-    rotates every joint while moving none, and a displacement-only test
-    reports a working IK twist as NOT WIRED.
+    Each attribute is swept from 0 to a value and the chain is measured
+    three ways. An attribute counts as wired if either moved or rot
+    changed: SplineIK twist rolls the joints about the curve they are
+    constrained to, so it turns every joint while moving none, and a test
+    of position alone reports a working IK twist as NOT WIRED.
 
-      moved     sum of per-joint world translation change
-      rot       sum of per-joint world ORIENTATION change, in degrees
-      relTwist  max change in RELATIVE orientation between consecutive
-                joints - classifies the shape, does not detect wiring
+      moved     sum of each joint's change of world position
+      rot       sum of each joint's change of world orientation, in degrees
+      relTwist  largest change of the orientation between neighboring
+                joints; it tells the shapes apart, not whether an attribute
+                works
 
     Expected signatures:
       twist   rot > 0, relTwist > 0   (ramp)
       roll    rot > 0, relTwist ~ 0   (rigid)
       offset  moved > 0, rot ~ 0      (slide)
 
-    Both rows per mode matter, and they need OPPOSITE override settings:
+    Both rows of each mode matter, and they need the Inherit flag set
+    opposite ways:
 
-      local   the tail's basectrl attribute, tested with its override flag
-              On. With the dashboard active and the flag Off (the default)
-              the override condition ignores the basectrl input by design,
-              so driving it proves nothing - an earlier version of this
-              test set it with the flag Off and reported a false NOT WIRED
-              on a rig that was working.
-      ALL     the cog's all_* attribute, tested with the flag Off. This is
-              the route that really did break once, when a consumer read
-              the basectrl directly instead of rt_ctrlall.resolved_plug.
+      local   the attribute on the tail's base control, tested with its
+              Inherit flag on Base. With the Main Controller on and the
+              flag on Cog, the condition node ignores the base control's
+              attribute on purpose, so driving it proves nothing.
+      ALL     the cog's all_* attribute, tested with the flag on Cog. This
+              fails when something reads the base control's attribute directly
+              instead of through rt_ctrlall.resolved_plug.
 
-    offset is driven SIGNED, by rt_mirror.translation_signs. The chain
-    spans its whole curve, so the dial can only slide it back along that
-    curve, and a mirrored side reaches that one direction through the
-    opposite dial sign (connect_spline_ik's mirror node). One fixed sign
-    therefore tests the blocked direction on one side of every mirrored
-    pair, where a perfectly wired offset moves nothing at all.
+    offset is driven with a sign, from rt_mirror.translation_signs. The
+    chain spans its whole curve, so the attribute can only slide it back along
+    that curve, and a mirrored side slides that way with the opposite attribute
+    sign (connect_spline_ik's mirror node). One fixed sign would test the
+    blocked direction on one side of every mirrored pair, where an offset
+    that works moves nothing at all.
 
     Arguments
         rigname (str): Rig part to test
@@ -1809,20 +1877,17 @@ def test_twist_roll_offset(rigname='tail', amount=45.0, offset_amount=1.0):
 
     def _compare(a, b):
         '''
-        Three independent measures. Position change alone is NOT enough to
-        tell whether an attribute did anything: spline-IK twist rolls the
-        joints about the curve they are constrained to, so it rotates every
-        joint while moving none of them. Reporting only displacement made a
-        working IK twist read as NOT WIRED.
+        Three separate measures. A change of position alone isn't enough:
+        SplineIK twist turns every joint while moving none of them.
 
-          moved    sum of per-joint world translation change
-          rotated  sum of per-joint world ORIENTATION change (max angle
-                   over the three basis rows, so a rotation about any axis
-                   is caught)
-          rel      max change in RELATIVE orientation between consecutive
-                   joints - a shape classifier, not a detector: it tells a
-                   ramp (twist) from a rigid turn (roll), and is near zero
-                   for both a rigid turn and a pure slide
+          moved    sum of each joint's change of world position
+          rotated  sum of each joint's change of world orientation (the
+                   largest angle over the three basis rows, so a rotation
+                   about any axis is caught)
+          rel      largest change of the orientation between neighboring
+                   joints. It tells the shapes apart and doesn't detect an
+                   attribute: it tells a ramp (twist) from a rigid turn (roll),
+                   and is near zero for both a rigid turn and a pure slide
         '''
         moved = sum(sum((b[i][12 + k] - a[i][12 + k]) ** 2
                         for k in range(3)) ** 0.5
@@ -1861,7 +1926,8 @@ def test_twist_roll_offset(rigname='tail', amount=45.0, offset_amount=1.0):
         return False
 
     def _drive(plug, value):
-        '''Sweep one plug 0 -> value, return (moved, relTwist). Restores.'''
+        '''Sweep one plug from 0 to value, put it back, and return (moved,
+        relTwist).'''
         saved = cmds.getAttr(plug)
         cmds.setAttr(plug, 0)
         _eval()
@@ -1873,11 +1939,11 @@ def test_twist_roll_offset(rigname='tail', amount=45.0, offset_amount=1.0):
         _eval()
         return result
 
-    # With the dashboard active the tail's override flag decides which
-    # input of the override condition is live, so each path has to be
-    # tested with the flag set the way that path requires: On for the
-    # tail's own basectrl values, Off for the cog's ALL values. Driving a
-    # basectrl attribute with the flag Off is SUPPOSED to do nothing.
+    # With the Main Controller on, the tail's Inherit flag decides which
+    # input of the condition node is used, so each path has to be tested
+    # with the flag set the way that path needs: Base for the attributes on the
+    # tail's own base control, Cog for the ALL TAILS attributes. Driving a base
+    # control attribute with the flag on Cog should do nothing.
     dash = rt_ctrlall.active()
     override = f'{cog_ctrl}.{rt_naming.fstr(rigname, rt_constants.OVERRIDE)}'
     has_override = dash and cmds.objExists(cog_ctrl) \
@@ -1885,16 +1951,17 @@ def test_twist_roll_offset(rigname='tail', amount=45.0, offset_amount=1.0):
                                 n=cog_ctrl, ex=1)
     saved_ovr = cmds.getAttr(override) if has_override else None
 
-    # The chain spans its whole curve, so 'offset' can only slide it BACK
-    # along that curve - there is nothing ahead to slide into. Which dial
-    # sign that is flips per side, because connect_spline_ik puts a
+    # The chain spans its whole curve, so 'offset' can only slide it back
+    # along that curve: there is nothing ahead to slide into. Which attribute
+    # sign that is changes per side, because connect_spline_ik puts a
     # negating mirror node on a signed side. Driving the same sign on both
-    # tests the blocked direction on one of them, where a perfectly wired
-    # offset moves nothing and reads as dead. Same source the build signs
-    # from, so an inverted mirror still fails rather than being papered over.
-    # Re-measured, not read off the build's memo: a sign the last build
-    # recorded would agree with a skeleton that has since been re-oriented,
-    # and hide the failure this check exists to catch.
+    # tests the blocked direction on one of them, where an offset that
+    # works moves nothing and looks dead. The sign comes from the same
+    # place the build takes it from, so a reversed mirror still fails
+    # rather than being hidden. It is measured again, not read from what
+    # the build stored: a sign the last build stored would agree with a
+    # skeleton that has since been oriented again, and hide the failure
+    # this check is for.
     rt_mirror.clear_sign_cache()
     offset_sign = rt_mirror.translation_signs(rigname).get(
         rt_mirror.aim_axis(), 1.0)
@@ -1925,15 +1992,15 @@ def test_twist_roll_offset(rigname='tail', amount=45.0, offset_amount=1.0):
                     print(f'  {label:5s} {attr:7s} (driven by a connection, '
                           f'skipped)')
                     continue
-                # offset is a DISTANCE, not an angle: driving it to the
-                # same number as twist/roll slides the chain by that many
-                # scene units per joint, which says nothing extra about
-                # whether it is wired. Signed per side - see offset_sign.
+                # offset is a distance, not an angle: driving it to the
+                # same number as twist and roll slides the chain by that
+                # many scene units per joint, which says nothing more about
+                # whether it works. Its sign is set per side (offset_sign).
                 value = (offset_amount * offset_sign if attr == 'offset'
                          else amount)
                 moved, rotated, rel = _drive(plug, value)
-                # Wired = the chain changed AT ALL, by translation or by
-                # rotation. Requiring translation hides spline-IK twist,
+                # Wired means the chain changed at all, by translation or
+                # by rotation. Requiring translation hides spline-IK twist,
                 # which rotates joints in place along the curve.
                 good = moved > 1e-4 or rotated > 1e-2
                 ok &= good
@@ -1965,27 +2032,30 @@ def test_twist_roll_offset(rigname='tail', amount=45.0, offset_amount=1.0):
 
 def test_spline_mid_rot(rigname='tail', amount=30.0, axis='Z', tolerance=0.02):
     '''
-    Tell a constraint fault from curve geometry when rotating
-    spline_mid_rot S-curves the tail's top section (MUTATES, restores).
+    Tell a constraint fault from curve geometry when turning
+    spline_mid_rot gives the tail's top section an S (changes the rig and
+    puts it back).
 
-    mid_rot rigidly swings top, top_sml and upvec_end - top's group is
-    parented under it - so those CVs travel together. Whether the TIP goes
-    with them is a separate question, and the two failures look identical
+    mid_rot swings top, top_sml and upvec_end as one, since top's group is
+    parented under it, so those CVs move together. Whether the tip goes
+    with them is a separate question, and the two failures look the same
     in the viewport. This measures them apart:
 
-      tracking  end cluster travel / top control travel. ~1.0 means the
-                chain from mid_rot through top to the upvec end cluster
-                carries the swing intact. Well under 1 means a constraint
-                is dropping it, and the RIGGING is at fault.
-      follow    tip joint travel / top control travel. Below 1 by the
-                curve's own arithmetic, not by any fault: the driver curve
-                is cubic over NUM_CTRL_IK+2 CVs, so the span nearest the
-                tip is still weighted by the fixed mid CV and the tip
-                cannot swing rigidly however sound the constraints are.
+      tracking  how far the end cluster moved over how far the top control
+                moved. About 1.0 means the chain from mid_rot through top
+                to the upvec end cluster passes the whole swing on. Well
+                under 1 means a constraint is losing it, and the rigging is
+                at fault.
+      follow    how far the tip joint moved over how far the top control
+                moved. Below 1 because of the curve itself, not a fault:
+                the driver curve is cubic over NUM_CTRL_IK+2 CVs, so the
+                span nearest the tip is still weighted by the fixed mid CV,
+                and the tip can't swing as one however sound the
+                constraints are.
 
-    So a low follow alongside tracking at ~1.0 is geometry. Raising
-    NUM_CTRL_IK narrows each CV's influence and tightens it; hunting
-    constraints will not. Only tracking decides the pass.
+    So a low follow with tracking at about 1.0 is geometry. Raising
+    NUM_CTRL_IK narrows each CV's influence and brings follow closer to 1;
+    looking for a bad constraint won't. Only tracking decides the result.
 
     Arguments
         rigname (str): Rig part to test
@@ -2088,36 +2158,24 @@ def test_spline_mid_rot(rigname='tail', amount=30.0, axis='Z', tolerance=0.02):
 def test_solver_curve_shape(rigname='tail', amount=-45.0, axis='Z',
                             tolerance=0.02):
     '''
-    Measure whether bending the tail puts an S in the SOLVER curve
-    (MUTATES, restores).
+    Measure whether bending the tail puts an S in the solver curve
+    (changes the rig and puts it back).
 
-    test_spline_mid_rot measures how far the ENDS travel, which is what
-    separates a dropped constraint from curve geometry - but it never
-    looks between them, so it passes on an S-curved tail. This looks at
-    the shape.
+    test_spline_mid_rot measures how far the ends move, which is what
+    tells a lost constraint from curve geometry, but it never looks between
+    them, so it passes on a tail with an S. This looks at the shape.
 
-    Two measurements suggest themselves here and neither works. Deviation
-    from the curve's own chord grows with the bend whichever way the shape
-    came out, because a bent tail is supposed to leave its chord. The angle
-    between a CV's correction and the tangent there cannot fail at all:
-    the aimMatrix aligns its primary axis TO the tangent, so the bake fixes
-    that angle and any frame built this way preserves it - 0.00 drift on
-    every CV of a tail that still has the S.
+    It measures each solver CV's distance to the driver curve. The
+    correction at a CV is a rigid offset, so a frame that turns with the
+    curve keeps that distance through a bend. A frame that doesn't turn
+    changes it, most of all toward the tip.
 
-    What the aim leaves unconstrained, and what this measures, is the
-    correction's position ACROSS the curve: each solver CV's distance to
-    the driver curve. The correction is a rigid offset, so a frame that
-    really turns with the curve holds that distance through a bend, while
-    a stale one swings the offset relative to the curve and carries the
-    distance with it - worst toward the tip, where the shape has turned
-    furthest. The roll about the tangent is the half still taken from the
-    base control, which is the half this is aimed at.
+    Two simpler measures don't work. The distance from the chord grows with
+    any bend, and the angle between the correction and the tangent can't
+    change, since the aimMatrix aims along the tangent.
 
-    Curvature flips are the plainer of the two, and on a tail whose
-    corrections are small they carry most of the signal: any flip the
-    solver curve has and the driver curve does not IS the S. Reported
-    rather than failed on, since a pose that genuinely S-curves the driver
-    curve would flip both.
+    Curvature flips are reported too, but don't fail the test. A flip that
+    the solver curve has and the driver curve doesn't is the S.
 
     Arguments
         rigname (str): Rig part to test
@@ -2178,8 +2236,8 @@ def test_solver_curve_shape(rigname='tail', amount=-45.0, axis='Z',
             cv = cmds.xform(f'{solver_shape}.cv[{i}]', q=1, ws=1, t=1)
             point = om.MPoint(cv[0], cv[1], cv[2])
             near = fn.closestPoint(point, space=om.MSpace.kWorld)
-            # Some Maya versions hand back (point, parameter) here and
-            # some just the point
+            # Some Maya versions return (point, parameter) here and some
+            # only the point
             if not isinstance(near, om.MPoint):
                 near = near[0]
             out.append(point.distanceTo(near))
@@ -2190,9 +2248,9 @@ def test_solver_curve_shape(rigname='tail', amount=-45.0, axis='Z',
         Curvature sign changes along a curve, in its own bend plane.
 
         Nearly straight stretches have a curvature vector that is mostly
-        rounding, and its sign flips at random - so the threshold is a
-        fraction of the biggest curvature on this curve rather than a
-        fixed epsilon, which counted noise as flips.
+        rounding, and its sign flips at random. So the threshold is a
+        fraction of the biggest curvature on this curve, not a fixed
+        epsilon, which would count the noise as flips.
         '''
         pts = [cmds.pointOnCurve(curve, pr=p / 40.0, top=1, p=1)
                for p in range(41)]
@@ -2227,7 +2285,7 @@ def test_solver_curve_shape(rigname='tail', amount=-45.0, axis='Z',
         cmds.setAttr(f'{cog_ctrl}.{ikfk_attr}', saved_mode)
     _eval()
 
-    # Against the TAIL, not against the corrections. Dividing by the
+    # Against the tail, not against the corrections. Dividing by the
     # biggest rest distance reads a hair's movement off a hair-sized base
     # and reports four figures of percent for a deviation nothing can see;
     # what decides whether a shape is wrong is how big it is on the tail.
@@ -2269,13 +2327,9 @@ def bn_joints(rigname):
     '''
     The tail's BN chain, read from the scene when the cache is empty.
 
-    JOINTS_BN is build-time state, not something the scene carries, so any
-    module reload leaves it empty - and the worktree Reload button purges
-    rig_tail_constants outright, by design, so a branch's own templates are
-    the ones that answer. A test that trusted the cache would then report a
-    rig with no joints, which reads as a broken rig rather than an empty
-    dict. detect_joints_bn is the same non-destructive scan Setup and the
-    build both start from: no renaming, no FK/IK duplication.
+    JOINTS_BN is empty in a new session and after Tail Reload.
+    detect_joints_bn is the scan that Setup and the build start from. It
+    changes nothing in the scene.
 
     Arguments
         rigname (str): Rig part
@@ -2292,9 +2346,9 @@ def bn_joints(rigname):
 
 def test_stretch(rigname='tail', amount=10.0, tolerance=0.02):
     '''
-    Verify the Stretch slider lengthens the BN chain in the modes that own
-    a stretch mechanism, and by the SAME amount in each (MUTATES, restores
-    what it touches).
+    Check that the Stretch attribute lengthens the BN chain in the modes that
+    have a stretch network, and by the same amount in each (changes the
+    rig and puts back what it touches).
 
     Three failures this is placed to catch:
 
@@ -2302,30 +2356,30 @@ def test_stretch(rigname='tail', amount=10.0, tolerance=0.02):
                 rest length evaluates to zero times the ratio and moves
                 nothing, with no error and no warning. Measuring the chain
                 is the only thing that sees it.
-      mismatch  a mode scaling the dial differently from the others makes
-                a switch pop whenever stretch is dialled in.
-      not rest  FK writes a delta onto a channel whose rest is 0, so an
+      mismatch  a mode scaling the attribute differently from the others makes
+                a switch pop whenever stretch is dialed in.
+      not rest  FK adds a change onto a channel whose rest is 0, so an
                 absolute value there shows up as a chain already wrong
-                before anything is dialled.
+                before anything is dialed.
 
     Measured as the summed distance between consecutive BN joints, which is
     what 'the tail got longer' means whichever mode's network produced it.
 
-    The dial is proved to reach the stretch remap before anything is
-    measured. A tail whose override flag reads Cog takes the cog's ALL
-    value, so sweeping its basectrl moves nothing at all - which looks
-    exactly like a rig that cannot stretch, and sends you hunting the
-    wrong end.
+    Before anything is measured, the test checks that the attribute drives the
+    stretch remap. A tail whose Inherit flag is on Cog takes its ALL TAILS
+    attribute, so sweeping the attribute on its base control moves nothing at
+    all. That looks exactly like a rig that can't stretch, and sends you to
+    look for the fault in the wrong place.
 
-    Every mode is held to it. FK adds the dial onto its ratio; each IK set
-    spends it on spreading its own control row
+    Every mode is held to it. FK adds the attribute onto its ratio; each IK set
+    uses it to spread its own row of controls
     (rt_stretch.connect_stretch_to_ik_controls), and all of them should
-    land in the same place. Mode positions are the contract here, not
+    end in the same place. Mode positions are the contract here, not
     names: [0]=SplineIK, [1]=IK, [2]=Float, [3]=FK.
 
     Arguments
         rigname (str): Rig part to test
-        amount (float): Stretch dial value to sweep to
+        amount (float): Stretch attribute value to sweep to
         tolerance (float): Allowed relative difference between modes
 
     Return
@@ -2378,9 +2432,9 @@ def test_stretch(rigname='tail', amount=10.0, tolerance=0.02):
               f'ALL value instead')
         return False
 
-    # With the dashboard active the tail follows the cog's ALL value until
-    # its own override flag reads Basectrl, so the dial this sweeps is read
-    # by nothing. Flip the flag for the duration and put it back.
+    # With the Main Controller on, the tail follows its ALL TAILS attribute
+    # until its Inherit flag is on Base, so nothing reads the attribute this
+    # sweeps. Set the flag for the test and put it back.
     override_plug = None
     saved_override = None
     if rt_ctrlall.active() and cmds.objExists(cog_ctrl):
@@ -2390,9 +2444,9 @@ def test_stretch(rigname='tail', amount=10.0, tolerance=0.02):
             saved_override = cmds.getAttr(override_plug)
             cmds.setAttr(override_plug, 1)
 
-    # Nothing downstream can stretch if the dial does not reach the remap,
-    # and a dead dial reads exactly like a rig that cannot stretch. Prove
-    # the signal arrives before blaming what it drives.
+    # Nothing after the remap can stretch if the attribute doesn't drive it,
+    # and a dead attribute looks exactly like a rig that can't stretch. Check
+    # that the attribute drives the remap before blaming what the remap drives.
     stretch_remap = f'{rigname}_stretch_remap_multiplyDivide'
     if cmds.objExists(stretch_remap):
         cmds.setAttr(plug, amount)
@@ -2400,15 +2454,15 @@ def test_stretch(rigname='tail', amount=10.0, tolerance=0.02):
         reached = cmds.getAttr(f'{stretch_remap}.outputX')
         cmds.setAttr(plug, saved_stretch)
         if abs(reached) < 1e-6:
-            print(f'  x {plug} does not reach {stretch_remap} - the dial is '
+            print(f'  x {plug} does not reach {stretch_remap} - the attribute is '
                   f'routed elsewhere, so this measures nothing')
             if override_plug is not None:
                 cmds.setAttr(override_plug, saved_override)
             return False
 
-    # Every mode owns a stretch mechanism: each IK set spreads its own
-    # controls, FK adds the dial onto its ratio. So none is exempt, and a
-    # mode that does not grow is a failure rather than a known gap.
+    # Every mode has a stretch network: each IK set spreads its own controls,
+    # FK adds the attribute onto its ratio. So no mode is skipped, and one that
+    # doesn't grow is a failure rather than a known gap.
     ok = True
     grew = dict()
     for mode_name, mode_val in modes:
@@ -2431,8 +2485,8 @@ def test_stretch(rigname='tail', amount=10.0, tolerance=0.02):
         print(f'  {mode_name:12s} rest={rest:8.3f}  stretched={stretched:8.3f}'
               f'  x{ratio:5.3f}  {note}')
 
-    # Each mode reaches its length by a different route, so a disagreement
-    # here is what pops the tail on a switch mid-dial
+    # Each mode gets its length by a different route, so a disagreement
+    # here is what makes the tail pop on a switch with stretch dialed in
     if len(grew) > 1 and ok:
         biggest = max(grew.values())
         smallest = min(grew.values())
@@ -2461,11 +2515,11 @@ def test_stretch(rigname='tail', amount=10.0, tolerance=0.02):
 
 def test_global_scale(rigname='tail', scales=(2.0, 0.5), tolerance=1e-3):
     '''
-    Verify that scaling root_ctrl by g scales the tail by g in every mode:
+    Check that scaling root_ctrl by g scales the tail by g in every mode:
     each BN joint g times as far from root_ctrl's scale pivot, and g times
-    as thick (MUTATES, restores the mode and the root's scale).
+    as thick (changes the rig and puts back the mode and the root's scale).
 
-    The skeleton sits outside the control hierarchy, so global scale reaches
+    The skeleton sits outside the control hierarchy, so global scale moves
     the joints only through the stretch network (rig_tail_stretch). A mode
     that misses it pops on a switch at any scale but 1. Each scale is
     compared against the same pose at scale 1, so a posed rig is checked
@@ -2548,85 +2602,245 @@ def test_global_scale(rigname='tail', scales=(2.0, 0.5), tolerance=1e-3):
     return not fails
 
 
-def test_matrix_opm(rigname='tail', count=0):
+def test_indiv_fk_gain(rigname='tail', amount=10.0, tolerance=1e-3):
     '''
-    Validate each BN joint's offsetParentMatrix against the expected
-    parent-space matrix (ik_world * parent_world.inverse()) for joints 1-3.
-    Returns True if every translation error is within tolerance, else False.
+    Check that turning an Indiv FK control turns its joint's SDK_JNT layer
+    by the same angle on each axis (changes the rig and puts the controls
+    back).
 
-    Order matters and is easy to get backwards: MMatrix is row-vector, so a
-    child's world matrix is local * parent and the local matrix is therefore
-    world * parent.inverse(). Reversing the two does not merely lose
-    precision - it rotates the parent's own translation into the child's
-    frame instead of measuring between them, and returns an offset of the
-    wrong LENGTH.
+    A mirrored control drives its layer through a sign multiply and the
+    twist and roll sum, and every step between an angle and a plain number
+    gets a unit conversion. One conversion too many leaves the control turning
+    its joint 1/57 as far, which looks like a dead control rather than an
+    error. The sign is the mirror's business; only the size is checked.
+
+    Arguments
+        rigname (str): Rig part
+        amount (float): Degrees to turn each control on each axis
+        tolerance (float): Allowed error, in degrees
+
+    Return
+        bool or None: None when the rig has no Indiv FK controls or every
+            one is keyed, driven or locked
     '''
-    print(f'\n=== MANUAL MATRIX CHECK: (COUNT: {count}) ===\n')
+    print(f'\n=== INDIV FK GAIN: {rigname} ===')
+    rig = rt_meta.find_rig(rigname)
+    ctrls = rig.indivfk_ctrls if rig is not None else []
+    if not ctrls:
+        print('  no Indiv FK controls')
+        return None
 
-    max_error = 0.0
-    for joint_idx in range(1,4):
-        ik_jnt = f'IK_{rigname}_{joint_idx:02d}_jnt'
-        bn_jnt = f'BN_{rigname}_{joint_idx:02d}_jnt'
-        bn_parent = f'BN_{rigname}_{joint_idx-1:02d}_jnt'
+    def _eval():
+        t = cmds.currentTime(q=1)
+        cmds.currentTime(t + 0.01, e=1)
+        cmds.currentTime(t, e=1)
 
-        # World matrices
-        ik_world = om.MMatrix(cmds.getAttr(f'{ik_jnt}.worldMatrix[0]'))
-        parent_world = om.MMatrix(cmds.getAttr(f'{bn_parent}.worldMatrix[0]'))
-        parent_inv = parent_world.inverse()
+    fails = checked = 0
+    for ctrl, jnt in zip(ctrls, rig.fk_joints):
+        layer = cmds.listRelatives(jnt, p=True)[0]
+        plugs = [f'{ctrl}.rotate{a}' for a in 'XYZ']
+        if any(cmds.getAttr(p, lock=True) or cmds.listConnections(p, s=True, d=False)
+               for p in plugs):
+            continue
+        checked += 1
+        worst = 0.0
+        for plug, k in zip(plugs, range(3)):
+            saved = cmds.getAttr(plug)
+            _eval()
+            before = cmds.getAttr(f'{layer}.rotate')[0][k]
+            try:
+                cmds.setAttr(plug, saved + amount)
+                _eval()
+                turned = cmds.getAttr(f'{layer}.rotate')[0][k] - before
+            finally:
+                cmds.setAttr(plug, saved)
+            worst = max(worst, abs(abs(turned) - amount))
+        ok = worst <= tolerance
+        fails += not ok
+        if not ok:
+            print(f'  x  {ctrl}: off by up to {worst:.3f} of {amount} degrees')
+    _eval()
+    if not checked:
+        print('  skipped: every control keyed, driven or locked')
+        return None
+    print(f'  {checked} controls checked')
+    print('RESULT:', 'PASS' if not fails else f'FAIL ({fails})')
+    return not fails
 
-        # Expected local matrix (parent space)
-        expected_local = ik_world * parent_inv
-        # Actual offsetParentMatrix
-        opm = om.MMatrix(cmds.getAttr(f'{bn_jnt}.offsetParentMatrix'))
-        print_matrix(opm, f'{bn_jnt}.offsetParentMatrix')
 
-        # Extract translations
-        def t(m):
-            return [m[12], m[13], m[14]]
+def _rig(rigname):
+    '''
+    The built rig part with this name, read from its manifest, so a check
+    works in a session that hasn't built anything. None, with a warning
+    that lists the rig parts in the scene, when there is no such part.
+    '''
+    try:
+        rig = rt_meta.find_rig(rigname)
+    except ValueError as err:
+        print(f'⚠️  {err}')
+        return None
+    if rig is None:
+        names = ', '.join(r.rigname for r in rt_meta.find_rigs()) or 'none'
+        print(f"⚠️  No rig part named '{rigname}' in the scene. "
+              f'Built rig parts: {names}')
+    return rig
 
-        expected_trans = t(expected_local)
-        actual_trans = t(opm)
-        trans_error = sum((expected_trans[i] - actual_trans[i])**2 for i in range(3)) ** 0.5
-        max_error = max(max_error, trans_error)
 
-        if trans_error > 0.001:
-            print('❌ offsetParentMatrix mismatch')
-            print('   Matrix wiring or bind offset is incorrect')
+def _driver_chain(rig):
+    '''
+    The chain the BN joints follow in the rig's current mode, as the
+    ikfk_blendMatrix weights it (rig_tail_matrix): FK from the FK mode on,
+    IK below it, the one chain of a single-chain build.
+
+    Return
+        tuple: (joints, 'FK' or 'IK'); ([], None) without either chain
+    '''
+    fk, ik = rig.fk_joints, rig.ik_joints
+    if fk and ik and rig.modes:
+        mode = rig.mode()
+        if mode is not None and mode >= rig.mode_index('fk'):
+            return fk, 'FK'
+        return ik, 'IK'
+    if ik:
+        return ik, 'IK'
+    return (fk, 'FK') if fk else ([], None)
+
+
+FX_ORDER = ('curl', 'wave', 'noise')
+
+
+def _prefix(rig):
+    '''What the rig part's network node names start with: its rig name,
+    behind its namespace.'''
+    return f'{rig.namespace}:{rig.rigname}' if rig.namespace else rig.rigname
+
+
+def _effects(rig):
+    '''
+    The effects this rig part was built with, read from its nodes. The
+    manifest doesn't record them, and the current settings may not match.
+
+    Return
+        tuple: (effect names in FX_ORDER, whether it has the squash)
+    '''
+    pre = _prefix(rig)
+    indices = [rt_naming.get_index_from_name(j) for j in rig.bn_joints]
+
+    def built(kind):
+        return any(cmds.objExists(f'{pre}_{i:02d}_{kind}_composeMatrix')
+                   for i in indices)
+    return [fx for fx in FX_ORDER if built(fx)], built('squashInv')
+
+
+def _fx_plugs(rig, bn_jnt):
+    '''The output plugs of a BN joint's effect matrices, in the order the
+    network multiplies them.'''
+    index = rt_naming.get_index_from_name(bn_jnt)
+    out = []
+    for fx in FX_ORDER:
+        node = f'{_prefix(rig)}_{index:02d}_{fx}_composeMatrix'
+        if cmds.objExists(node):
+            out.append(f'{node}.outputMatrix')
+    return out
+
+
+def _world(node):
+    return om.MMatrix(cmds.getAttr(f'{node}.worldMatrix[0]'))
+
+
+def test_matrix_opm(rigname='tail', count=0, tolerance=1e-3):
+    '''
+    Compare the offsetParentMatrix of every BN joint with the matrix worked
+    out from the joints it follows:
+
+        effects * driver world * inverse(driver parent world) * inverse(parent scale)
+
+    The driver is the FK or IK joint of the current mode (_driver_chain).
+    The first joint uses the inverse of its BN parent's world matrix. The
+    effects are read from their composeMatrix nodes, and the parent scale
+    is the squash on the BN parent, which the network has to undo.
+
+    The order matters and is easy to get backwards: MMatrix uses row
+    vectors, so a child's world matrix is local * parent, and the local
+    matrix is world * parent.inverse(). Reversing the two turns the
+    parent's own translation into the child's frame instead of measuring
+    between them, and returns an offset of the wrong length.
+
+    Arguments
+        rigname (str): Rig part
+        count (int): Label for the printout
+        tolerance (float): Largest difference allowed in any of the 16
+            values
+
+    Return
+        bool or None: True when every joint matches, False when one
+            doesn't or there is no such rig part, None when there is no
+            chain to compare with
+    '''
+    print(f'\n=== OFFSET PARENT MATRIX CHECK (COUNT: {count}) ===\n')
+    rig = _rig(rigname)
+    if rig is None:
+        return False
+    bn = rig.bn_joints
+    drivers, label = _driver_chain(rig)
+    if not bn or len(drivers) != len(bn):
+        print(f'× No driver chain that matches the {len(bn)} BN joints')
+        return None
+
+    worst = (-1.0, '')
+    fails = 0
+    for i, (bn_jnt, driver) in enumerate(zip(bn, drivers)):
+        expected = om.MMatrix()
+        for plug in _fx_plugs(rig, bn_jnt):
+            expected *= om.MMatrix(cmds.getAttr(plug))
+        expected *= _world(driver)
+        if i:
+            expected *= _world(drivers[i - 1]).inverse()
+            squash = om.MTransformationMatrix()
+            squash.setScale(cmds.getAttr(f'{bn[i - 1]}.scale')[0], om.MSpace.kTransform)
+            expected *= squash.asMatrix().inverse()
         else:
-            print('✅ offsetParentMatrix correct')
-            print('   Bind offset + parent-space math validated')
-        print(f'Expected OPM translation: {[round(v, 4) for v in expected_trans]}')
-        print(f'Actual   OPM translation: {[round(v, 4) for v in actual_trans]}')
-        print(f'Translation error: {trans_error:.6f}\n')
-
-    return max_error <= 0.001
+            parent = cmds.listRelatives(bn_jnt, p=True, f=True)
+            if parent:
+                expected *= _world(parent[0]).inverse()
+        opm = om.MMatrix(cmds.getAttr(f'{bn_jnt}.offsetParentMatrix'))
+        error = max(abs(opm[k] - expected[k]) for k in range(16))
+        worst = max(worst, (error, bn_jnt))
+        if error > tolerance:
+            fails += 1
+            print(f'  ❌ {bn_jnt}: off by up to {error:.6f}')
+    print(f'  {len(bn)} joints against {label}, worst {worst[0]:.6f} at {worst[1]}')
+    print('RESULT:', 'PASS' if not fails else f'FAIL ({fails})')
+    return not fails
 
 def test_alignment(rigname='tail', count=0):
     '''
-    Compare BN world positions against their IK (or FK) reference joints.
+    Compare BN world positions with the FK or IK joints of the current
+    mode (_driver_chain).
 
-    Return:
+    Curl, wave and noise turn the BN joints away from that chain on
+    purpose, so the check is skipped while any of them does.
+
+    Return
         bool or None: True when the worst misalignment is within
-            tolerance, False when it is not, None when there is nothing
-            to compare against
+            tolerance, False when it is not or there is no such rig part,
+            None when there is nothing to compare with
     '''
     print(f'\n=== ALIGNMENT CHECK (COUNT: {count}) ===\n')
 
-    if rigname not in rt_constants.JOINTS_BN:
-        print(f'× No BN joints for {rigname}')
+    rig = _rig(rigname)
+    if rig is None:
+        return False
+    bn_joints = rig.bn_joints
+    ref_joints, ref_type = _driver_chain(rig)
+    if not bn_joints or not ref_joints:
+        print('× No BN joints, or no IK or FK joints to compare with')
         return None
-
-    bn_joints = rt_constants.JOINTS_BN[rigname]
-    ik_joints = rt_constants.JOINTS_IK[rigname]
-    fk_joints = rt_constants.JOINTS_FK[rigname]
-    opm_conn = list()
-
-    if not ik_joints and not fk_joints:
-        print('× No IK or FK joints to compare')
+    identity = om.MMatrix()
+    if any(not om.MMatrix(cmds.getAttr(plug)).isEquivalent(identity, 1e-9)
+           for jnt in bn_joints for plug in _fx_plugs(rig, jnt)):
+        print('  skipped: curl, wave or noise turns the joints now')
         return None
-
-    ref_joints = ik_joints if ik_joints else fk_joints
-    ref_type = 'IK' if ik_joints else 'FK'
 
     print(f'Comparing BN vs {ref_type}:\n')
     max_dist = 0
@@ -2662,7 +2876,8 @@ def test_alignment(rigname='tail', count=0):
 
 def show_data_flow(rigname='tail', joint_idx=0):
     '''
-    Show complete data flow diagram for per-FX matrix architecture.
+    Print a diagram of the matrix network that drives one BN joint, one
+    node for each effect.
     '''
     header = f'''
 ================================================================================
@@ -2782,27 +2997,20 @@ def test_sin_curve(rigname='tail', points_per_cycle=41, tolerance=0.002):
     '''
     Check one of wave's sin curves against sin across its whole keyed span.
 
-    The curve is the one part of the wave graph carrying an approximation
-    rather than arithmetic, so a bad tangent or a mis-set key shows up as
-    a number here rather than as a rig that looks vaguely off. wave keys a
-    FIXED span wide enough for any phase the attributes can produce once
-    the time term is wrapped (see rig_tail_anim.wrapped_time_expression),
-    rather than relying on the curve repeating itself - animCurveUU in
-    this Maya does not honor preInfinity/postInfinity, so this checks the
-    span actually keyed rather than an infinity setting nothing enforces.
-    Whether a phase can ever reach outside that span is a property of
-    wrapped_time_expression's own math, not of the curve; see
-    test_wave_values for that.
+    The curve is the one approximation in the wave graph, so this finds a
+    bad tangent or key. It covers a fixed span and doesn't repeat (see
+    rig_tail_anim.sin_span_curve). test_wave_values checks that the phase
+    stays inside that span.
 
     MUTATING nothing: a duplicate is driven and deleted, so the curve in
     the rig is never touched and its input connection is left alone.
 
-    Arguments:
+    Arguments
         rigname (str): Name of rig component
         points_per_cycle (int): Sample density used across the whole span
         tolerance (float): Allowed disagreement, in sin's own units
 
-    Return:
+    Return
         bool: True if the curve tracks sin everywhere tested
     '''
     print('\n=== WAVE SIN CURVE ===\n')
@@ -2838,18 +3046,18 @@ def test_sin_curve(rigname='tail', points_per_cycle=41, tolerance=0.002):
 
 def _wave_expected(rigname, frame):
     '''
-    What the wave SHOULD put on each composeMatrix at this frame, from the
+    What the wave should put on each composeMatrix at this frame, from the
     formula rather than from the rig.
 
-    Values are read through rt_ctrlall.resolved_plug, so a dashboard-routed
-    rig is measured against the attributes it is actually driven by rather
-    than the basectrl ones it is not.
+    Values are read through rt_ctrlall.resolved_plug, so a tail that
+    inherits from the Main Controller is measured against the attributes that
+    drive it, not the ones on its base control.
 
-    Arguments:
+    Arguments
         rigname (str): Name of rig component
         frame (float): Frame to evaluate at
 
-    Return:
+    Return
         dict: plug -> expected degrees
     '''
     def value(attr):
@@ -2857,8 +3065,8 @@ def _wave_expected(rigname, frame):
 
     joints = rt_constants.JOINTS_BN.get(rigname, [])
     span = float(len(joints) - 1)
-    # Re-measured, so a re-oriented skeleton fails here rather than agreeing
-    # with the sign the last build memoized
+    # Measured again, so a skeleton that was oriented again fails here
+    # rather than agreeing with the sign the last build stored
     rt_mirror.clear_sign_cache()
     signs = rt_mirror.rotation_signs(rigname)
 
@@ -2899,47 +3107,30 @@ def test_wave_values(rigname='tail', frames=(1, 7, 23, 61, 5_000_000),
     Check the wave network against the formula it is supposed to compute,
     at several frames.
 
-    A web of connections can only be checked by evaluating it, so this
-    recomputes the wave in Python and compares. A mis-wired plug, a time
-    unit read as seconds instead of frames, or a sin curve whose tangents
-    came out wrong all show up as a number rather than as a rig that looks
-    vaguely off.
+    Recomputes the wave in Python and compares. This finds a wrong
+    connection, a wrong time unit, or a bad sine curve.
 
-    MUTATING, and restoring: it drives the wave attributes to an amplitude
-    and a frequency of its own first. Their default is zero, and against a
-    zero amplitude every expected value is zero and so is every plug - the
-    comparison agrees perfectly and has tested nothing. The frequency is
-    high enough that the phase at the tip runs well past a single cycle,
-    which is where a sin curve not set to repeat stops answering.
+    Changes the rig and puts it back: it sets an amplitude and a frequency
+    of its own first. With the default amplitude of zero every value would
+    be zero, and nothing would be tested. The frequency takes the phase at
+    the tip past a single cycle.
 
-    When the Main Controller dashboard is active, resolved_plug reads the
-    override condition rather than basectrl, and the condition follows
-    basectrl only while this part's own override flag is on - otherwise it
-    follows the cog's ALL value instead. Setting basectrl alone would then
-    write a plug nothing downstream reads. So the override flag is forced
-    on for the duration, which routes the condition to basectrl WITHOUT
-    touching the ALL value other parts share.
+    With the Main Controller, the part's Inherit flag is set to Base for
+    the test, so that the ALL TAILS attributes of the other parts aren't
+    touched.
 
-    The default frames include one far into the future, specifically to
-    exercise rig_tail_anim.wrapped_time_expression: the phase the sin
-    curve reads is bounded by attribute limits alone EXCEPT for the time
-    term, which grows for as long as the timeline runs, while the curve
-    only covers a fixed span. wrapped_time_expression is what keeps that
-    growing term from ever reaching the curve unwrapped - see its
-    docstring for why the multiply has to live inside the expression
-    rather than in a node feeding it.
+    One of the default frames is far into the future, to test
+    rig_tail_anim.wrapped_time_expression.
 
-    A large error at EVERY frame including the first points at the
-    per-joint chain. An error confined to the far frame points at
-    wrapped_time_expression, or at whatever now sits between it and the
-    curve.
+    An error at every frame points at the nodes of each joint. An error at
+    the far frame only points at wrapped_time_expression.
 
-    Arguments:
+    Arguments
         rigname (str): Name of rig component
         frames (tuple): Frames to test
         tolerance (float): Degrees of disagreement allowed
 
-    Return:
+    Return
         bool: True if every plug matched at every frame
     '''
     print('\n=== WAVE VALUES vs FORMULA ===\n')
@@ -3016,7 +3207,8 @@ def test_wave_values(rigname='tail', frames=(1, 7, 23, 61, 5_000_000),
 
 def test_wave(rigname='tail'):
     '''
-    Quick test: Set wave attributes and check if values propagate.
+    Turn wave on and print whether it moves the joints. The attributes aren't
+    put back.
     '''
     basectrl = rt_naming.fstr(rigname, rt_constants.BASECTRL)
 
@@ -3044,7 +3236,7 @@ def test_wave(rigname='tail'):
     cmds.setAttr(f'{basectrl}.wave_frequency', 2)
     cmds.setAttr(f'{basectrl}.wave_speed', 1)
 
-    # Force evaluation
+    # Make the rig evaluate
     cur = cmds.currentTime(q=1)
     cmds.currentTime(cur + 0.01, edit=True)
     cmds.currentTime(cur, edit=True)
@@ -3074,7 +3266,8 @@ def test_wave(rigname='tail'):
 
 def test_curl(rigname='tail'):
     '''
-    Quick test: Set curl attributes and check if values propagate.
+    Turn curl on and print whether it moves the joints. The attributes aren't
+    put back.
     '''
     basectrl = rt_naming.fstr(rigname, rt_constants.BASECTRL)
 
@@ -3097,7 +3290,7 @@ def test_curl(rigname='tail'):
     cmds.setAttr(f'{basectrl}.curlZ', 5)
     cmds.setAttr(f'{basectrl}.curl_falloff', 2)
 
-    # Force evaluation
+    # Make the rig evaluate
     cmds.dgeval(basectrl)
 
     print('\nChecking curl_composeMatrix outputs:')
@@ -3117,6 +3310,7 @@ def test_curl(rigname='tail'):
     print()
 
 def decompose_mtx(m):
+    '''Translate, rotate, scale and shear of a matrix.'''
     if not isinstance(m, om.MMatrix):
         m = om.MMatrix(m)
 
@@ -3125,7 +3319,7 @@ def decompose_mtx(m):
     euler = tm.rotation()
     rot = [math.degrees(euler.x), math.degrees(euler.y), math.degrees(euler.z)]
     scale = tm.scale(om.MSpace.kWorld)
-    shear = tm.shear(om.MSpace.kWorld) # Edited: Added shear retrieval
+    shear = tm.shear(om.MSpace.kWorld)
     return [
         [round(v, 4) for v in (t.x, t.y, t.z)],
         [round(v, 4) for v in rot],
@@ -3134,35 +3328,34 @@ def decompose_mtx(m):
     ]
 
 def print_matrix(data, name=''):
+    '''Print one matrix.'''
     print(f"-- {name} --")
     rows = []
 
-    # Check if input is a 4x4 MMatrix or a flat list of 16
+    # A 4x4 MMatrix or a flat list of 16
     if isinstance(data, om.MMatrix) or (isinstance(data, list) and len(data) == 16):
         m = om.MMatrix(data)
         for r in range(4):
-            # Edited: Extract rows from 4x4 matrix
             rows.append([round(m[r*4 + c], 4) for c in range(4)])
 
-    # Check if input is decomposed result (list of 3 or 4 components)
+    # A decompose_mtx result (a list of 3 or 4 parts)
     elif isinstance(data, list) and len(data) in (3, 4):
-        rows = data # Edited: Use the sub-lists (T, R, S, Sh) directly
+        rows = data  # translate, rotate, scale, shear
 
     for row in rows:
-        # Edited: Alignment for 4 decimal places
         formatted_row = '  '.join([f"{v:10.4f}" for v in row])
         print(f"[ {formatted_row} ]")
 
 def print_chain(rigname='tail', joint_idx=6, count=0):
     '''
-    Deep matrix-level diagnostic for joints 0 through joint_idx of the
-    BN/IK chain.
+    Print the matrices of joints 0 through joint_idx of the BN and IK
+    chains.
 
-    Prints the fully decomposed offsetParentMatrix, the parent's world
-    matrix, both BN and IK world matrices, the incoming matrix
-    connections, and local TRS, jointOrient and inheritsTransform. Enough
-    to trace where a rotation, scale or shear enters and to check
-    parent-space conversion and matrix order.
+    Prints the decomposed offsetParentMatrix, the parent's world matrix,
+    the BN and IK world matrices, the incoming matrix connections, and the
+    local TRS, jointOrient and inheritsTransform. Enough to find where a
+    rotation, scale or shear comes in, and to check the conversion to
+    parent space and the matrix order.
 
     Use dump_chain or print_chain_ends for quick checks.
     '''
@@ -3172,7 +3365,7 @@ def print_chain(rigname='tail', joint_idx=6, count=0):
 
     print(f'--- PRINT CHAIN (CONDENSED) for first {N+1} joints (COUNT: {count}) ---')
 
-    # helpers for gating
+    # Helpers that decide what is worth printing
     def is_identity_trs(trs):
         t, r, s, sh = trs
         return (
@@ -3245,26 +3438,20 @@ def print_chain(rigname='tail', joint_idx=6, count=0):
 
 def print_chain_ends(rigname='tail', count=0):
     '''
-    Targeted matrix diagnostic for the structural ends of the chain.
+    Print what print_chain prints, for the ends of the chain only:
 
-    Prints the same detailed information as print_chain, but only for:
-      - The first two joints (root stability, bind correctness)
-      - The last five joints (FX accumulation, falloff, tip behavior)
+      - the first two joints, for the root and the bind
+      - the last five joints, where the effects add up and fall off
 
-    Intended use:
-      - Debugging issues that only appear at the root or tip
-      - Checking FX buildup without mid-chain noise
-      - Faster iteration during animation FX tuning
-
-    This is a focused alternative to print_chain,
-    not a replacement for full-chain inspection.
+    For a problem that only shows at the root or the tip, or to check how
+    the effects add up without the joints in the middle.
     '''
     bn_joints = rt_constants.JOINTS_BN[rigname]
     ik_joints = rt_constants.JOINTS_IK[rigname] if rigname in rt_constants.JOINTS_IK else []
 
     total = len(bn_joints)
 
-    # first two + last five, clamped and de-duplicated
+    # The first two and last five, kept in range, each once
     indices = list(range(0, min(2, total))) + list(range(max(0, total - 5), total))
     indices = sorted(set(indices))
 
@@ -3340,12 +3527,12 @@ def print_chain_ends(rigname='tail', count=0):
 
 def dump_chain(rigname='tail'):
     '''
-    Lightweight joint-orientation and bind-pose sanity dump.
+    Print a short check of each joint's orientation and bind pose.
 
-    Prints per joint: BN and IK jointOrient, BN and IK local rotation in
-    object space, and a small raw slice of offsetParentMatrix. Enough to
-    confirm BN was duplicated correctly from IK/FK and to spot unexpected
-    local rotations or jointOrient mismatches.
+    Prints for each joint: the BN and IK jointOrient, the BN and IK local
+    rotation in object space, and the first row of offsetParentMatrix.
+    Enough to confirm BN was copied correctly from IK or FK, and to spot an
+    unexpected local rotation or a jointOrient that doesn't match.
 
     It reads none of the matrix wiring: no world matrices, parent-space
     math, connections, or local translate/scale/inheritsTransform. Use
@@ -3364,8 +3551,8 @@ def dump_chain(rigname='tail'):
 
 def test_time_evaluation(rigname='tail'):
     '''
-    Check that the time-driven FX actually change across frames: wave,
-    noise, and the loop modulo that feeds them.
+    Check that the effects driven by time change from frame to frame:
+    wave, noise, and the loop modulo that feeds them.
     '''
     header = '''
 ================================================================================
@@ -3423,7 +3610,7 @@ def test_time_evaluation(rigname='tail'):
     for expr in noise_expressions:
         expr_code = cmds.expression(expr, q=1, s=1)
 
-        # Check if expression references time
+        # Whether the expression reads time
         has_time_ref = 'time1.outTime' in expr_code or '$t' in expr_code
 
         if has_time_ref:
@@ -3431,7 +3618,7 @@ def test_time_evaluation(rigname='tail'):
         else:
             issues.append(f'{expr}: Does NOT reference time')
 
-        # Check for stale conditionals (shouldn't have any)
+        # A per-joint conditional in the expression is wrong
         if 'if ($i ==' in expr_code:
             issues.append(f'{expr}: Contains conditional writes (OLD ARCHITECTURE)')
 
@@ -3498,7 +3685,7 @@ def test_time_evaluation(rigname='tail'):
 
     print()
 
-    # Check if values are changing
+    # Whether the values change
     wave_range = max(wave_values) - min(wave_values)
     noise_range = max(noise_values) - min(noise_values)
 
@@ -3618,10 +3805,10 @@ def test_time_evaluation(rigname='tail'):
 
 def fix_expression_time_dependency(rigname='tail'):
     '''
-    Delete and recreate every time-dependent expression, so Maya
-    recomputes their time dependency flags.
+    Delete and make again every expression that depends on time, so Maya
+    works out their time dependency again.
 
-    MUTATES. For an FX network that has stopped animating with the
+    Changes the rig. For an FX network that has stopped animating with the
     timeline.
     '''
     print('\n=== FIXING EXPRESSION TIME DEPENDENCIES ===\n')
@@ -3632,9 +3819,9 @@ def fix_expression_time_dependency(rigname='tail'):
         return
 
     # Every FX expression of the part, in one batch: rt_anim.remove_expressions
-    # disconnects the lot before deleting any of it, which is what stops a
-    # delete cascading through the connection web. Matched by pattern, so
-    # every naming spelling the scene may carry is cleared.
+    # disconnects all of them before deleting any, which stops one delete
+    # from deleting the nodes connected to it. Matched by pattern, so every
+    # spelling of the names the scene may have is cleared.
     exprs = cmds.ls(*rt_cleanup.fx_expression_patterns(rigname),
                     type='expression') or []
 
@@ -3651,28 +3838,33 @@ def fix_expression_time_dependency(rigname='tail'):
 
 def check_expression_flags(rigname='tail'):
     '''
-    Check if expressions have proper time dependency flags.
+    Print whether each effect expression depends on time.
     '''
     print('\n=== EXPRESSION FLAGS CHECK ===\n')
 
-    joints = rt_constants.JOINTS_BN.get(rigname, [])
-    if len(joints) < 3:
+    rig = _rig(rigname)
+    if rig is None:
+        return False
+    if len(rig.bn_joints) < 3:
         print('✗ Not enough joints')
         return
 
-    # Check time1.outTime directly
+    # time1.outTime itself, with the current frame put back after
     print('DIRECT TIME CHECK:')
+    now = cmds.currentTime(q=True)
     for frame in [1, 10, 20]:
         cmds.currentTime(frame, edit=True)
         time_val = cmds.getAttr('time1.outTime')
         print(f'  Frame {frame}: time1.outTime = {time_val}')
+    cmds.currentTime(now, edit=True)
     print()
 
-    expressions = [expr for expr in (f'{rigname}_wave_expression',
-                                     f'{rigname}_noise_expression')
+    pre = _prefix(rig)
+    expressions = [expr for expr in (f'{pre}_wave_expression',
+                                     f'{pre}_noise_expression')
                    if cmds.objExists(expr)]
 
-    loop_expr = f'{rigname}_loop_time_expression'
+    loop_expr = f'{pre}_loop_time_expression'
     if cmds.objExists(loop_expr):
         expressions.append(loop_expr)
 
@@ -3682,13 +3874,13 @@ def check_expression_flags(rigname='tail'):
 
     print('EXPRESSION NODES:')
     for expr in expressions:
-        # Check expression string
+        # The expression's text
         expr_code = cmds.expression(expr, q=1, s=1)
 
-        # Check for time reference
+        # Whether it reads time
         has_time = 'time1.outTime' in expr_code or '$t =' in expr_code
 
-        # Check connections
+        # Its input connections
         connections = cmds.listConnections(expr, s=1, d=0, p=1) or []
         has_time_conn = any('time1' in str(conn) for conn in connections)
 
@@ -3696,14 +3888,14 @@ def check_expression_flags(rigname='tail'):
         print(f'  References time in code: {"✓" if has_time else "✗"}')
         print(f'  Connected to time1: {"✓" if has_time_conn else "✗"}')
 
-        # Try to get node type info
+        # Its node type, where Maya gives one
         try:
             node_type = cmds.nodeType(expr)
             print(f'  Node type: {node_type}')
         except:
             print(f'  Node type: <error>')
 
-        # Check if it has output attributes
+        # Its output attributes
         if 'loop' in expr:
             try:
                 output_val = cmds.getAttr(f'{expr}.output[0]')
@@ -3714,10 +3906,14 @@ def check_expression_flags(rigname='tail'):
         print()
 
 def test_joint_orient(rigname='tail', joints_bn=None, joints_ik=None, count=10):
-    if joints_bn is None:
-        joints_bn = rt_constants.JOINTS_BN.get(rigname, [])
-    if joints_ik is None:
-        joints_ik = rt_constants.JOINTS_IK.get(rigname, [])
+    '''Print the joint orientations of the BN and IK chains, the rig
+    part's own unless they are given.'''
+    if joints_bn is None or joints_ik is None:
+        rig = _rig(rigname)
+        if rig is None:
+            return False
+        joints_bn = rig.bn_joints if joints_bn is None else joints_bn
+        joints_ik = rig.ik_joints if joints_ik is None else joints_ik
 
     print('--- Joint Orient Diagnostic for', rigname, '---')
     for i, bn in enumerate(joints_bn[:count]):
@@ -3773,8 +3969,8 @@ def test_joint_orient(rigname='tail', joints_bn=None, joints_ik=None, count=10):
 
         # compute candidate axis quats:
         if ik_jo_m:
-            axis_old = bn_jo_m * ik_jo_m.inverse()   # OLD formula
-            axis_new = bn_jo_m.inverse() * ik_jo_m   # NEW (bug) formula
+            axis_old = bn_jo_m * ik_jo_m.inverse()   # the right order
+            axis_new = bn_jo_m.inverse() * ik_jo_m   # reversed, to compare
         else:
             axis_old = None
             axis_new = None

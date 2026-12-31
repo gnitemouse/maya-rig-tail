@@ -2,56 +2,128 @@
 # rig_tail_meta.py
 author: Daisy Jane @gnitemouse
 
-The rig manifest: what a built tail is made of, stored in the scene.
+The rig manifest: a node in the scene that says what a built tail is made
+of.
 
-The build knows its rig through rig_tail_constants - RIGPARTS, the joint
-caches, the control counts, the mode list - and all of that lives in the
-builder's Python session and its JSON config. An animator has neither.
-Their shot file references the rig, usually under a namespace, and their
-session never ran a build. Every tool that runs there (pose matching,
-space switching, the picker) needs another way to find the controls.
+This header is a guide to the module. It starts with reading a tail, then
+says what the manifest holds and when it is written, and ends with how to
+add to it.
 
-So the build leaves one `network` node per rig part that answers the
-question from inside the scene. Nodes are recorded by message connection
-rather than by name, which is what makes the manifest survive a namespace,
-a reference and a rename. Facts that are not nodes (the mode list, the
-switch attribute names, the control counts) are plain attributes.
+USING IT
 
-Two halves with different rules:
+        import rig_tail_meta as rt_meta
+        rig = rt_meta.find_rig('C_tail')
+        rig.controls()                      # every control, base first
+        rig.mode_controls('fk')             # the ones that pose FK
+        rig.modes[rig.mode()]               # the name of the current mode
 
-    Writer (build side): write_manifest, remove_manifest. Reads the
-        build session, so it imports the build modules - lazily, inside
-        the functions.
-    Reader (animator side): find_rigs, find_rig, rig_from_node and
-        RigPart. Reads the scene only. Nothing at module level imports a
-        rig_tail module, and nothing in the reader consults
-        rig_tail_constants, whose values in an animator's session describe
-        whatever their last config held rather than the rig in front of
-        them. rig_tail_meta_test.test_reader_containment enforces this.
+    find_rigs() returns every tail in the scene, and rig_from_node(node)
+    returns the tail a control or joint belongs to. Each one is a RigPart.
+    A RigPart reads the scene every time, so one that you keep across a
+    rebuild describes the rebuilt rig.
 
-The manifest is rewritten at the end of every build and deleted by a full
-teardown, so it always describes the rig as last built. MANIFEST_VERSION
-goes up whenever the layout changes; a reader meeting a newer version
-refuses rather than guessing.
+WHY THERE IS A MANIFEST
+
+    The build knows its rig through rig_tail_constants and what the session
+    remembers. An animator's session has neither. The scene usually
+    references the rig under a namespace, and may have been opened without
+    ever loading the build. The manifest holds what they need inside the
+    scene.
+
+HOW IT IS WRITTEN
+
+    1. Every build writes one network node per tail, at the end of the
+       connect phase (write_manifest). A full teardown deletes it.
+    2. The nodes of the rig are recorded as message connections, one list
+       for each kind (NODE_LISTS), base to tip. Connections still work
+       under a namespace, in a reference and after a rename.
+    3. Everything else is a plain attribute: the modes, the attribute names
+       of the switches, the control counts.
+    4. _rest_fit stores where each control and cluster of the IK modes sits
+       at rest, relative to its nearest joint. rig_tail_matchpose needs it
+       to match out of FK. It is measured only when those controls are at
+       rest. A rebuild of a posed rig keeps the values it had.
+
+HOW MODES AND ATTRIBUTES ARE READ
+
+    A mode has a name and a kind. The build gives each mode its behavior by
+    its place in the list, so the kind stays right when a mode is renamed.
+    mode_index accepts a name, a kind or an index.
+
+    Under the Main Controller, inherits() says whether the tail takes its
+    attributes from ALL TAILS. inherited_dials() pairs each attribute of the
+    base control with the ALL TAILS attribute that replaces it. It reads the
+    pairs off the condition nodes, so it holds for any set of attributes.
+
+    set_inherit(False) copies the ALL TAILS values, keys and driven keys to
+    the tail's own attributes and then switches the flag, so nothing moves.
+    set_inherit(True) only switches the flag. A keyed, driven or locked
+    flag raises ValueError, and so does an attribute of the tail's own that the
+    copy would overwrite while it is locked or driven. Animators' tools
+    call rig_tail_matchpose.switch_inherit instead, which sets keys when
+    the flag has them.
+
+WHAT COUNTS AS DRIVEN
+
+    A key on the time slider can be written over. Anything else that feeds
+    a channel sets its value again later: a driven key, an animation layer,
+    a connection, an expression, a constraint. blocked_by returns what it
+    is, and counts a connection to the whole translate or rotate too. The
+    modules that write to controls ask it, animated or check_switch first.
+    rig_tail_space is the exception: its own _blocked checks a control's
+    Space, translate and rotate together by the same rule, except that a
+    locked rotation doesn't count.
+
+ADDING TO IT
+
+    A new list of nodes: add it to NODE_LISTS, record it in write_manifest,
+    and give RigPart a property. A manifest that was written without it has
+    no such attribute, and nodes() raises on it until the rig is rebuilt.
+
+    Raise MANIFEST_VERSION when the layout changes, and say in the comment
+    next to it what the version added. A reader refuses a manifest with a
+    higher version than it knows. rig_tail_meta_test checks both halves.
+
+THINGS TO WATCH FOR
+
+    The functions under Reader run in an animator's scene. They import only
+    Maya and the standard library, and never read rig_tail_constants, whose
+    values there may describe another rig. The functions under Writer
+    import the build modules when they are called.
+    rig_tail_meta_test.test_reader_containment checks both rules.
+
+    Don't look for a manifest by name. find_rigs looks for the MARKER
+    attribute, which also finds a renamed one.
 
 Functions:
     Writer:
-        write_manifest: create or refresh one rig part's manifest
-        remove_manifest: delete one rig part's manifest
-        rename_manifest: follow a rig part rename
-        manifest_name: node name of a rig part's manifest
+        write_manifest: create or refresh one tail's manifest
+        remove_manifest: delete one tail's manifest
+        rename_manifest: follow the renaming of a rig part
+        manifest_name: the node name of a tail's manifest
     Reader:
-        find_rigs: every manifest in the scene, optionally per namespace
-        find_rig: one rig part by name
-        rig_from_node: the rig part a control (or joint) belongs to
-        RigPart: typed access to one manifest
+        find_rigs: every tail in the scene, or in one namespace
+        find_rig: one tail by name
+        rig_from_node: the tail a control or joint belongs to
+        rig_label: a tail's name for a message, told apart from others
+        RigPart: what one manifest says
+        rig_scale: the scale a tail is under
+        animated: whether a channel is driven, and whether by keys
+        blocked_by: what keeps a channel from being set
+        check_switch: refuse a mode switch that can't be set
+        copy_channel, clear_channel: copy a channel with its keys, or free it
 '''
 
+import json
+
 import maya.cmds as cmds
+import maya.api.OpenMaya as om
 
-MANIFEST_VERSION = 1
+# 2: restFit, the rest frames rig_tail_matchpose fits FK poses with
+# 3: spaceCtrls, the controls with a space switch (rig_tail_space)
+MANIFEST_VERSION = 3
 
-# Marker attribute: a network node carrying it is a manifest. Discovery
+# Marker attribute: a network node that has it is a manifest. Discovery
 # goes by this rather than by node name, so a renamed or namespaced
 # manifest is still found.
 MARKER = 'rigTailManifest'
@@ -68,13 +140,17 @@ NODE_LISTS = (
     'bnJoints', 'fkJoints', 'ikJoints',
     'splineCtrls', 'ikCtrls', 'floatCtrls', 'upvecCtrls',
     'varFkCtrls', 'indivFkCtrls',
-    'clusters', 'upvecClusters',
+    'clusters', 'upvecClusters', 'spaceCtrls',
 )
 # Single message attributes
 NODE_SINGLES = ('cog', 'baseCtrl')
 # String attributes
-STRINGS = ('rigName', 'modes', 'modeKinds', 'switchAttr', 'resolvedAttr',
-           'overrideAttr', 'allAttr', 'side', 'mirrorPartner')
+STRINGS = ('rigName', 'modes', 'modeKinds', 'switchAttr', 'overrideAttr',
+           'side', 'mirrorPartner', 'restFit')
+
+# The control lists restFit covers, by the key it stores each under
+REST_FIT_LISTS = (('spline', 'splineCtrls'), ('ik', 'ikCtrls'),
+                  ('float', 'floatCtrls'), ('upvec', 'upvecCtrls'))
 # Integer attributes
 INTS = ('version', 'numCtrlIk', 'numCtrlFk')
 BOOLS = ('buildFk', 'buildIk', 'indivFk')
@@ -128,10 +204,10 @@ def _record(node, attr, nodes):
 def write_manifest(rigname, fk, ik):
     '''
     Create or refresh one rig part's manifest. Runs at the end of the
-    connect phase, when every node it records exists and carries its
-    final name.
+    connect phase, when every node it records exists and has its final
+    name.
 
-    The node is reused across rebuilds, so anything another tool hangs on
+    The node is reused across rebuilds, so anything another tool adds to
     it survives, but every recorded connection is cleared and rewritten:
     a rebuild that changed a control count must not leave the old count's
     last controls listed.
@@ -147,7 +223,7 @@ def write_manifest(rigname, fk, ik):
     import rig_tail_constants as rt_constants
     import rig_tail_naming as rt_naming
     import rig_tail_control as rt_control
-    import rig_tail_ctrlall as rt_ctrlall
+    import rig_tail_space as rt_space
 
     node = manifest_name(rigname)
     if not cmds.objExists(node):
@@ -180,8 +256,8 @@ def write_manifest(rigname, fk, ik):
                            rt_constants.TYPE_IK, TAG=tag)
             for tag in ('base', 'end')])
     if fk:
-        # The variable-FK controls carry no type prefix and count from 1;
-        # the per-joint ones carry FK and count from 0, one per joint
+        # The variable-FK control names have no type prefix and count from
+        # 1; the per-joint ones have FK and count from 0, one per joint
         _record(node, 'varFkCtrls', [
             rt_naming.fstr(rigname, rt_constants.CONTROL, '', NN)
             for NN in range(1, rt_constants.NUM_CTRL_FK + 1)])
@@ -190,13 +266,12 @@ def write_manifest(rigname, fk, ik):
                 rt_naming.fstr(rigname, rt_constants.CONTROL,
                                rt_constants.TYPE_FK, i)
                 for i in range(len(rt_constants.JOINTS_FK.get(rigname, [])))])
+    _record(node, 'spaceCtrls', rt_space.built_space_controls(rigname, ik))
 
     # The switch only exists when IK was built; an FK-only rig has one mode
     modes = list(rt_constants.IKFK_MODES) if ik else []
     switch = rt_naming.fstr(rigname, rt_constants.IKFK)
-    resolved = rt_naming.fstr(rigname, rt_constants.IKFK_RESOLVED)
     override = rt_naming.fstr(rigname, rt_constants.OVERRIDE)
-    all_ikfk = rt_ctrlall.all_attr('ikfk')
 
     def on_cog(attr):
         return attr if (cmds.objExists(cog)
@@ -216,9 +291,7 @@ def write_manifest(rigname, fk, ik):
         'modes': ':'.join(modes),
         'modeKinds': ':'.join(MODE_KINDS[:len(modes)]),
         'switchAttr': on_cog(switch),
-        'resolvedAttr': on_cog(resolved),
         'overrideAttr': on_cog(override),
-        'allAttr': on_cog(all_ikfk),
         'side': side,
         'mirrorPartner': partner,
     }
@@ -233,7 +306,85 @@ def write_manifest(rigname, fk, ik):
              'indivFk': bool(fk and rt_constants.INDIV_FK)}
     for attr, value in bools.items():
         cmds.setAttr(f'{node}.{attr}', value)
+
+    if ik:
+        fit = _rest_fit(RigPart(node))
+        if fit is not None:
+            cmds.setAttr(f'{node}.restFit', json.dumps(fit), type='string')
+    else:
+        cmds.setAttr(f'{node}.restFit', '', type='string')
     return node
+
+
+def _rest_fit(rig):
+    '''
+    Where each IK-family control and cluster sits relative to its nearest
+    BN joint, measured at rest: what rig_tail_matchpose places them by when
+    fitting an FK pose, which has no controls of these modes to read.
+
+    Controls are stored as whole matrices in the joint's unscaled frame,
+    clusters as pivot points in it. Measured only when every one of these
+    controls is at rest (translate and rotate zero); a rebuild run over a
+    posed rig returns None and the manifest keeps the frames it had.
+
+    Return
+        dict or None: {'spline' | 'ik' | 'float' | 'upvec': [[joint, m16]],
+            'clusters': [[joint, [x, y, z]]], 'scale': float}, lists in
+            manifest order
+    '''
+    lists = {key: rig.nodes(attr) for key, attr in REST_FIT_LISTS}
+    for ctrls in lists.values():
+        for ctrl in ctrls:
+            for attr in ('translate', 'rotate'):
+                if any(abs(v) > 1e-6 for v in cmds.getAttr(f'{ctrl}.{attr}')[0]):
+                    return None
+    joints = rig.bn_joints
+    if not joints:
+        return None
+    frames = [_unscaled(_world(j)) for j in joints]
+    points = [om.MPoint(cmds.xform(j, q=True, ws=True, t=True)) for j in joints]
+
+    def nearest(point):
+        return min(range(len(points)), key=lambda i: (points[i] - point).length())
+
+    fit = {}
+    for key, ctrls in lists.items():
+        rows = []
+        for ctrl in ctrls:
+            world = _world(ctrl)
+            j = nearest(om.MPoint(world[12], world[13], world[14]))
+            rows.append([j, list(world * frames[j].inverse())])
+        fit[key] = rows
+    rows = []
+    for cluster in rig.clusters:
+        pivot = om.MPoint(cmds.xform(cluster, q=True, ws=True, rp=True))
+        j = nearest(pivot)
+        local = pivot * frames[j].inverse()
+        rows.append([j, [local.x, local.y, local.z]])
+    fit['clusters'] = rows
+    # Offsets are in scene units at this scale; a fit at another global
+    # scale multiplies them by the base control's scale over this one
+    fit['scale'] = rig_scale(rig)
+    return fit
+
+
+def rig_scale(rig):
+    '''The uniform scale the rig is under, read off its base control.'''
+    if not rig.basectrl:
+        return 1.0
+    return om.MTransformationMatrix(_world(rig.basectrl)).scale(om.MSpace.kWorld)[0]
+
+
+def _world(node):
+    return om.MMatrix(cmds.getAttr(f'{node}.worldMatrix[0]'))
+
+
+def _unscaled(matrix):
+    '''A world matrix with its scale and shear taken out: a joint's frame.'''
+    tm = om.MTransformationMatrix(matrix)
+    tm.setScale((1.0, 1.0, 1.0), om.MSpace.kWorld)
+    tm.setShear((0.0, 0.0, 0.0), om.MSpace.kWorld)
+    return tm.asMatrix()
 
 
 def remove_manifest(rigname):
@@ -263,6 +414,115 @@ def rename_manifest(old, new):
 def _is_manifest(node):
     return (cmds.objExists(node) and cmds.nodeType(node) == 'network'
             and cmds.attributeQuery(MARKER, n=node, ex=True))
+
+
+def _same_node(a, b):
+    '''Whether two names are one node, however each is spelled.'''
+    return cmds.ls(a, uuid=True) == cmds.ls(b, uuid=True)
+
+
+def _source_plug(plug):
+    '''The plug connected into plug, or None.'''
+    src = cmds.listConnections(plug, s=True, d=False, p=True) or []
+    return src[0] if src else None
+
+
+def _drivers(plug):
+    '''The nodes that drive a channel, or the compound it is part of.'''
+    # A connection to translate isn't listed on translateX
+    node, attr = plug.split('.', 1)
+    parent = cmds.attributeQuery(attr, n=node, listParent=True) or []
+    return cmds.listConnections([plug] + [f'{node}.{p}' for p in parent],
+                                s=True, d=False, scn=True) or []
+
+
+def _on_time(node):
+    '''Whether a node is a curve of keys on the time slider.'''
+    return cmds.nodeType(node).startswith('animCurveT')
+
+
+def animated(plug):
+    '''
+    (driven, by keys on the time slider) for a channel. A driven key is
+    driven and not animated.
+    '''
+    src = _drivers(plug)
+    return bool(src), bool(src) and all(_on_time(s) for s in src)
+
+
+def blocked_by(plug):
+    '''
+    What keeps a channel from being set: 'locked', or 'driven by' and the
+    node when anything but keys drives it. None when it can be set.
+    '''
+    if cmds.getAttr(plug, lock=True):
+        return 'locked'
+    other = [s for s in _drivers(plug) if not _on_time(s)]
+    return f'driven by {other[0]}' if other else None
+
+
+def check_switch(plug):
+    '''Raise ValueError if a switch is locked or driven by anything but keys.'''
+    why = blocked_by(plug)
+    if why:
+        raise ValueError(f'{plug} is {why}; cannot switch it')
+
+
+def _same_drive(a, b):
+    '''
+    Whether one plug drives both channels, or a driven key and an exact
+    copy of it do.
+    '''
+    src = [_source_plug(a), _source_plug(b)]
+    if None in src or src[0] == src[1]:
+        return src[0] == src[1] is not None
+    curves = [s.split('.', 1)[0] for s in src]
+    if not all(cmds.nodeType(c).startswith('animCurveU') for c in curves):
+        return False
+    shape = [(_source_plug(f'{c}.input'),
+              cmds.keyframe(c, q=True, floatChange=True, valueChange=True),
+              cmds.keyTangent(c, q=True, ia=True, oa=True, iw=True, ow=True),
+              cmds.getAttr(f'{c}.preInfinity'), cmds.getAttr(f'{c}.postInfinity'))
+             for c in curves]
+    return shape[0] == shape[1]
+
+
+def clear_channel(plug):
+    '''Take whatever drives plug off it, deleting an animCurve left driving nothing.'''
+    src = _source_plug(plug)
+    if src is None:
+        return
+    cmds.disconnectAttr(src, plug)
+    node = src.split('.', 1)[0]
+    if (cmds.nodeType(node).startswith('animCurve')
+            and not cmds.listConnections(node, s=False, d=True)):
+        cmds.delete(node)
+
+
+def copy_channel(src, dst):
+    '''
+    Make dst hold what src holds at every frame: a copy of src's animCurve
+    when it has keys or a driven key, the same driver when something else
+    drives it, its value otherwise. Whatever drove dst before is taken off.
+    '''
+    clear_channel(dst)
+    driver = _source_plug(src)
+    if driver is None:
+        cmds.setAttr(dst, cmds.getAttr(src))
+        return
+    node = driver.split('.', 1)[0]
+    if cmds.nodeType(node).startswith('animCurve'):
+        # Named for its new plug, outside any namespace: a referenced rig's
+        # namespace is read-only
+        name = dst.split('|')[-1].split(':')[-1].replace('.', '_')
+        curve = cmds.duplicate(node, n=name)[0]
+        # The driver of a driven key, which duplicate leaves out
+        feed = _source_plug(f'{node}.input')
+        if feed:
+            cmds.connectAttr(feed, f'{curve}.input')
+        cmds.connectAttr(f'{curve}.output', dst)
+    else:
+        cmds.connectAttr(driver, dst)
 
 
 def _namespace(node):
@@ -304,7 +564,8 @@ def find_rig(rigname, namespace=None):
 
     Raises
         ValueError: the rig part exists in more than one namespace and none
-            was named - two referenced characters each with a 'C_tail'
+            was named, as with two referenced characters that each have a
+            'C_tail'
     '''
     matches = [r for r in find_rigs(namespace) if r.rigname == rigname]
     if len(matches) > 1:
@@ -312,6 +573,17 @@ def find_rig(rigname, namespace=None):
         raise ValueError(f"'{rigname}' is in several namespaces ({spaces}); "
                          f'name one')
     return matches[0] if matches else None
+
+
+def rig_label(rig):
+    '''
+    A tail's name for a message or a result: its rig name, with the
+    namespace in front when another tail in the scene has the same name.
+    '''
+    same = [r for r in find_rigs() if r.rigname == rig.rigname]
+    if len(same) > 1 and rig.namespace:
+        return f'{rig.namespace}:{rig.rigname}'
+    return rig.rigname
 
 
 def rig_from_node(node):
@@ -338,7 +610,7 @@ class RigPart(object):
     One rig part as its manifest describes it.
 
     Every accessor reads the scene when called, so a RigPart held across a
-    rebuild still answers with the rebuilt rig.
+    rebuild describes the rebuilt rig.
     '''
 
     def __init__(self, node):
@@ -422,7 +694,9 @@ class RigPart(object):
     # Nodes ----------------------------------------------------------------
 
     def nodes(self, attr):
-        '''The nodes recorded under one list attribute, in build order.'''
+        '''
+        The nodes recorded under one list attribute, in build order.
+        '''
         out = []
         for i in cmds.getAttr(f'{self.node}.{attr}', multiIndices=True) or []:
             src = cmds.listConnections(f'{self.node}.{attr}[{i}]', s=True,
@@ -437,6 +711,22 @@ class RigPart(object):
 
     cog = property(lambda self: self.single('cog'))
     basectrl = property(lambda self: self.single('baseCtrl'))
+
+    @property
+    def root(self):
+        '''
+        The root control, which every tail of a character shares, or None.
+        The manifest doesn't record it. The build parents the cog under it,
+        so it is the first node above the cog that has a shape. A group put
+        between the two has none and is passed over.
+        '''
+        node = self.cog
+        while node:
+            node = (cmds.listRelatives(node, parent=True, path=True) or [None])[0]
+            if node and cmds.listRelatives(node, shapes=True):
+                return node
+        return None
+
     bn_joints = property(lambda self: self.nodes('bnJoints'))
     fk_joints = property(lambda self: self.nodes('fkJoints'))
     ik_joints = property(lambda self: self.nodes('ikJoints'))
@@ -448,18 +738,50 @@ class RigPart(object):
     indivfk_ctrls = property(lambda self: self.nodes('indivFkCtrls'))
     clusters = property(lambda self: self.nodes('clusters'))
     upvec_clusters = property(lambda self: self.nodes('upvecClusters'))
+    space_ctrls = property(lambda self: self.nodes('spaceCtrls'))
+
+    @property
+    def rest_fit(self):
+        '''
+        The rest frames recorded for fitting (see _rest_fit), or None for
+        an FK-only build.
+        '''
+        text = cmds.getAttr(f'{self.node}.restFit')
+        return json.loads(text) if text else None
+
+    @property
+    def root_turn_ctrl(self):
+        '''
+        The control that turns FK's root joint (the up-vector base control,
+        rig_tail_fk.connect_root_turn), read off the joint's rotate; None on
+        a rig built without one.
+        '''
+        if not self.fk_joints:
+            return None
+        node = f'{self.fk_joints[0]}.rotate'
+        for kind, plug in (('decomposeMatrix', 'inputMatrix'),
+                           ('multMatrix', 'matrixIn[1]'),
+                           ('pickMatrix', 'inputMatrix'), ('transform', None)):
+            found = cmds.listConnections(node, s=True, d=False, type=kind) or []
+            if not found:
+                return None
+            node = f'{found[0]}.{plug}' if plug else found[0]
+        return node
 
     def mode_controls(self, mode):
         '''
         The controls an animator poses in one mode. The up-vector pair is
-        shared by every IK mode and listed with each of them.
+        shared by every IK mode and listed with each of them; FK lists the
+        up-vector base control too where it turns FK's root joint.
 
         Arguments
             mode (int or str): Mode index, name or kind
         '''
         kind = self.mode_kinds[self.mode_index(mode)] if self.modes else 'fk'
         if kind == 'fk':
-            return self.varfk_ctrls + self.indivfk_ctrls
+            turn = self.root_turn_ctrl
+            upvec = [c for c in self.upvec_ctrls if turn and _same_node(c, turn)]
+            return self.varfk_ctrls + self.indivfk_ctrls + upvec
         lists = {'spline': self.spline_ctrls, 'ik': self.ik_ctrls,
                  'float': self.float_ctrls}
         return lists[kind] + self.upvec_ctrls
@@ -501,43 +823,127 @@ class RigPart(object):
 
     def mode_plug(self):
         '''
-        The plug that decides this tail's mode right now, which is the one
-        to write to switch it.
-
-        With the Main Controller dashboard, a tail whose override flag reads
-        Cog follows the ALL switch, and writing ALL switches every tail that
-        follows it. Without the dashboard, or with the flag on Basectrl, it
-        is the tail's own switch on the cog.
+        The tail's own switch on the cog, which decides its mode and is
+        the plug to write to switch it.
 
         Return
             str or None: None for an FK-only rig, which has no switch
         '''
-        own = self._cog_plug('switchAttr')
-        override = self._cog_plug('overrideAttr')
-        all_plug = self._cog_plug('allAttr')
-        if override and all_plug and self._cog_plug('resolvedAttr'):
-            # OVERRIDE_ENUM 'Cog:Basectrl': 0 follows ALL, 1 uses its own
-            if cmds.getAttr(override) == 0:
-                return all_plug
-        return own
+        return self._cog_plug('switchAttr')
 
     def mode(self):
         '''
-        The mode the rig is in, as the joints see it: the resolved driver
-        when the dashboard built one, the tail's own switch otherwise.
+        The mode the rig is in, read off its switch.
 
         Return
             int or None: None for an FK-only rig
         '''
-        plug = self._cog_plug('resolvedAttr') or self._cog_plug('switchAttr')
+        plug = self.mode_plug()
         return int(round(cmds.getAttr(plug))) if plug else None
 
     def set_mode(self, mode):
         '''
         Switch the mode with no matching: the raw switch, as the channel box
-        does it.
+        does it. Pose matching lives in rig_tail_matchpose.
+
+        Raises
+            ValueError: no such mode, an FK-only rig with no switch, or a
+                switch that is locked or driven by anything but keys
         '''
         plug = self.mode_plug()
         if plug is None:
             raise ValueError(f'{self.rigname}: FK-only rig has no mode switch')
-        cmds.setAttr(plug, self.mode_index(mode))
+        index = self.mode_index(mode)
+        check_switch(plug)
+        cmds.setAttr(plug, index)
+
+    # Inherit --------------------------------------------------------------
+
+    def inherit_plug(self):
+        '''
+        The tail's Inherit flag on the cog (Main Controller only), or None.
+        0 (Cog) takes the attributes from the cog's ALL TAILS section, 1 (Base)
+        from the tail's own base control.
+        '''
+        return self._cog_plug('overrideAttr')
+
+    def inherits(self):
+        '''Whether the tail takes its attributes from ALL TAILS right now.'''
+        plug = self.inherit_plug()
+        return bool(plug) and int(round(cmds.getAttr(plug))) == 0
+
+    def inherited_dials(self):
+        '''
+        {own plug: shared plug} for every attribute the Inherit flag routes:
+        the base control's attribute, and the ALL TAILS attribute it gives way
+        to on Cog. Read off the flag's condition nodes, so it holds for
+        whatever set of attributes the rig was built with.
+        '''
+        flag = self.inherit_plug()
+        if not flag:
+            return {}
+        out = {}
+        for dst in cmds.listConnections(flag, s=False, d=True, p=True,
+                                        type='condition') or []:
+            node, attr = dst.rsplit('.', 1)
+            if attr != 'firstTerm':
+                continue
+            own = _source_plug(f'{node}.colorIfTrueR')
+            shared = _source_plug(f'{node}.colorIfFalseR')
+            if own and shared:
+                out[own] = shared
+        return out
+
+    def set_inherit(self, cog):
+        '''
+        Set where the tail's attributes come from: the cog's ALL TAILS
+        (cog=True) or its own base control.
+
+        To Base, nothing moves: the ALL TAILS values the tail shows are copied
+        onto its own attributes first, keys and all (copy_channel), so it holds
+        the same values at every frame and only stops following the cog. To
+        Cog, the tail takes the ALL TAILS values as they are, and moves where
+        they differ from its own.
+
+        Return
+            bool: whether the flag changed
+
+        Raises
+            ValueError: no Inherit flag; the flag keyed, driven or locked;
+                or, to Base, an attribute of the tail's own that is locked or
+                driven by anything but keys. An attribute that already has the
+                ALL TAILS attribute's driver is kept instead
+        '''
+        flag = self.inherit_plug()
+        if flag is None:
+            raise ValueError(f'{self.rigname}: no Inherit flag (the Main '
+                             f'Controller is off)')
+        if self.inherits() == bool(cog):
+            return False
+        why = blocked_by(flag) or ('keyed' if animated(flag)[0] else None)
+        if why:
+            raise ValueError(f'{self.rigname}: cannot switch its Inherit flag '
+                             f'{flag}, which is {why}')
+        if not cog:
+            for own, shared in self.dials_to_take().items():
+                copy_channel(shared, own)
+        cmds.setAttr(flag, 0 if cog else 1)
+        return True
+
+    def dials_to_take(self):
+        '''
+        The inherited_dials a switch to Base has to copy: all but those that
+        already have the ALL TAILS attribute's driver.
+
+        Raises
+            ValueError: an attribute of the tail's own is locked, or driven by
+                anything but keys
+        '''
+        dials = {own: shared for own, shared in self.inherited_dials().items()
+                 if not _same_drive(own, shared)}
+        for own in dials:
+            why = blocked_by(own)
+            if why:
+                raise ValueError(f'{self.rigname}: cannot take over {own}, '
+                                 f'which is {why}')
+        return dials

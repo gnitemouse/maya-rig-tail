@@ -2,14 +2,21 @@
 # uninstall.py
 author: Daisy Jane @gnitemouse
 
-Drag-and-Drop uninstaller for Rig Tail
+Removes Rig Tail from Maya: its shelf buttons, its module registration and
+the files that install.py copied.
 
-Remove Rig Tail shelf launchers, module registration, and installed files.
+USING IT
 
-Drag this file into Maya. The installer manifest determines whether the module
-folder is safe to delete; source folders installed in place are retained.
+    Drag this file into Maya's viewport.
 
-Requires Maya 2020+ (Python 3).
+    Files are deleted only if install.py copied them to the default folder,
+    maya/modules. A folder that you chose yourself, or that Rig Tail runs
+    from, is left for you to delete.
+
+    Requires Maya 2024 to 2027.
+
+Functions:
+    onMayaDroppedPythonFile: uninstall, when Maya runs the dropped file
 '''
 
 import json
@@ -24,7 +31,8 @@ import maya.mel as mel
 MODULE_NAME = 'rigTail'
 MOD_FILE = MODULE_NAME + '.mod'
 MANIFEST_FILE = MODULE_NAME + '.install.json'
-SHELF_LABELS = ('ChainBuild', 'TailSetup', 'TailBuild', 'TailReload')
+SHELF_LABELS = ('ChainBuild', 'TailSetup', 'TailBuild', 'TailReload',
+                'TailPicker')
 
 TOOL_DIR_RE = re.compile(r'^TOOL_DIR\s*=\s*r?[\'"](.+?)[\'"]\s*$', re.M)
 
@@ -180,6 +188,8 @@ def _deactivate_session(module_dirs, tool_dirs):
         if not module_dir:
             continue
         scripts_dirs.append(os.path.join(module_dir, 'scripts'))
+        # On the path too when the install ran in place
+        scripts_dirs.append(os.path.join(module_dir, 'test'))
         icons_dirs.append(os.path.join(module_dir, 'icons'))
 
     for scripts_dir in scripts_dirs:
@@ -200,6 +210,9 @@ def _deactivate_session(module_dirs, tool_dirs):
 
 def onMayaDroppedPythonFile(*args):
     '''Entry point Maya calls when this file is dropped into the viewport.'''
+    # Maya hands a second drop the module cached by the first: leave the
+    # cache so the next drop reads this file again (see install.py)
+    sys.modules.pop(__name__, None)
     modules_dir = os.path.join(cmds.internalVar(userAppDir=True), 'modules')
 
     try:

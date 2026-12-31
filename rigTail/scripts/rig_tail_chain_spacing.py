@@ -1,27 +1,62 @@
-"""
-rig_tail_chain_spacing.py
+'''
+# rig_tail_chain_spacing.py
 author: Daisy Jane @gnitemouse
 
-Pure-math joint spacing for Joint Chain Builder.
-No Maya imports, so it is testable in plain Python.
+The math of Joint Chain Builder: where each joint goes along a chain.
 
-Shape and distribution are separate:
-    Shape: the Catmull–Rom curve through the chain's positions.
-    Distribution: where along that arclength each joint sits.
-    Distribution modes are analytic functions of j/(n-1), which
-    makes them count-independent and idempotent (zero drift).
+It takes and returns plain lists of numbers and imports nothing from Maya,
+so it can run and be tested in any Python.
+
+USING IT
+
+        import rig_tail_chain_spacing as rt_chain_spacing
+        points = [[0, 0, 0], [3, 1, 0], [6, 0, 0], [9, 0, 0]]
+        positions, sources = rt_chain_spacing.resample(points, 6, 'uniform')
+
+    sources has the index of the old joint a position was taken from, or
+    None for a new position.
+
+HOW RESAMPLE WORKS
+
+    The shape of the chain and the spacing along it are separate steps:
+
+    1. The shape is a centripetal Catmull-Rom curve through the old joints
+       (catmull_rom_knots). arclength_table measures its length.
+    2. distribute gives each new joint a place along that length, from 0 to
+       1, for the chosen profile.
+    3. snap_to_source moves a place that is almost on an old joint exactly
+       onto it. This only happens with snap on.
+    4. eval_at_arclength returns the point on the curve for the others.
+
+ADDING TO IT
+
+    A new profile: add a branch to distribute. It has to depend only on
+    j / (n - 1), so that it gives the same shape at any joint count and the
+    same result when it is applied twice. Add it to the window's Spacing
+    menu in rig_tail_chain_build_ui too. rig_tail_chain_test.run_math
+    checks the profiles.
+
+THINGS TO WATCH FOR
+
+    Both curves used here pass through their input points. That is why Keep
+    at the same joint count gives back the same chain. A replacement must do
+    the same.
+
+    Lowering the count always loses detail between the joints that are
+    kept. rig_tail_chain_build resamples from the first shape it saw to
+    keep that from adding up.
 
 Functions:
-    catmull_rom_knots: knot parameters for centripetal Catmull–Rom
-    catmull_rom_eval: evaluate Catmull–Rom at a knot parameter
-    arclength_table: build cumulative arclength table
-    eval_at_arclength: evaluate the curve at a normalised arclength
-    distribute: produce normalised positions along [0, 1]
-    pchip_tangents: Fritsch–Carlson monotone tangents
-    pchip_eval: evaluate monotone cubic Hermite at query points
-    snap_to_source: snap target u values to existing source indices
-    resample: full pipeline: knots, arclength, distribute, snap, eval
-"""
+    resample: new joint positions from old ones, the whole pipeline
+    distribute: the places along the chain, from 0 to 1, for a profile
+    catmull_rom_knots: knot parameters for the centripetal curve
+    catmull_rom_eval: a point on the curve at a knot parameter
+    arclength_table: the length along the curve, as a table
+    eval_at_arclength: a point on the curve at a fraction of its length
+    pchip_tangents: Fritsch-Carlson monotone tangents, for Keep
+    pchip_eval: values of the monotone curve, for Keep
+    snap_to_source: the old joint each new place lands on, if any
+'''
 
 import math
 
@@ -29,9 +64,9 @@ import math
 # MODULE CONSTANTS ======================================================
 
 ARC_SAMPLES = 16      # sub-samples per span when building the arclength table
-SNAP_TOL = 1e-4       # normalised-arclength window for snap-to-existing
+SNAP_TOL = 1e-4       # normalized-arclength window for snap-to-existing
 EPS = 1e-9
-ALPHA = 0.5           # centripetal Catmull–Rom
+ALPHA = 0.5           # centripetal Catmull-Rom
 K_RANGE = (0.2, 5.0)  # power exponent clamping
 K_DEFAULT = 1.7       # power exponent when none is given
 # Power and Ratio taper the same way (long segments at the base, short ones
@@ -75,18 +110,18 @@ def _midpoint(a, b):
     return [(a[i] + b[i]) * 0.5 for i in range(3)]
 
 
-# CENTRIPETAL CATMULL–ROM ==============================================
+# CENTRIPETAL CATMULL-ROM ==============================================
 
 def catmull_rom_knots(points):
-    """
-    Knot parameters for a centripetal Catmull–Rom curve.
+    '''
+    Knot parameters for a centripetal Catmull-Rom curve.
 
-    Arguments:
+    Arguments
         points (list of [x, y, z]): N input positions, N >= 2
 
-    Return:
+    Return
         list: knot parameters t_0 .. t_{N-1}, t_0 = 0
-    """
+    '''
     n = len(points)
     knots = [0.0]
     for i in range(1, n):
@@ -96,20 +131,20 @@ def catmull_rom_knots(points):
 
 
 def catmull_rom_eval(points, knots, t):
-    """
-    Evaluate a centripetal Catmull–Rom curve at parameter t.
+    '''
+    Evaluate a centripetal Catmull-Rom curve at parameter t.
 
-    Uses Barry–Goldman recursive form (three lerp levels).
+    Uses Barry-Goldman recursive form (three lerp levels).
     N == 2 falls back to straight-line lerp.
 
-    Arguments:
+    Arguments
         points (list of [x, y, z]): N input positions
         knots (list): knot parameters from catmull_rom_knots
         t (float): parameter to evaluate at
 
-    Return:
+    Return
         list: [x, y, z] position on the curve
-    """
+    '''
     n = len(points)
     if n == 2:
         u = (t - knots[0]) / (knots[1] - knots[0]) if knots[1] > knots[0] else 0.0
@@ -135,7 +170,7 @@ def catmull_rom_eval(points, knots, t):
     t2 = knots[i + 1]
     t3 = knots[i + 2] if i + 2 < n else (2 * knots[-1] - knots[-2])
 
-    # Barry–Goldman: three lerp levels
+    # Barry-Goldman: three lerp levels
     def _span_lerp(a, b, ta, tb):
         if abs(tb - ta) < EPS:
             return _midpoint(a, b)
@@ -155,19 +190,19 @@ def catmull_rom_eval(points, knots, t):
 # ARCLENGTH TABLE ======================================================
 
 def arclength_table(points):
-    """
-    Build a cumulative arclength table from a Catmull–Rom curve.
+    '''
+    Build a cumulative arclength table from a Catmull-Rom curve.
 
     Samples ARC_SAMPLES sub-points per span.
 
-    Arguments:
+    Arguments
         points (list of [x, y, z]): N input positions
 
-    Return:
+    Return
         (list, float): (cumulative_arclengths, total_length)
             cumulative_arclengths has (N-1) * ARC_SAMPLES + 1 entries,
             starting at 0 and ending at total_length.
-    """
+    '''
     knots = catmull_rom_knots(points)
     n = len(points)
     total = (n - 1) * ARC_SAMPLES
@@ -187,21 +222,21 @@ def arclength_table(points):
 
 
 def eval_at_arclength(points, knots, table, total, u):
-    """
-    Evaluate the Catmull–Rom curve at a normalised arclength u in [0, 1].
+    '''
+    Evaluate the Catmull-Rom curve at a normalized arclength u in [0, 1].
 
     Inverts the arclength table by binary search plus linear interpolation.
 
-    Arguments:
+    Arguments
         points (list of [x, y, z]): N input positions
         knots (list): knot parameters from catmull_rom_knots
         table (list): cumulative arclengths from arclength_table
         total (float): total arclength from arclength_table
-        u (float): normalised arclength in [0, 1]
+        u (float): normalized arclength in [0, 1]
 
-    Return:
+    Return
         list: [x, y, z] position on the curve
-    """
+    '''
     if total < EPS:
         return list(points[0])
     target = u * total
@@ -237,8 +272,8 @@ def eval_at_arclength(points, knots, table, total, u):
 # DISTRIBUTION ==========================================================
 
 def distribute(mode, n, param=None, invert=False, source=None):
-    """
-    Generate n normalised positions along [0, 1] using a spacing profile.
+    '''
+    Generate n normalized positions along [0, 1] using a spacing profile.
 
     Modes:
         uniform: u = t
@@ -250,16 +285,16 @@ def distribute(mode, n, param=None, invert=False, source=None):
     above 1 and r below 1 strengthen it. Invert swaps the direction for
     every mode, Keep included.
 
-    Arguments:
+    Arguments
         mode (str): 'uniform', 'power', 'ratio', or 'keep'
         n (int): Number of positions to generate (n >= 2)
         param (float): Exponent k (power) or ratio r (ratio)
         invert (bool): Mirror the distribution (base <-> tip)
-        source (list of float): Normalised source positions for 'keep'
+        source (list of float): Normalized source positions for 'keep'
 
-    Return:
-        list: n normalised positions in [0, 1], strictly increasing
-    """
+    Return
+        list: n normalized positions in [0, 1], strictly increasing
+    '''
     if n < 2:
         return [0.0, 1.0] if n == 1 else []
 
@@ -290,7 +325,7 @@ def distribute(mode, n, param=None, invert=False, source=None):
         if not source or len(source) < 2:
             u_vals = list(t_vals)
         else:
-            # Joint index in, curve arclength out - reversing those axes
+            # Joint index in, curve arclength out. Reversing those axes
             # would give the inverse profile.
             x_norm = [i / (len(source) - 1) for i in range(len(source))]
             m = pchip_tangents(x_norm, source)
@@ -310,20 +345,20 @@ def distribute(mode, n, param=None, invert=False, source=None):
     return u_vals
 
 
-# PCHIP (Fritsch–Carlson monotone cubic Hermite) ========================
+# PCHIP (Fritsch-Carlson monotone cubic Hermite) ========================
 
 def pchip_tangents(x, y):
-    """
-    Fritsch–Carlson monotone tangents for a piecewise cubic Hermite
+    '''
+    Fritsch-Carlson monotone tangents for a piecewise cubic Hermite
     interpolant.
 
-    Arguments:
+    Arguments
         x (list): strictly increasing knot positions
         y (list): values at knots
 
-    Return:
+    Return
         list: slopes at each knot
-    """
+    '''
     n = len(x)
     if n < 2:
         return [0.0]
@@ -356,18 +391,18 @@ def pchip_tangents(x, y):
 
 
 def pchip_eval(x, y, m, xq):
-    """
+    '''
     Evaluate a PCHIP interpolant at query points.
 
-    Arguments:
+    Arguments
         x (list): knot positions (strictly increasing)
         y (list): values at knots
         m (list): slopes at knots (from pchip_tangents)
         xq (list): query positions
 
-    Return:
+    Return
         list: interpolated values at xq
-    """
+    '''
     n = len(x)
     result = []
     for q in xq:
@@ -388,7 +423,7 @@ def pchip_eval(x, y, m, xq):
             result.append(y[i])
             continue
 
-        s = (q - x[i]) / h  # normalised in [0, 1]
+        s = (q - x[i]) / h  # normalized in [0, 1]
 
         # Hermite basis functions
         h00 = 2.0 * s ** 3 - 3.0 * s ** 2 + 1.0
@@ -404,7 +439,7 @@ def pchip_eval(x, y, m, xq):
 # SNAP TO EXISTING ======================================================
 
 def snap_to_source(u_list, s_hat, tol=SNAP_TOL):
-    """
+    '''
     For each target u_j, if it lands within tol of an existing s_hat value,
     return the source index so the caller writes the original position.
 
@@ -414,15 +449,15 @@ def snap_to_source(u_list, s_hat, tol=SNAP_TOL):
         - Indices must strictly increase; never let two targets claim the
           same source (that would create a zero-length segment).
 
-    Arguments:
-        u_list (list of float): target normalised positions in [0, 1]
-        s_hat (list of float): source normalised positions in [0, 1]
+    Arguments
+        u_list (list of float): target normalized positions in [0, 1]
+        s_hat (list of float): source normalized positions in [0, 1]
         tol (float): snap window
 
-    Return:
+    Return
         list of int or None: source index for each target, or None for
             unsnapped positions
-    """
+    '''
     n = len(u_list)
     m = len(s_hat)
     if n == 0 or m == 0:
@@ -449,14 +484,14 @@ def snap_to_source(u_list, s_hat, tol=SNAP_TOL):
 # TOP-LEVEL ENTRY POINT =================================================
 
 def resample(source_points, n, mode, param=None, invert=False, snap=True):
-    """
+    '''
     Full resampling pipeline: shape reconstruction from source positions
     followed by redistribution.
 
     Pipeline: knots -> arclength table -> source s_hat -> distribute ->
     snap_to_source -> eval_at_arclength for unsnapped.
 
-    Arguments:
+    Arguments
         source_points (list of [x, y, z]): N source joint positions
         n (int): target joint count (n >= 2)
         mode (str): spacing mode ('uniform', 'power', 'ratio', 'keep')
@@ -464,15 +499,14 @@ def resample(source_points, n, mode, param=None, invert=False, snap=True):
         invert (bool): invert the distribution
         snap (bool): enable snap-to-existing
 
-    Return:
+    Return
         (list of [x, y, z], list of int or None): (target positions,
             snapped_indices)
-    """
+    '''
     N = len(source_points)
-    # Deliberately no short-circuit at n == N: re-spacing at an unchanged
-    # count is the tool's main job. Exactness comes from the maths instead -
-    # Catmull-Rom and PCHIP interpolate at their knots, so Keep at n == N
-    # lands back on the original positions.
+    # No short-circuit at n == N: re-spacing at an unchanged count is the
+    # tool's main job. Keep is still exact there, because Catmull-Rom and
+    # PCHIP pass through their knots.
     knots = catmull_rom_knots(source_points)
     table, total = arclength_table(source_points)
 

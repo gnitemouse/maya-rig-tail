@@ -1,56 +1,40 @@
 '''
-rig_tail_setup_ui.py
+# rig_tail_setup_ui.py
 author: Daisy Jane @gnitemouse
 
-UI for the Tail Setup phase, the optional skeleton-prep step
-that runs before the Tail Builder. Nothing here affects the build; it
-only re-orients the raw BN skeleton so tails move coherently.
+The Tail Setup window.
 
-Three batch operations, exposed as checkboxes:
-    Orient Joints (ORIENT_JOINTS): aim-orient each chain so its up-axis
-        stops twisting from joint to joint. The dropdown in the same row
-        picks where the up reference comes from (ORIENT_UP_MODE), which is
-        what decides the chain's roll: 'Cascade' seeds from the chain's own
-        first joint as it stands now, keeping the roll it already has (so a
-        mirror or a Roll Chain fix-up survives a re-run), 'Best-fit' takes
-        the roll from the chain's bend plane and overwrites it.
-        Disabled unless Orient Joints is ticked.
-    Mirror Orient (MIRROR_ORIENT): reflect matching 'L_'/'R_' pairs'
-        orientation so the two sides face as mirror images. The dropdown
-        in the same row picks the behavior (MIRROR_BEHAVIOR). Write each
-        of the mirrored side's axes '+' when it points the same way as the
-        mirror image of its partner's and '-' when it points the opposite
-        way; a rotation about an axis mirrors on '-' and a translation
-        along it on '+', so three of the six always mirror:
-            'Mirror' (default)  -aim -roll -up  all rotations, no translation
-            'Symmetric'         +aim +roll -up  up; aim and roll translate
-            'Parallel'          +aim -roll +up  roll; aim and up translate
-        Disabled unless Mirror Orient is ticked.
-    Mirror Joints (MIRROR_JOINTS): reflect matching 'L_'/'R_' pairs'
-        positions so the target side's joints sit at the exact mirror.
-        Also the only operation that CREATES a chain: a listed rig part
-        whose target-side joints do not exist yet is built from its source
-        side. The other two can only rewrite joints that already exist, so
-        they warn about a missing chain instead.
-Below those, its own section, is the interactive Roll Chain fix-up: list one
-or more chains in the Chain box (type them, or Select to read them from the
-selected joints), then the left/right arrows roll every one of them about
-its aim axis by the step angle - left subtracts, right adds - to turn
-wrong-facing chains onto the right plane. It applies immediately with no
-confirmation dialog. Dropdowns set the source side and the aim, up and
-mirror axes. Dry Run only logs the intended batch changes. Orientation
-steps keep positions; Mirror Joints and Roll move joints. Affected geometry
-is unbound for the build to rebind.
+For what each option does, see Tail Setup in rig_tail_documentation.md. The
+work is done by rig_tail_setup.
 
-Run Setup calls rig_tail_setup.setup_tails. Values live in
-rig_tail_constants and round-trip through the same JSON config as the
-Builder. The window is modeled on rig_tail_build_ui.RigTailUI and reuses its
-RIGPARTS editor. The Qt binding comes from rig_tail_qt.
+USING IT
 
-Classes and functions:
-    RigTailSetupUI: the Setup window
-    show_ui: build and show the window, closing any previous instance
-    get_maya_window: the Maya main window as a QWidget for parenting
+        import rig_tail_setup_ui
+        rig_tail_setup_ui.show_ui()
+
+HOW THE WINDOW WORKS
+
+    1. load_current_values fills the fields from rig_tail_constants, and
+       save_current_values writes them back. The values are saved in the
+       same config file as the Tail Builder's.
+    2. Run Setup saves the fields, then calls rig_tail_setup.setup_tails.
+       With no step ticked, it gives a warning and closes the window
+       without running, since a run would unbind the geometry for nothing.
+    3. Roll Chain is separate. It acts at once on the chains in its box, and
+       Run Setup and Dry Run don't affect it. One undo reverses a click.
+    4. The Mirror Behavior and up mode menus are off while the step they
+       belong to isn't ticked.
+
+THINGS TO WATCH FOR
+
+    The Tail Builder window edits the same settings. The functions that
+    keep the two in step are in rig_tail_build_ui, and its header says when
+    each one is called. The rig parts editor is shared with it too.
+
+Functions:
+    show_ui: open the window, closing the one that is open
+    get_maya_window: Maya's main window, for parenting
+    RigTailSetupUI: the window
 '''
 
 import os
@@ -60,19 +44,19 @@ import maya.cmds as cmds
 from rig_tail_qt import QtWidgets, QtCore, wrapInstance
 
 import rig_tail_constants as rt_constants
-import rig_tail_mirror as rt_mirror
+import rig_tail_maya as rt_maya
 import rig_tail_build_ui as rt_build_ui  # reuse RigPartsEditor
 
 
 class RigTailSetupUI(QtWidgets.QDialog):
-    '''Tail Setup window: orient / mirror the skeleton before build.'''
+    '''The Tail Setup window: orient and mirror the skeleton before the build.'''
 
     AXES = ['x', 'y', 'z']
     SIDES = ['R', 'L']
-    # Display labels for MIRROR_BEHAVIOR; stored lower-case in constants.
-    # Order matches rig_tail_mirror.BEHAVIORS, default first.
+    # Display labels for MIRROR_BEHAVIOR, stored lowercase in constants.
+    # The order matches rig_tail_mirror.BEHAVIORS, default first
     BEHAVIORS = ['Mirror', 'Symmetric', 'Parallel']
-    # Display labels for ORIENT_UP_MODE; stored lower-case in constants.
+    # Display labels for ORIENT_UP_MODE, stored lowercase in constants
     UP_MODES = ['Cascade', 'Best-fit']
 
     # Label column of the configuration summary's list settings, sized to
@@ -85,7 +69,7 @@ class RigTailSetupUI(QtWidgets.QDialog):
     # the arrows and the Select button all line up. The settings dropdowns
     # (behavior, source side, mirror/aim/up axis) are laid out flush right at
     # FIELD_W, which is what puts them in a single column despite sitting in
-    # rows with different labels.
+    # rows with labels of different lengths.
     FIELD_W = 150       # dropdown / spin box width
     FIELD_H = 28        # height of every dropdown, spin box, arrow, button
     ARROW_W = 28        # roll arrows (square at FIELD_H)
@@ -102,6 +86,9 @@ class RigTailSetupUI(QtWidgets.QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        # Found by this name from the Builder and from show_ui (see
+        # rig_tail_build_ui.settings_windows)
+        self.setObjectName(rt_build_ui.SETUP_NAME)
         self.setWindowTitle('Tail Setup')
         self.setMinimumWidth(500)
         self.setup_ui()
@@ -251,8 +238,8 @@ class RigTailSetupUI(QtWidgets.QDialog):
                     self.chk_mirror_joints, self.chk_dryrun):
             self.style_checkbox(chk)
             # The summary reads the boxes, so it has to be told when one
-            # moves. The dropdowns already refresh it on change; without
-            # this the box only caught up when one of THOSE was touched.
+            # changes. The dropdowns already refresh it on change; without
+            # this the summary only caught up when a dropdown changed
             chk.toggled.connect(self.update_display)
 
         # Up Mode sits in the Orient Joints row, and is disabled alongside
@@ -273,8 +260,7 @@ class RigTailSetupUI(QtWidgets.QDialog):
         self.chk_orient.toggled.connect(self._sync_up_mode_enabled)
 
         # Mirror Behavior sits in the Mirror Orient row: it only shapes a
-        # reflected orientation, so it is meaningless unless that box is
-        # ticked - and is disabled alongside it to say so.
+        # reflected orientation, so it is disabled unless that box is ticked
         self.cmb_behavior = self._combo(self.BEHAVIORS,
             'How the mirrored side is oriented.\n'
             'Each axis is written + when it points the SAME way as the '
@@ -319,7 +305,7 @@ class RigTailSetupUI(QtWidgets.QDialog):
         # The four toggles are one block, so they get their own tight layout
         # rather than the 8px that separates the sections of Setup Options.
         # Every row is FIELD_H tall (see style_checkbox), so one spacing
-        # value keeps the gaps even, even though two rows carry a dropdown.
+        # value keeps the gaps even, though two rows also have a dropdown.
         checks_layout = QtWidgets.QVBoxLayout()
         checks_layout.setSpacing(2)
         checks_layout.addLayout(orient_row)
@@ -349,8 +335,8 @@ class RigTailSetupUI(QtWidgets.QDialog):
         combos_layout.addLayout(self._labeled_row('Up Axis (plane normal):', self.cmb_up))
         options_layout.addLayout(combos_layout)
 
-        # Visualize joint local axes (Maya displayLocalAxis) to check the
-        # orient result. Acts immediately on toggle; not a saved setting.
+        # Show the joints' local axes (Maya displayLocalAxis) to check the
+        # orient result. It acts at once when ticked, and isn't saved
         options_layout.addSpacing(6)
         self.chk_show_axes = QtWidgets.QCheckBox('Show Joint Local Axes')
         self.chk_show_axes.setToolTip(
@@ -364,21 +350,17 @@ class RigTailSetupUI(QtWidgets.QDialog):
         options_group.setLayout(options_layout)
         main_layout.addWidget(options_group)
 
-        # Interactive roll fix-up, its own section below Setup Options: it is
-        # not a saved setting and Run Setup never touches it. Type one or more
-        # chains (or Select them from the viewport), set a step angle, and the
-        # left/right arrows roll every listed chain about its aim axis
-        # immediately, positions kept - left subtracts the step, right adds
-        # it. Use it after the batch orient/mirror to turn wrong-facing chains
-        # onto their plane.
+        # Roll Chain has its own section below Setup Options, because it is
+        # not a saved setting and Run Setup never touches it. The left arrow
+        # subtracts the step angle and the right one adds it.
         roll_group = self.create_group_box('Roll Chain (per-tail fix-up)')
         roll_layout = QtWidgets.QVBoxLayout()
         # Tight: the Chain and Roll rows read as one control, not two
         # sections.
         roll_layout.setSpacing(2)
         # The group-box style adds 'padding-top: 10px', which pads the top
-        # only, so the bottom margin carries that 10 to keep the space above
-        # the Chain row and below the Roll row equal.
+        # only, so the bottom margin adds that 10 too, to keep the space
+        # above the Chain row and below the Roll row equal.
         roll_layout.setContentsMargins(8, 4, 8, 14)
         # A textbox, not a dropdown: several tails can be rolled in one click
         # by listing them, which is what Select fills in from a multi-joint
@@ -408,8 +390,8 @@ class RigTailSetupUI(QtWidgets.QDialog):
         self.btn_roll_select.setFixedSize(60, self.FIELD_H)
         self.btn_roll_select.clicked.connect(self.select_roll_chain)
 
-        # Step angle: a whole-number degree amount the arrows add/subtract.
-        # No up/down spin arrows - the left/right buttons drive it instead.
+        # Step angle: the whole degrees the arrows add or subtract. No spin
+        # arrows, since the left and right buttons use it
         self.spn_roll = QtWidgets.QSpinBox()
         self.spn_roll.setRange(0, 360)
         self.spn_roll.setValue(90)
@@ -501,10 +483,9 @@ class RigTailSetupUI(QtWidgets.QDialog):
         '''
         Label on the left, widget flush right at its fixed width.
 
-        The stretch between them is what aligns every settings dropdown into
-        one column: the rows carry labels of different lengths, so anchoring
-        the widgets to the right edge lines them up where anchoring them
-        after the label would not.
+        The stretch between them puts every settings dropdown in one column:
+        the rows have labels of different lengths, so the widgets line up at
+        the right edge, where placing them after the label wouldn't.
         '''
         row = QtWidgets.QHBoxLayout()
         label = QtWidgets.QLabel(label_text)
@@ -530,8 +511,8 @@ class RigTailSetupUI(QtWidgets.QDialog):
         return group
 
     def style_button(self, button, style):
-        if style == 1:  # olive green (primary) - matches Build Rig in the
-                        # Build UI, and complements its burnt orange
+        if style == 1:  # olive green (primary), as Build Rig in the
+                        # Build UI, and goes with its burnt orange
             button.setStyleSheet('''
                 QPushButton {
                     background-color: #6B7A45; color: white; border: none;
@@ -549,7 +530,7 @@ class RigTailSetupUI(QtWidgets.QDialog):
                 QPushButton:hover { background-color: #ECBE0C; }
                 QPushButton:pressed { background-color: #A58509; }
             ''')
-        else:  # grey
+        else:  # gray
             button.setStyleSheet('''
                 QPushButton {
                     background-color: #3a3a3a; color: #cccccc;
@@ -565,8 +546,8 @@ class RigTailSetupUI(QtWidgets.QDialog):
             QCheckBox { spacing: 6px; }
             QCheckBox::indicator { width: 18px; height: 18px; }
         ''')
-        # Every checkbox row is FIELD_H tall, the same as the rows that
-        # carry a dropdown (Mirror Orient). A bare checkbox is shorter than
+        # Every checkbox row is FIELD_H tall, the same as the rows that also
+        # have a dropdown (Mirror Orient). A bare checkbox is shorter than
         # its combo, so without this the layout spacing lands on rows of
         # different heights and the gaps read as uneven.
         checkbox.setMinimumHeight(self.FIELD_H)
@@ -608,18 +589,25 @@ class RigTailSetupUI(QtWidgets.QDialog):
         rt_constants.ORIENT_AIM_AXIS = self.cmb_aim.currentText()
         rt_constants.ORIENT_UP_AXIS = self.cmb_up.currentText()
 
+    def commit_fields(self):
+        '''
+        Write every field into rig_tail_constants. The Builder's version
+        writes its Root Name too.
+        '''
+        self.save_current_values()
+
     def _sync_behavior_enabled(self, checked):
-        '''Grey the Mirror Behavior combo out unless Mirror Orient is on.'''
+        '''Turn the Mirror Behavior menu off unless Mirror Orient is on.'''
         self.cmb_behavior.setEnabled(bool(checked))
         self.update_display()
 
     def _sync_up_mode_enabled(self, checked):
-        '''Grey the Up Mode combo out unless Orient Joints is on.'''
+        '''Turn the Up Mode menu off unless Orient Joints is on.'''
         self.cmb_up_mode.setEnabled(bool(checked))
         self.update_display()
 
     def _roll_chains(self):
-        '''The rig parts typed into the Chain box, in order, de-duplicated.'''
+        '''The rig parts typed into the Chain box, in order, each once.'''
         names = []
         for name in self.txt_roll_chain.text().replace(';', ',').split(','):
             name = name.strip()
@@ -628,7 +616,10 @@ class RigTailSetupUI(QtWidgets.QDialog):
         return names
 
     def _mirror_pairs(self):
-        '''(pairs, unpaired-sided) preview using the selected source side.'''
+        '''
+        The mirror pairs and the sided parts without a partner, for the
+        summary, with the source side picked in the window.
+        '''
         prev = rt_constants.MIRROR_SOURCE_SIDE
         rt_constants.MIRROR_SOURCE_SIDE = self.cmb_source.currentText()
         try:
@@ -658,7 +649,7 @@ class RigTailSetupUI(QtWidgets.QDialog):
                     if p in set(rt_constants.RIGPARTS_EXCLUDE or [])]
 
         # Same list form as the Builder's summary, so a part reads the same
-        # in both windows. Labelled EXCLUDE, not RIGPARTS_EXCLUDE, to keep
+        # in both windows. Labeled EXCLUDE, not RIGPARTS_EXCLUDE, to keep
         # the value column near the left edge.
         lines = [
             self._summary_line('ROOT', f"'{rt_constants.ROOT}'"),
@@ -671,9 +662,9 @@ class RigTailSetupUI(QtWidgets.QDialog):
                 f'{len(parts)} active)'))
 
         # The four toggles as ticked boxes in two columns, so the whole set
-        # reads at a glance in two lines. Up Mode and Mirror Behavior only
-        # shape their own operation, so each rides on that box and
-        # disappears when it is off.
+        # fits in two lines. Up Mode and Mirror Behavior only shape their
+        # own operation, so each is shown after that box, and only when it
+        # is on.
         up_mode = (f' ({self.cmb_up_mode.currentText().lower()})'
                    if self.chk_orient.isChecked() else '')
         behavior = (f' ({self.cmb_behavior.currentText().lower()})'
@@ -684,8 +675,8 @@ class RigTailSetupUI(QtWidgets.QDialog):
         right = [self._tick(self.chk_mirror_orient.isChecked(),
                             f'Mirror Orient{behavior}'),
                  self._tick(self.chk_dryrun.isChecked(), 'Dry Run')]
-        # Second column starts past the longest first-column cell, which
-        # grows and shrinks with the '(cascade)' suffix.
+        # The second column starts past the longest first-column cell, which
+        # changes with the '(cascade)' suffix.
         col = max(len(cell) for cell in left) + 2
         lines.append('Setup:')
         lines += [f'  {cell:<{col}}{other}' for cell, other in zip(left, right)]
@@ -714,16 +705,20 @@ class RigTailSetupUI(QtWidgets.QDialog):
         dialog = rt_build_ui.RigPartsEditor(self, phase='Setup')
         if dialog.exec() == QtWidgets.QDialog.Accepted:
             self.update_display()
+            rt_build_ui.refresh_windows(self)
 
     def config_start_path(self):
-        '''Config path to preselect in file dialogs: the textbox path if
-        one is typed/displayed, otherwise the default CONFIG_FILE.'''
+        '''
+        The config path the file dialogs start at: the path in the textbox
+        if there is one, otherwise the default CONFIG_FILE.
+        '''
         return self.txt_config.text().strip() or rt_constants.CONFIG_FILE
 
     def load_config_path(self, filepath):
         '''Load the given config file and refresh the UI.'''
         if rt_constants.load_config(filepath):
             self.load_current_values()
+            rt_build_ui.reload_windows(self)
             QtWidgets.QMessageBox.information(
                 self, 'Success', f'Configuration loaded from:\n{filepath}')
         else:
@@ -751,7 +746,7 @@ class RigTailSetupUI(QtWidgets.QDialog):
 
     def save_config(self):
         '''Export configuration to a user-chosen JSON config file.'''
-        self.save_current_values()
+        rt_build_ui.commit_windows(self)
         filepath, _ = QtWidgets.QFileDialog.getSaveFileName(
             self, 'Save Config', self.config_start_path(),
             'JSON Files (*.json);;All Files (*)')
@@ -759,6 +754,7 @@ class RigTailSetupUI(QtWidgets.QDialog):
             return
         if rt_constants.save_config(filepath):
             self.update_display()
+            rt_build_ui.refresh_windows(self)
             QtWidgets.QMessageBox.information(
                 self, 'Success', f'Configuration saved to:\n{filepath}')
         else:
@@ -766,7 +762,7 @@ class RigTailSetupUI(QtWidgets.QDialog):
                 self, 'Error', f'Failed to save configuration to:\n{filepath}')
 
     def toggle_joint_axes(self, checked):
-        '''Show/hide the BN joints' local rotation axes in the viewport.'''
+        '''Show or hide the BN joints' local rotation axes in the viewport.'''
         import rig_tail_setup as rt_setup
         try:
             n = rt_setup.show_joint_orients(bool(checked))
@@ -780,11 +776,11 @@ class RigTailSetupUI(QtWidgets.QDialog):
                 'skeleton is in the scene.')
 
     def select_roll_chain(self):
-        '''Fill the Chain box from the current viewport selection.
+        '''
+        Fill the Chain box from the current viewport selection.
 
-        Every selected joint contributes its rig part, so selecting joints
-        across several tails lists them all - each tail once, however many of
-        its joints are selected.'''
+        Joints selected across several tails list each tail once.
+        '''
         import rig_tail_setup as rt_setup
         try:
             rignames = rt_setup.rignames_from_selection()
@@ -801,13 +797,11 @@ class RigTailSetupUI(QtWidgets.QDialog):
         '''
         Roll every listed chain by the step angle, immediately.
 
-        sign is +1 (right arrow, add) or -1 (left arrow, subtract). No
-        confirmation dialog - the roll just applies; feedback goes to the
-        Script Editor (rig_tail_setup.roll_chain logs it per chain). Non-modal
-        warnings cover an empty box, an unknown name or a zero step so a stray
-        click is harmless. One bad name does not stop the rest: each chain is
-        rolled on its own and failures are reported at the end, so a typo in a
-        list of four still rolls the other three.
+        sign is +1 (right arrow, add) or -1 (left arrow, subtract). There is
+        no confirmation dialog, and rig_tail_setup.roll_chain logs each chain
+        in the Script Editor. An empty box, an unknown name or a zero step
+        gives a warning. One bad name does not stop the others: failures are
+        reported at the end.
         '''
         import rig_tail_setup as rt_setup
 
@@ -825,22 +819,26 @@ class RigTailSetupUI(QtWidgets.QDialog):
         if not angle:
             return
 
-        # Persist the aim/up axes the roll uses, so it matches the dropdowns.
+        # Save the aim and up axes the roll uses, so it matches the dropdowns
         self.save_current_values()
         failed = []
-        for rigname in rignames:
-            try:
-                if not rt_setup.roll_chain(rigname, angle):
+        # Opened around the loop, so the click is one undo however many
+        # chains are listed. The scope roll_chain opens for each then does
+        # nothing
+        with rt_maya.build_performance_scope('rig_tail roll'):
+            for rigname in rignames:
+                try:
+                    if not rt_setup.roll_chain(rigname, angle):
+                        failed.append(rigname)
+                except Exception as e:
+                    cmds.warning(f'Roll failed on {rigname}: {e}')
                     failed.append(rigname)
-            except Exception as e:
-                cmds.warning(f'Roll failed on {rigname}: {e}')
-                failed.append(rigname)
         if failed:
             cmds.warning(f'Roll: no BN chain rolled for: {", ".join(failed)}. '
                          'Check RIGPARTS and that the skeleton is in the scene.')
 
     def run_setup(self):
-        '''Commit options and run the Setup phase on the skeleton.'''
+        '''Save the options and run Tail Setup on the skeleton.'''
         import rig_tail_setup as rt_setup
 
         if not rt_constants.RIGPARTS:
@@ -859,11 +857,8 @@ class RigTailSetupUI(QtWidgets.QDialog):
         if not (self.chk_orient.isChecked()
                 or self.chk_mirror_orient.isChecked()
                 or self.chk_mirror_joints.isChecked()):
-            # No batch operation selected: Setup has nothing to do. Close the
-            # window rather than run - a real run would unbind geometry and
-            # clear the rest pose up front (before the flag check in
-            # run_setup), which is purely destructive with no orient/mirror
-            # to justify it. (Roll Chain is a separate, immediate action.)
+            # No step is ticked, so close the window without running. A run
+            # would unbind geometry before run_setup checks the flags
             QtWidgets.QMessageBox.warning(self, 'Setup not run',
                 'None of Orient Joints, Mirror Orient or Mirror Joints was '
                 'selected, so Setup was not run. Re-open Setup and enable at '
@@ -873,23 +868,24 @@ class RigTailSetupUI(QtWidgets.QDialog):
             return
 
         try:
-            # ROOT is not needed here: the Setup phase detects BN chains by
-            # RIGPARTS naming, not by the rig root. Build sets ROOT.
+            # ROOT isn't needed here: Setup finds BN chains by their RIGPARTS
+            # names, not by the rig root. The build sets ROOT
             result = rt_setup.setup_tails(root=None, dry_run=dry)
         except Exception as e:
             QtWidgets.QMessageBox.critical(self, 'Error',
                 f'Setup failed:\n{str(e)}')
             return
 
-        # One line in the dialog, the full account in the Script Editor:
-        # every case below is already logged in detail by the Setup phase,
-        # so repeating it here only buries the counts that matter.
+        # One line in the dialog, and the details in the Script Editor:
+        # Setup has already logged every case below, so repeating it here
+        # would only bury the counts that matter
         counts = [
             (result.get('created'), 'chain(s) created'),
             (result.get('superseded'), 'chain(s) rebuilt from the source'),
             (result.get('marked'), f"joint(s) marked '{rt_setup.STRAY_SUFFIX}'"),
             (result.get('reparented'), 'chain(s) reparented'),
             (result.get('duplicates'), 'ambiguous, skipped'),
+            (result.get('locked'), 'locked, skipped'),
             (result.get('unresolved'), 'chain(s) not reconciled'),
             (result.get('missing_chains'), 'chain(s) missing'),
             (result.get('missing_geo'), 'without geometry'),
@@ -901,8 +897,8 @@ class RigTailSetupUI(QtWidgets.QDialog):
             if result.get('dry_run') else ''
         summary = (f"Oriented {result.get('oriented', 0)} joints, mirrored "
                    f"{result.get('mirrored', 0)}{detail}.{preview} ")
-        # A part Setup had to hold back is the one result that must not read
-        # as success: the counts alone look like an ordinary partial run.
+        # A part Setup had to hold back is the one result that mustn't look
+        # like success: the counts alone look like an ordinary partial run
         ambiguous = result.get('duplicates') or []
         unresolved = result.get('unresolved') or []
         notes = []
@@ -914,6 +910,12 @@ class RigTailSetupUI(QtWidgets.QDialog):
                 'These rig parts were left untouched because Setup could '
                 'not tell which chain they meant, or where the mirrored '
                 f"chain belongs: {', '.join(held)}.{where}")
+        locked = result.get('locked') or {}
+        if locked:
+            notes.append(
+                'These rig parts were not turned because a joint is locked: '
+                + ', '.join(f'{part} ({channel})'
+                            for part, channel in locked.items()) + '.')
         if notes:
             QtWidgets.QMessageBox.warning(self, 'Setup incomplete',
                 summary + '\n\n' + '\n\n'.join(notes)
@@ -929,12 +931,15 @@ class RigTailSetupUI(QtWidgets.QDialog):
             self.close()
 
     def closeEvent(self, event):
-        # Persist option state on close, like the Builder does
-        self.save_current_values()
+        # Save the options on close, as the Builder does, and only from a
+        # visible window (see RigTailUI.closeEvent)
+        if self.isVisible():
+            self.save_current_values()
         super().closeEvent(event)
 
 
 def get_maya_window():
+    '''Maya's main window, for parenting.'''
     ptr = omui.MQtUtil.mainWindow()
     return wrapInstance(int(ptr), QtWidgets.QWidget)
 
@@ -942,11 +947,11 @@ def get_maya_window():
 def show_ui():
     '''Show the Tail Setup window, closing any previous instance.'''
     global rig_tail_setup_window
-    try:
-        rig_tail_setup_window.close()
-        rig_tail_setup_window.deleteLater()
-    except Exception:
-        pass
+    # By object name, for the reason given in rig_tail_build_ui.show_ui
+    for old in rt_build_ui.settings_windows((rt_build_ui.SETUP_NAME,),
+                                            visible=False):
+        old.close()
+        old.deleteLater()
     parent = get_maya_window()
     rig_tail_setup_window = RigTailSetupUI(parent=parent)
     rig_tail_setup_window.show()

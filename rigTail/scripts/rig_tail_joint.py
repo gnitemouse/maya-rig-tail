@@ -1,24 +1,31 @@
 """
-rig_tail_joint.py
+# rig_tail_joint.py
 author: Daisy Jane @gnitemouse
 
-Joint traversal and joint-specific helpers for Rig Tail.
+Finds the joints of a chain, and labels them with their place along it.
 
-Walks read the scene and never write to it, except set_joint_attributes,
-which stamps the joint_pos label. Joints come back as full DAG paths: a
-scene may legitimately hold two chains with the same joint names (a
-replacement tail built alongside the one it replaces, an imported second
-skeleton), and a short name is only usable while it is unique. Paths also
-let a caller tell those two chains apart, which is the point of allowing
-both. A walk stops where the chain stops being this rig part's, so it
-never crosses a branch point into another part.
+USING IT
+
+        import rig_tail_joint as rt_joint
+        joints = rt_joint.get_joint_chain('BN_L_tail_00_jnt')
+
+THINGS TO WATCH FOR
+
+    The joints come back as full DAG paths. Two chains in a scene can have
+    the same joint names, as when a new tail is made beside the old one.
+
+    A chain ends at its '_ee_' joint, or where the next joint belongs to
+    another rig part. Joints that Tail Setup marked as stray are skipped.
+
+    joint_pos isn't a distance. It is the place on the FK curve where the
+    joint is, from 0 to 1. The variable FK controls use the same measure
+    (see rig_tail_fk).
 
 Functions:
-    get_joint_chain: Get joint chain from start to optional end
-    get_joint_hierarchy: Get joints in DAG order
-    get_joint_position_from_list: Get world positions from joint list
-    is_equal_joint: Compare two joints by transform
-    set_joint_attributes: Label joint positions with custom attribute
+    get_joint_chain: the joints of a chain, base to tip
+    get_joint_position_from_list: the world positions of some joints
+    is_equal_joint: whether two joints are in the same place and pose
+    set_joint_attributes: label each joint with its joint_pos
 """
 
 import maya.cmds as cmds
@@ -33,18 +40,18 @@ logger = logger_setup(__name__)
 
 def get_joint_chain(start, end=None):
     """
-    Get joint chain from start joint to optional end joint.
+    The joints of a chain, from a start joint to an optional end joint.
 
     Follows the first child at each level, stopping at an end joint or
     where the chain stops being this rig part's (see _same_rigpart).
 
-    Arguments:
+    Arguments
         start (str): Starting joint name or DAG path
-        end (str): Optional ending joint (name or path; stops when reached)
+        end (str): Optional last joint (name or path), where the walk stops
 
-    Return:
-        list: List of joint DAG paths in chain order, empty when start does
-        not resolve to exactly one node
+    Return
+        list: List of joint DAG paths in chain order, empty when start
+            doesn't match exactly one node
     """
     start = rt_maya.unique_path(start)
     if not start:
@@ -56,26 +63,19 @@ def get_joint_chain(start, end=None):
     while True:
         children = cmds.listRelatives(j, typ='joint', c=True,
                                       fullPath=True) or []
-        # A '_del' joint is one Setup could not attribute to any rig part.
-        # Marking works by taking the name out of the convention, so
-        # _same_rigpart reads it as a hand-named chain and would weld the
-        # discarded joint onto whatever it still hangs under, so a chain
-        # reads one joint too long and is aimed at a joint nothing owns.
+        # A '_del' joint belongs to no rig part. Its name can't be read, so
+        # _same_rigpart would take it for a hand-named joint of this chain.
         # Filtered rather than stopped at, so a real sibling is still found.
         children = [c for c in children if not rt_maya.is_marked_stray(c)]
         if not children:
             break
         j = children[0]
-        # The marker is the joint's OWN name: testing the path would make
+        # The marker is in the joint's own name: testing the path would make
         # every descendant of an '_ee_' joint read as an end joint too.
         if rt_maya.is_end_joint(j):
             return chain
-        # A branch point hands its children to whichever rig part names
-        # them, and children[0] is an arbitrary pick between them. Walking
-        # into one regardless is how 'BN_L_leg_jnt' - a pivot with a rear
-        # wing and a rear eye hanging off it - would report the wing's
-        # joints as part of the leg, and mirror a leg chain with a stray
-        # wing joint welded to its end.
+        # At a branch point children[0] can belong to another rig part, such
+        # as a wing under a leg joint. The chain ends there.
         if not _same_rigpart(chain[-1], j):
             return chain
         chain.append(j)
@@ -88,15 +88,15 @@ def _same_rigpart(parent, child):
     '''
     Whether a child joint belongs to the same rig part as its parent.
 
-    An unreadable name on either side answers True, so a hand-named or
-    half-named chain still walks end to end - only two joints that BOTH
-    parse, to different rig parts, part company.
+    A name that can't be read gives True, so a chain named by hand is still
+    walked to its end. Only two joints whose names both have a rig part,
+    and not the same one, are separated.
 
-    Arguments:
+    Arguments
         parent (str): the joint already in the chain
         child (str): the candidate next joint
 
-    Return:
+    Return
         bool: True to keep walking, False to end the chain at parent
     '''
     here = rt_naming.get_rigname(parent, rt_constants.JOINT)
@@ -104,44 +104,14 @@ def _same_rigpart(parent, child):
     return not (here and below and here != below)
 
 
-def get_joint_hierarchy(start_jnt, end_jnt=None):
-    """
-    Return joints in deterministic DAG order (parent before child).
-
-    Arguments:
-        start_jnt (str): Starting joint name or DAG path
-        end_jnt (str): Optional ending joint (name or path)
-
-    Return:
-        list: List of joint DAG paths in DAG order
-    """
-    start_jnt = rt_maya.unique_path(start_jnt)
-    if not start_jnt:
-        return []
-    end_jnt = rt_maya.unique_path(end_jnt) if end_jnt else None
-
-    dag = cmds.ls(start_jnt, dag=True, type='joint', long=True)
-    if not dag:
-        return []
-
-    joints = []
-    for j in dag:
-        if rt_maya.is_end_joint(j):
-            break
-        joints.append(j)
-        if end_jnt and j == end_jnt:
-            break
-    return joints
-
-
 def get_joint_position_from_list(joints):
     """
-    Get world positions from list of joints.
+    The world positions of a list of joints.
 
-    Arguments:
+    Arguments
         joints (list): List of joint names
 
-    Return:
+    Return
         list: List of [x, y, z] world positions
     """
     jnt_pos = []
@@ -152,14 +122,14 @@ def get_joint_position_from_list(joints):
 
 def is_equal_joint(joint1, joint2, tolerance=0.1):
     """
-    Check if two joints are equal in translation and rotation.
+    Whether two joints have the same world translation and rotation.
 
-    Arguments:
+    Arguments
         joint1 (str): First joint name
         joint2 (str): Second joint name
         tolerance (float): Maximum allowed difference
 
-    Return:
+    Return
         bool: True if joints are equal within tolerance
     """
     if not cmds.objExists(joint1):
@@ -190,22 +160,13 @@ def set_joint_attributes(joints):
     Label each joint with a locked 'joint_pos' attribute running 0 at the
     base to 1 at the tip.
 
-    The value is the joint's normalised Greville abscissa on the FK curve,
-    not a distance. The FK curve carries one CV per joint, so joint j's
-    Greville fraction is the parameter fraction that lands on joint j, and
-    the variable-FK controls are placed by feeding this same number to a
-    pointOnCurveInfo (rig_tail_fk.set_curveinfo_fk). Control and joints
-    therefore share one metric. The degree is clamped as
-    rig_tail_curve.create_curve clamps it, so a short chain cannot make the
-    two disagree.
+    The value is the joint's normalized Greville abscissa on the FK curve,
+    not a distance: the parameter fraction that lands on that joint. The
+    variable FK controls are placed with the same measure. The animator's
+    `position` attribute is in tail-length units, and a remapValue converts it.
+    See rig_tail_fk.set_curveinfo_fk.
 
-    Two consequences:
-    - joint_pos is a fraction of JOINT COUNT, not of tail length, which is
-      what makes falloff_rotation's num_joints setRange self-consistent.
-    - the animator-facing `position` dial stays in tail-length units; a
-      remapValue converts it into this space. See set_curveinfo_fk.
-
-    Arguments:
+    Arguments
         joints (list): List of joint names
     """
     logger.trace('Label joint positions')
@@ -219,7 +180,8 @@ def set_joint_attributes(joints):
 
         if cmds.attributeQuery('joint_pos', n=jnt, ex=1):
             cmds.setAttr(f"{jnt}.joint_pos", l=0)  # Unlock
-            cmds.addAttr(f"{jnt}.joint_pos", e=1, dv=v)
+            rt_maya.edit_attribute(f"{jnt}.joint_pos", dv=v)
+            cmds.setAttr(f"{jnt}.joint_pos", v)
             cmds.setAttr(f"{jnt}.joint_pos", cb=1, l=1)  # Channel box, lock
         else:
             cmds.addAttr(jnt, ln='joint_pos', nn='Joint Pos', at='float',

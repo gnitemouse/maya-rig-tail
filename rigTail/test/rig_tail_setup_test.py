@@ -1,80 +1,37 @@
 '''
-rig_tail_setup_test.py
+# rig_tail_setup_test.py
 author: Daisy Jane @gnitemouse
 
-Tests for the Setup phase (rig_tail_setup): the skeleton-prep step that
-orients, mirrors and rolls the BN skeleton before a build.
+Tests for Tail Setup (rig_tail_setup): orienting, mirroring and rolling the
+skeleton before a build.
 
-Two kinds of test:
+USING IT
 
-  MATH tests - deterministic, no scene needed. They exercise the geometry
-    helpers directly (reflect, roll, aim/mirror frame assembly, pairing).
-    This is where "is the mirror math correct?" is answered in isolation.
-        run_math()
+        import rig_tail_setup_test as rt_setup_test
+        rt_setup_test.run_math()               # changes nothing
+        rt_setup_test.check_skin('C_tail')     # changes nothing
+        rt_setup_test.run_scene()              # changes the skeleton
+        rt_setup_test.test_roll('C_tail', 90)  # one scene test
 
-  SCENE tests - run on the loaded skeleton and are MUTATING: they re-orient
-    / mirror / roll real joints through the same entry points the UI uses,
-    then verify the result. Like a real Setup run they detach the build's
-    offsetParentMatrix drivers, re-baseline (or unbind) geometry and clear
-    the rest pose, so RELOAD THE SCENE afterwards. Each scene test saves and
-    restores RIGPARTS and the Setup flags so your config is left untouched.
-        run_scene()
+    The math tests check the geometry functions by themselves.
 
-Designed for the sample scene squid_rig.0013.autorigger.ma (a full squid
-build). Its L/R pairs (fintail, sidetail, tail1..3) and center chains
-(C_tail, C_fintail) are the defaults below; pass your own names on another
-rig.
-
-Usage:
-    import rig_tail_setup_test as rt_setup_test
-    rt_setup_test.run_math()                 # safe: geometry-helper unit tests
-    rt_setup_test.check_mirror('fintail')    # mirror math + one real L/R pair
-    rt_setup_test.run_scene()                # MUTATING: every feature on the scene
-    rt_setup_test.run_all()                  # run_math() + guidance for run_scene()
-
-    # individual (scene tests mutate; reload after):
-    rt_setup_test.test_mirror_orient('fintail')
-    rt_setup_test.test_mirror_joints('fintail')
-    rt_setup_test.test_orient('C_tail')
-    rt_setup_test.test_roll('C_tail', 90)
-    rt_setup_test.test_rigname_from_selection('C_tail')
-
-    rt_setup_test.check_skin('C_tail')       # safe: what is bound, and drift
+    The scene tests orient, mirror and roll real joints in the way the
+    window does, then check the result. Open the scene again afterwards. They
+    put the settings back themselves. They use DEFAULT_CHAIN and
+    DEFAULT_PAIR_BASE, tails of the sample squid scene. Pass your own names
+    to use another rig.
 
 Functions:
-  Runners
-    run_math: every math test (safe), with a PASS/FAIL summary
-    run_scene: every scene test (MUTATING), with a PASS/FAIL summary
-    check_mirror: focused mirror check, math plus one real L/R pair
-        under every MIRROR_BEHAVIOR
-    run_all: run_math plus a pointer to the mutating scene tests
-  Math tests (safe, no scene)
-    test_reflect: _reflect negates only the plane-normal component
-    test_assign_rows: frame assembly is orthonormal and right-handed
-    test_roll_about: roll rotates about the aim by the given angle
-    test_aim_frames: orient frames aim down-chain and are twist-free
-    test_up_mode: cascade keeps the chain's roll, best-fit rebuilds it,
-        and both still remove twist (ORIENT_UP_MODE)
-    test_mirror_frames: every MIRROR_BEHAVIOR signs the reflected aim and
-        up its own way, and symmetric/parallel are a 180 deg roll apart
-    test_find_mirror_pairs: L/R pairing honours the source side
-    test_implied_mirror_pairs: a lone source side names its own target
-    test_mirror_index: a created joint carries the source's index, or its
-        absence, so the two sides differ only by the side token
-    test_swap_side: side-token swap picks the mirrored parent's name
-  Scene tests (MUTATING)
-    test_orient: ORIENT_JOINTS leaves valid frames aimed down the chain
-    test_end_joint: the '_ee_' joint keeps its position, stays down-chain
-    test_mirror_orient: MIRROR_ORIENT makes the sides mirror orientations,
-        for any MIRROR_BEHAVIOR
-    test_mirror_joints: MIRROR_JOINTS makes the sides mirror positions
-    test_roll: roll_chain keeps positions and aim, rotates up by the angle
-    test_skin_rebaseline: KEEP_WEIGHTS keeps a bound mesh and its weights
-        exactly where they were through a re-orient
-    test_rigname_from_selection: a selected joint resolves to its RIGPART
-  Reports (read-only)
-    check_skin: what is bound to a rig part, and its rest-pose drift
+    run_math: every math test, with a summary
+    run_scene: every scene test, with a summary
+    run_all: the math tests, and how to run the scene tests
+    check_mirror: the mirror math, and one real L/R pair in every behavior
+    check_skin: what is bound to a rig part, and how far it has moved
+    test_locked_joints: a chain with a locked joint is skipped whole. Opens
+        a new scene, so run_all and run_scene leave it out
+    test_*: one test each. The docstring says what it checks.
 '''
+import logging
 import math
 
 import maya.cmds as cmds
@@ -83,14 +40,15 @@ import rig_tail_constants as rt_constants
 import rig_tail_cleanup as rt_cleanup
 import rig_tail_mirror as rt_mirror
 import rig_tail_setup as rt_setup
+import rig_tail_test_fixture as rt_fixture
 
 
 # Defaults for the sample squid scene.
 DEFAULT_PAIR_BASE = 'fintail'      # -> L_fintail / R_fintail
 DEFAULT_CHAIN = 'C_tail'           # a long center chain (no pair)
 
-# Tolerances: setup bakes orientation into jointOrient via xform, so expect
-# float noise, not exact zeros.
+# Tolerances: Setup writes the orientation into jointOrient through xform,
+# so expect float noise, not exact zeros.
 ANG_TOL = 0.5      # degrees, orientation comparisons
 POS_TOL = 1e-3     # scene units, position comparisons
 
@@ -175,7 +133,7 @@ def _summary(title, results):
 
 def _max_twist(frames, points):
     '''
-    The largest RELATIVE twist between consecutive frames, in degrees.
+    The largest relative twist between neighboring frames, in degrees.
 
     Twist is the roll of the up axis about the segment the two joints share,
     so both ups are projected perpendicular to that segment first (the
@@ -195,7 +153,7 @@ def _max_twist(frames, points):
     return worst
 
 
-# MATH TESTS (safe, no scene) ==========================================
+# MATH TESTS (no scene, change nothing) ================================
 
 def test_reflect():
     '''_reflect negates only the plane-normal component.'''
@@ -232,7 +190,7 @@ def test_roll_about():
     aim = [1, 0, 0]
     up = [0, 0, 1]
     ok = True
-    # +90 about +X sends +Z to -Y; 180 to -Z; -90 to +Y (verified geometry).
+    # +90 about +X sends +Z to -Y; 180 to -Z; -90 to +Y.
     for deg, want in ((90, [0, -1, 0]), (180, [0, 0, -1]), (-90, [0, 1, 0])):
         got = rt_setup._roll_about(up, aim, deg)
         good = _ang(got, want) < ANG_TOL and abs(rt_setup._length(got) - 1) < 1e-4
@@ -274,12 +232,12 @@ def test_up_mode():
     aim_frames' up reference decides the roll: cascade keeps it, best-fit
     recomputes it.
 
-    The point of ORIENT_UP_MODE. A chain is oriented, then rolled 90 degrees
-    (standing in for a mirror or a Roll Chain fix-up) and given a per-joint
-    twist on top. Re-orienting must flatten that twist either way, but only
-    cascade - seeded from the chain's own first joint - may keep the 90.
-    best-fit derives the roll from the bend plane, so it must come back to
-    the unrolled orientation.
+    What ORIENT_UP_MODE is for. A chain is oriented, then rolled 90 degrees
+    (in place of a mirror or a Roll Chain fix) and given a twist on each
+    joint on top. Orienting again must remove that twist either way, but
+    only cascade, which starts from the chain's own first joint, may keep
+    the 90. best-fit takes the roll from the bend plane, so it must come
+    back to the orientation from before the roll.
     '''
     # A chain bending out of any world plane, so the roll is unambiguous.
     pts = [[0, 0, 0], [1, 0.2, 0.1], [2, 0.5, 0.35], [3, 0.9, 0.8]]
@@ -302,15 +260,15 @@ def test_up_mode():
                        all(_orthonormal(f) for f in frames))
         ok &= _verdict(f'aim_frames {name} right-handed',
                        all(_right_handed(f) for f in frames))
-        # Both modes exist to remove twist; that must not depend on the mode
-        # or on the roll the seed carries.
+        # Both modes are there to remove twist; that must not depend on the
+        # mode or on the roll of the first joint.
         twist = _max_twist(frames, pts)
         ok &= _verdict(f'aim_frames {name} removes twist', twist < ANG_TOL,
                        f'{before:.1f} -> {twist:.3f} deg')
 
     # The roll itself: cascade stays with the rolled chain, best-fit returns
-    # to the plane-derived orientation. Measured at the seed joint, where
-    # the chain's own non-planarity does not muddy the comparison.
+    # to the orientation from the bend plane. Measured at the first joint,
+    # where the chain not lying in one plane doesn't blur the comparison.
     kept = _ang(cascade[0][2], rolled[0][2])
     ok &= _verdict('aim_frames cascade keeps the roll', kept < ANG_TOL,
                    f'{kept:.2f} deg from the rolled up')
@@ -318,14 +276,14 @@ def test_up_mode():
     ok &= _verdict('aim_frames best-fit rebuilds the roll', lost > 45.0,
                    f'{lost:.2f} deg from the rolled up')
 
-    # A missing or degenerate seed must fall back to best-fit, not blow up.
+    # A missing or zero seed must fall back to best-fit, not raise.
     for tag, seed in (('None', None), ('zero', [0.0, 0.0, 0.0])):
         fallback = rt_setup.aim_frames(pts, 'x', 'z', seed)
         same = max(_ang(a[2], b[2]) for a, b in zip(fallback, bestfit))
         ok &= _verdict(f'aim_frames {tag} seed falls back to best-fit',
                        same < ANG_TOL)
 
-    # _up_mode validates and defaults.
+    # _up_mode checks the value and falls back to the default.
     ok &= _verdict("_up_mode('Best-Fit') normalizes",
                    rt_setup._up_mode('Best-Fit') == 'best-fit')
     ok &= _verdict("_up_mode('nonsense') defaults to cascade",
@@ -337,14 +295,14 @@ def test_mirror_frames():
     '''
     mirror_frames reflects a source orientation across the plane.
 
-    The defining property: reflecting the mirrored aim and up back across
-    the plane recovers the source's, negated on whichever axes the behavior
+    What makes it a mirror: reflecting the mirrored aim and up back across
+    the plane gives the source's, negated on whichever axes the behavior
     writes '-'. Every value leaves an orthonormal right-handed frame,
     'symmetric' and 'parallel' keep the aim running down the mirrored chain
     and are a 180-degree roll about it apart, and 'mirror' reverses the aim
     instead. rt_setup.mirror_frames holds the sign table all three come
-    from. This is the core "is the mirror correct?" check, in isolation
-    from the scene.
+    from. This is the main check that the mirror is right, apart from the
+    scene.
     '''
     keep = _AX['x']
     # A source frame aiming outward on +X, up +Z.
@@ -378,7 +336,7 @@ def test_mirror_frames():
         ok &= _verdict(f'mirror_frames {behavior} up '
                        f'{"negated" if up_sign < 0 else "reflected"}', up_ok,
                        f'target up={[round(v, 3) for v in tgt[2]]}')
-        # '+aim' points the mirrored aim to the OPPOSITE side, flipping its
+        # '+aim' points the mirrored aim to the opposite side, flipping its
         # X component. '-aim' runs back up its own chain instead, which
         # leaves it on the source's side.
         flipped = (tgt[0][0] * src_rows[0][0]) < 0
@@ -389,7 +347,7 @@ def test_mirror_frames():
 
     # 'symmetric' and 'parallel' differ by exactly 180 degrees about the
     # aim, the property that lets Roll Chain at 180 convert one into the
-    # other. No roll reaches 'mirror', which reverses the aim.
+    # other. No roll turns either into 'mirror', which reverses the aim.
     sym = rt_setup.mirror_frames([m], 'x', 'x', 'z', 'symmetric')[0]
     par = rt_setup.mirror_frames([m], 'x', 'x', 'z', 'parallel')[0]
     ok &= _verdict('mirror_frames behaviors are a 180 roll apart',
@@ -398,7 +356,7 @@ def test_mirror_frames():
     ok &= _verdict('mirror_frames behaviors share an aim',
                    _ang(sym[0], par[0]) < ANG_TOL)
 
-    # An unrecognized behavior must not silently mirror some third way.
+    # An unknown behavior must not mirror some third way without a word.
     # Both axes are compared: 'mirror' and 'symmetric' share an up, so an
     # up alone cannot tell which of them the fallback landed on.
     fallback = rt_mirror.BEHAVIOR_DEFAULT
@@ -411,7 +369,7 @@ def test_mirror_frames():
 
 
 def test_find_mirror_pairs():
-    '''find_mirror_pairs pairs L/R by prefix and honours the source side.'''
+    '''find_mirror_pairs pairs L/R by prefix and follows the source side.'''
     saved_parts = list(rt_constants.RIGPARTS)
     saved_side = rt_constants.MIRROR_SOURCE_SIDE
     try:
@@ -437,12 +395,12 @@ def test_find_mirror_pairs():
 
 
 def test_mirror_index():
-    '''A created joint carries the source's index, absence included.'''
+    '''A created joint has the source's index, or none when it has none.'''
     import rig_tail_naming as rt_naming
     ok = True
     # An unnumbered source stays unnumbered, so the two sides read as the
-    # same name but for the side token - and the counterpart lookup that
-    # places a created chain can find it.
+    # same name but for the side token, and the lookup that places a
+    # created chain can find its partner.
     ok &= _verdict('unnumbered source gives no index',
                    rt_setup._mirror_index('BN_L_leg_jnt', 0) == '')
     ok &= _verdict('and so names the mirror BN_R_leg_jnt',
@@ -459,8 +417,8 @@ def test_mirror_index():
                                   rt_setup._mirror_index(
                                       'BN_L_fintail_03_jnt', 7))
                    == 'BN_R_fintail_03_jnt')
-    # An '_ee_' in the chain BODY is a stray name, not an end joint:
-    # get_joint_chain stops at end joints, so one here would mint a second.
+    # An '_ee_' in the body of the chain is a stray name, not an end joint:
+    # get_joint_chain stops at end joints, so one here would make a second.
     ok &= _verdict("a stray '_ee_' falls back to its position",
                    rt_setup._mirror_index('BN_L_odd_ee_jnt', 4) == 4)
     return ok
@@ -476,7 +434,7 @@ def test_implied_mirror_pairs():
                                  'L_fintail', 'C_tail', 'L_nochain']
         rt_constants.RIGPARTS_EXCLUDE = []
         rt_constants.MIRROR_SOURCE_SIDE = 'L'
-        # The parts a run detected chains for; L_nochain deliberately has none.
+        # The parts a run found chains for; L_nochain has none, on purpose.
         detected = {'L_leg', 'L_rear_eye', 'L_fintail', 'R_fintail', 'C_tail'}
         implied = rt_setup._implied_mirror_pairs(detected)
 
@@ -485,17 +443,17 @@ def test_implied_mirror_pairs():
                        set(implied) == {('L_leg', 'R_leg'),
                                         ('L_rear_eye', 'R_rear_eye')},
                        f'{sorted(implied)}')
-        # L_fintail already has R_fintail listed: find_mirror_pairs' business.
+        # L_fintail already has R_fintail listed: find_mirror_pairs handles it.
         ok &= _verdict('a stated pair is not also implied',
                        all(s != 'L_fintail' for s, _ in implied))
-        # Nothing to mirror FROM, so naming a target would only add a name.
+        # Nothing to mirror from, so adding a target would only add a name.
         ok &= _verdict('a source with no chain implies nothing',
                        all(s != 'L_nochain' for s, _ in implied))
         ok &= _verdict('a centre part implies nothing',
                        all(s != 'C_tail' for s, _ in implied))
 
         # Source side R: the L parts are targets, and a target never implies
-        # a source - that would overwrite the side the artist authored.
+        # a source: that would overwrite the side the artist made.
         rt_constants.MIRROR_SOURCE_SIDE = 'R'
         rt_constants.RIGPARTS = ['L_leg', 'L_rear_eye']
         ok &= _verdict('target-side-only roster implies nothing',
@@ -513,7 +471,7 @@ def test_swap_side():
         ('BN_R_fintail_00_jnt', 'BN_L_fintail_00_jnt'),
         ('BN_L_fintail_00_jnt', 'BN_R_fintail_00_jnt'),
         ('BN_C_fintail_00_jnt', 'BN_C_fintail_00_jnt'),
-        # Multi-letter tokens starting with l/r must not be touched.
+        # Longer tokens that start with l or r must be left alone.
         ('BN_root_left_jnt', 'BN_root_left_jnt'),
     ]
     ok = True
@@ -532,8 +490,8 @@ _FLAGS = ('ORIENT_JOINTS', 'MIRROR_ORIENT', 'MIRROR_JOINTS', 'MIRROR_DRYRUN',
 def _run_setup_on(parts, orient=False, mir_orient=False, mir_joints=False,
                   behavior=None):
     '''
-    Run the real Setup pipeline (setup_tails) on just `parts`, then restore
-    RIGPARTS and the Setup flags. Mutates the skeleton like a real run.
+    Run Setup itself (setup_tails) on only `parts`, then put RIGPARTS and
+    the Setup settings back. Changes the skeleton as a real run does.
 
     behavior overrides MIRROR_BEHAVIOR for the run ('symmetric'/'parallel');
     None keeps the current setting.
@@ -559,8 +517,8 @@ def _run_setup_on(parts, orient=False, mir_orient=False, mir_joints=False,
 def _pair_joints(base):
     '''
     (source_rigname, target_rigname, source_joints, target_joints) for an
-    L/R base, or None when the pair or its BN joints are missing. Detects
-    BN joints for the pair first.
+    L/R base, or None when the pair or its BN joints are missing. Finds the
+    pair's BN joints first.
     '''
     saved_parts = list(rt_constants.RIGPARTS)
     saved_side = rt_constants.MIRROR_SOURCE_SIDE
@@ -584,7 +542,7 @@ def _pair_joints(base):
 
 
 def _chain_joints(rigname):
-    ''' BN joints for a single chain, or None. Detects first. '''
+    ''' BN joints for a single chain, or None. Finds them first. '''
     saved_parts = list(rt_constants.RIGPARTS)
     try:
         rt_constants.RIGPARTS = [rigname]
@@ -595,16 +553,17 @@ def _chain_joints(rigname):
         rt_constants.RIGPARTS = saved_parts
 
 
-# SCENE TESTS (mutating) ===============================================
+# SCENE TESTS (they change the scene) ===================================
 
 def test_orient(rigname=DEFAULT_CHAIN):
     '''
-    Orient one chain (ORIENT_JOINTS) and verify the result.
+    Orient one chain (ORIENT_JOINTS) and check the result.
 
-    Correct orient: every joint's frame is orthonormal and right-handed and
-    its aim axis points down the chain. Residual twist and planarity are
-    reported (a non-planar chain keeps some twist by nature - not a bug), so
-    the verdict rests on orthonormality and aim alignment, not twist.
+    A right orient: every joint's frame is orthonormal and right-handed and
+    its aim axis points down the chain. The twist left and how flat the
+    chain is are reported, but a chain that isn't in one plane keeps some
+    twist, which isn't a bug. So the verdict depends on the frames and the
+    aim, not the twist.
     '''
     joints = _chain_joints(rigname)
     if not joints or len(joints) < 2:
@@ -635,14 +594,99 @@ def test_orient(rigname=DEFAULT_CHAIN):
     return ok
 
 
+def test_locked_joints(force=False):
+    '''
+    A chain with a locked rotate or jointOrient is left as it was, by
+    Orient, Mirror and Roll, and the warning and the result name the joint.
+    The other chains go through, and so does the chain once it is unlocked.
+    Its mesh stays bound where Setup unbinds the others.
+
+    Opens a new scene with its own chains.
+    '''
+    rt_fixture.guard_unsaved(force)
+    lines = []
+
+    class Lines(logging.Handler):
+        def emit(self, record):
+            lines.append(record.getMessage())
+
+    def world(joints):
+        return [cmds.xform(j, q=True, ws=True, matrix=True) for j in joints]
+
+    def same(a, b):
+        return all(abs(x - y) < 1e-6 for m, n in zip(a, b) for x, y in zip(m, n))
+
+    handler = Lines()
+    rt_setup.logger.addHandler(handler)
+    saved_side = rt_constants.MIRROR_SOURCE_SIDE
+    ok = True
+    try:
+        with rt_fixture.isolated_constants():
+            # So that the locked chain is the one mirrored onto
+            rt_constants.MIRROR_SOURCE_SIDE = 'L'
+            rt_constants.BIND_GEOMETRY = True
+            rt_constants.KEEP_WEIGHTS = False
+            for channel in ('BN_R_tail_03_jnt.rotateY',
+                            'BN_R_tail_03_jnt.jointOrientZ',
+                            'BN_R_tail_00_jnt.rotateX', 'the end joint'):
+                parts = ('C_tail', 'L_tail', 'R_tail')
+                cmds.file(new=True, force=True)
+                cmds.group(em=True, n=rt_constants.GEOMETRY_GRP)
+                for p in parts:
+                    rt_fixture._make_chain(p, 8)
+                joints = {p: _chain_joints(p) for p in parts}
+                for p in parts:
+                    # Twisted along its length, so an orient turns the joints
+                    for j in joints[p]:
+                        cmds.setAttr(f'{j}.rotateX', 10)
+                    cmds.parent(cmds.polyCube(n=f'{p}_geo')[0],
+                                rt_constants.GEOMETRY_GRP)
+                    cmds.skinCluster(joints[p], f'{p}_geo', tsb=True, n=f'{p}_skin')
+                if channel == 'the end joint':
+                    tip = joints['R_tail'][-1]
+                    ee = rt_setup._find_end_joint(tip)
+                    channel = f"{ee.split('|')[-1]}.rotateZ"
+                cmds.setAttr(channel, lock=True)
+                before = {p: world(joints[p]) for p in parts}
+                for step, flags in (('orient', {'orient': True}),
+                                    ('mirror', {'mir_orient': True})):
+                    del lines[:]
+                    result = _run_setup_on(parts, **flags)
+                    ok &= _verdict(f'{step}, {channel}: the chain is untouched',
+                                   same(before['R_tail'], world(joints['R_tail'])))
+                    ok &= _verdict(f'{step}, {channel}: the result names it',
+                                   result.get('locked') == {'R_tail': channel},
+                                   str(result.get('locked')))
+                    ok &= _verdict(f'{step}, {channel}: a warning names it',
+                                   any(channel in line for line in lines), str(lines[-3:]))
+                    if step == 'orient':
+                        ok &= _verdict(f'orient, {channel}: the others are done', not any(
+                            same(before[p], world(joints[p])) for p in ('C_tail', 'L_tail')))
+                        bound = [p for p in parts if cmds.objExists(f'{p}_skin')]
+                        ok &= _verdict(f'orient, {channel}: only its mesh stays bound',
+                                       bound == ['R_tail'], str(bound))
+                ok &= _verdict(f'roll, {channel}: refused',
+                               rt_setup.roll_chain('R_tail', 45) == 0
+                               and same(before['R_tail'], world(joints['R_tail'])))
+                cmds.setAttr(channel, lock=False)
+                result = _run_setup_on(parts, orient=True)
+                ok &= _verdict(f'{channel}: oriented once unlocked',
+                               not result.get('locked')
+                               and not same(before['R_tail'], world(joints['R_tail'])))
+    finally:
+        rt_constants.MIRROR_SOURCE_SIDE = saved_side
+        rt_setup.logger.removeHandler(handler)
+    return ok
+
+
 def test_end_joint(rigname=DEFAULT_CHAIN):
     '''
-    Orient one chain and verify its end ('_ee_') joint.
+    Orient one chain and check its end ('_ee_') joint.
 
-    The end joint is a child excluded from the chain, so it is not re-placed
-    by the orient: it swings with its parent. Its world position must be
-    preserved, and it must end up on the FAR side of the last joint, down
-    the chain rather than back up it. A chain whose last bone runs along
+    The end joint is a child left out of the chain, so the orient doesn't
+    place it: it swings with its parent. Its world position must stay the
+    same, and it must end up on the far side of the last joint, down the
+    chain rather than back up it. A chain whose last bone runs along
     the negative aim axis is the case that can swing it to the wrong side.
     '''
     joints = _chain_joints(rigname)
@@ -677,7 +721,7 @@ def test_end_joint(rigname=DEFAULT_CHAIN):
                    f'angle to aim={align:.1f} deg (>90 means it flipped '
                    'back up the chain)')
 
-    # Sanity: the last joint itself did not move either.
+    # The last joint itself didn't move either.
     ok &= _verdict(f'end joint {rigname} parent position kept',
                    math.dist(last_before, last_after) < POS_TOL)
     return ok
@@ -685,17 +729,18 @@ def test_end_joint(rigname=DEFAULT_CHAIN):
 
 def test_mirror_orient(base=DEFAULT_PAIR_BASE, behavior=None):
     '''
-    Mirror one L/R pair's ORIENTATION (MIRROR_ORIENT) and verify symmetry.
+    Mirror one L/R pair's orientation (MIRROR_ORIENT) and check that the
+    sides match.
 
-    Invariant after the mirror: reflecting the target side's aim and up back
-    across the symmetry plane recovers the source side's, negated on
+    What has to hold after the mirror: reflecting the target side's aim and
+    up back across the symmetry plane gives the source side's, negated on
     whichever axes MIRROR_BEHAVIOR writes '-'. rt_setup.mirror_frames holds
-    that table, so this test follows the setting rather than assuming the
-    aim survives: under 'mirror' it is reversed by design. Also checks the
-    target stays a valid right-handed frame and its positions did not move.
+    that table, so this test follows the setting rather than expecting the
+    aim to stay: under 'mirror' it is reversed on purpose. Also checks that
+    the target is still a right-handed frame and its positions didn't move.
 
     Arguments
-        base (str): L/R pair base name, e.g. 'fintail'.
+        base (str): L/R pair base name, for example 'fintail'.
         behavior (str): 'mirror'/'symmetric'/'parallel'; None uses
             MIRROR_BEHAVIOR.
     '''
@@ -710,7 +755,7 @@ def test_mirror_orient(base=DEFAULT_PAIR_BASE, behavior=None):
 
     tgt_pos_before = [cmds.xform(j, q=True, ws=True, translation=True) for j in tgt]
     _run_setup_on([source, target], mir_orient=True, behavior=behavior)
-    # Read back what the run actually used, so the expected signs follow
+    # Read back what the run used, so the expected signs follow
     # MIRROR_BEHAVIOR even when the caller passed None.
     used = rt_setup._behavior(behavior)
     up_sign = 1.0 if used == 'parallel' else -1.0
@@ -747,11 +792,12 @@ def test_mirror_orient(base=DEFAULT_PAIR_BASE, behavior=None):
 
 def test_mirror_joints(base=DEFAULT_PAIR_BASE):
     '''
-    Mirror one L/R pair's POSITIONS (MIRROR_JOINTS) and verify symmetry.
+    Mirror one L/R pair's positions (MIRROR_JOINTS) and check that the
+    sides match.
 
-    Invariant after the mirror: reflecting each target joint's world
-    position across the symmetry plane recovers the source joint's position,
-    so the two sides are positional mirrors regardless of how they started.
+    What has to hold after the mirror: reflecting each target joint's world
+    position across the symmetry plane gives the source joint's position,
+    so the two sides mirror each other however they started.
     '''
     info = _pair_joints(base)
     if not info:
@@ -776,7 +822,7 @@ def test_mirror_joints(base=DEFAULT_PAIR_BASE):
 
 def test_roll(rigname=DEFAULT_CHAIN, angle=90.0):
     '''
-    Roll one chain (roll_chain) and verify, then roll back.
+    Roll one chain (roll_chain), check it, then roll it back.
 
     A roll must keep every joint's world position and aim axis fixed, and
     rotate the up axis by the roll angle about that aim. The test rolls by
@@ -823,7 +869,7 @@ def _mesh_points(geo):
 def _sample_weights(skincluster, geo, count=20):
     '''
     Painted weights for a spread of vertices: {vertex index: [weights]}.
-    A sample, not the whole mesh - enough to catch a rebind, cheap on a
+    A sample, not the whole mesh: enough to catch a rebind, and quick on a
     dense body mesh.
     '''
     total = cmds.polyEvaluate(geo, v=True)
@@ -836,17 +882,17 @@ def _sample_weights(skincluster, geo, count=20):
 
 def test_skin_rebaseline(rigname=DEFAULT_CHAIN):
     '''
-    KEEP_WEIGHTS: re-orienting a BOUND chain must not move the mesh or
-    touch its weights.
+    KEEP_WEIGHTS: orienting a bound chain again must not move the mesh or
+    change its weights.
 
-    The point of the re-baseline. Snapshots the deformed mesh and a sample
-    of its painted weights, runs a real orient over the bound skeleton, and
-    checks the mesh landed back on its modelled shape with the same
-    skinCluster and the same weights. Without the re-baseline the mesh is
-    dragged by however far the joints turned; with KEEP_WEIGHTS off the
-    cluster is deleted and the weights go with it.
+    What the rebaseline is for. Records the deformed mesh and a sample of
+    its painted weights, runs a real orient over the bound skeleton, and
+    checks the mesh is back on its modeled shape with the same skinCluster
+    and the same weights. Without the rebaseline the mesh is dragged by
+    however far the joints turned; with KEEP_WEIGHTS off the cluster is
+    deleted and the weights go with it.
 
-    Skips (returns None) when the part has no skinned geometry - bind the
+    Skips (returns None) when the part has no skinned geometry: bind the
     mesh first, or run this on a part that is bound.
     '''
     import rig_tail_maya as rt_maya
@@ -899,11 +945,11 @@ def test_skin_rebaseline(rigname=DEFAULT_CHAIN):
 
 def check_skin(rigname=DEFAULT_CHAIN):
     '''
-    Read-only report: what is bound to a rig part and how far its rest pose
-    has drifted. Run before test_skin_rebaseline to see the starting state,
-    or after a build to explain a mesh that sits in the wrong place.
+    Print what is bound to a rig part and how far its rest pose has moved.
+    Run it before test_skin_rebaseline to see the state it starts from, or
+    after a build to explain a mesh that sits in the wrong place.
 
-    Non-mutating - queries only.
+    Changes nothing: it only queries.
     '''
     import rig_tail_maya as rt_maya
     joints = rt_maya._chain_influence_joints(rigname) \
@@ -932,11 +978,12 @@ def check_skin(rigname=DEFAULT_CHAIN):
         total = len(cmds.skinCluster(skincluster, q=True, inf=True) or [])
         bound = [j for j in joints if j.split('|')[-1] in indices]
         missing = [j for j in joints if j.split('|')[-1] not in indices]
+        offset = rt_maya._rest_offset(skincluster)
         drift = 0.0
         for jnt in bound:
             index = indices[jnt.split('|')[-1]]
             pos, _ = rt_maya._rest_drift(
-                cmds.getAttr(f'{skincluster}.bindPreMatrix[{index}]'), jnt)
+                cmds.getAttr(f'{skincluster}.bindPreMatrix[{index}]'), jnt, offset)
             drift = max(drift, pos)
         print(f"  {leaf}: '{skincluster}', {total} influence(s), "
               f'{len(bound)}/{len(joints)} of this chain, '
@@ -953,11 +1000,11 @@ def check_skin(rigname=DEFAULT_CHAIN):
 
 def test_rigname_from_selection(rigname=DEFAULT_CHAIN):
     '''
-    rigname_from_selection resolves the RIGPART from a selected joint.
+    rigname_from_selection finds the rig part from a selected joint.
 
-    Read-only. Selects a mid-chain joint (and the end 'ee' joint) and checks
-    both resolve to the rig part, and that an empty selection resolves to
-    None. Restores the previous selection.
+    Changes only the selection, and puts it back. Selects a joint in the
+    middle of the chain, and the end 'ee' joint, and checks that both give
+    the rig part, and that an empty selection gives None.
     '''
     joints = _chain_joints(rigname)
     if not joints:
@@ -997,7 +1044,7 @@ def test_rigname_from_selection(rigname=DEFAULT_CHAIN):
 # RUNNERS ==============================================================
 
 def run_math():
-    '''Run every safe geometry-helper test and print a summary.'''
+    '''Run every geometry test, which changes nothing, and print a summary.'''
     tests = [test_reflect, test_assign_rows, test_roll_about,
              test_aim_frames, test_up_mode, test_mirror_frames,
              test_find_mirror_pairs, test_implied_mirror_pairs,
@@ -1014,11 +1061,12 @@ def run_math():
 
 def run_scene(base=DEFAULT_PAIR_BASE, chain=DEFAULT_CHAIN):
     '''
-    Run every MUTATING scene test on the loaded skeleton and print a summary.
+    Run every scene test on the loaded skeleton and print a summary.
 
-    Re-orients, mirrors and rolls real joints: like a real Setup run it
-    detaches offsetParentMatrix drivers, re-baselines (or unbinds) geometry
-    and clears the rest pose. RELOAD THE SCENE afterwards before building.
+    Orients, mirrors and rolls real joints: like a real Setup run it
+    disconnects offsetParentMatrix drivers, rebaselines (or unbinds)
+    geometry and clears the rest pose. Open the scene again afterwards,
+    before building.
     '''
     print('\n*** run_scene MUTATES the skeleton (re-baselines or unbinds '
           'geometry, detaches OPM). Reload the scene before building. ***')
@@ -1045,15 +1093,15 @@ def run_scene(base=DEFAULT_PAIR_BASE, chain=DEFAULT_CHAIN):
 
 def check_mirror(base=DEFAULT_PAIR_BASE):
     '''
-    Focused answer to "is mirroring correct?": the mirror MATH test plus one
-    real L/R pair on the loaded scene, its orientation under every
-    MIRROR_BEHAVIOR and its positions. Mutating (the scene part): reload
+    Check that mirroring is right: the mirror math test, plus one real L/R
+    pair in the loaded scene, its orientation in every MIRROR_BEHAVIOR and
+    its positions. The scene part changes the scene, so open it again
     afterwards.
     '''
     results = [('test_mirror_frames (math)', _safe(test_mirror_frames))]
-    # Every behavior on the real pair. Each run re-mirrors from the
-    # untouched source side, so running them back to back is safe and each
-    # verdict stands on its own.
+    # Every behavior on the real pair. Each run mirrors again from the
+    # source side, which none of them change, so they can run one after
+    # another and each verdict is independent of the others.
     for behavior in rt_mirror.BEHAVIORS:
         results.append((f'test_mirror_orient({base}, {behavior})',
                         _safe(lambda b=behavior: test_mirror_orient(base, b))))
@@ -1064,10 +1112,10 @@ def check_mirror(base=DEFAULT_PAIR_BASE):
 
 def run_all():
     '''
-    Run the safe math tests and point to the mutating scene tests.
+    Run the math tests, and say how to run the scene tests.
 
-    Scene tests are not run here because they mutate the skeleton; call
-    run_scene() (or check_mirror()) on the sample scene when ready.
+    The scene tests aren't run here because they change the skeleton; call
+    run_scene() or check_mirror() on the sample scene when you are ready.
     '''
     ok = run_math()
     print('Scene tests are MUTATING and not run by run_all(). On the sample '

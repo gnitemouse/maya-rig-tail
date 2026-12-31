@@ -2,65 +2,133 @@
 # rig_tail_control.py
 author: Daisy Jane @gnitemouse
 
-Control-curve creation for Rig Tail: the root/cog/base hierarchy, the
-sliding variable-FK controls, and the IK sets (ik, float, spline,
-up-vector), plus their colours, shapes and channel-box attributes.
+Makes the controls of a rig: their shapes, colors, groups and rest
+positions.
 
-Every control is a named curve under a same-named offset group, built
-through create_control so a rebuild finds and reuses the existing pair
-instead of stacking a new one. Colours are written on the SHAPE nodes
-(a rebuilt transform keeps its override otherwise), and
-PRESERVE_CTRL_SHAPES keeps a hand-edited shape across rebuilds per
-control type.
+This header is a guide to the module. It starts with making one control,
+describes the control sets, and ends with how to add to them and what to
+watch for. For what the sets are for, see Modes in
+rig_tail_documentation.md.
 
-The SplineIK set is fixed at 5 controls (bot, bot_sml, mid, top_sml,
-top) at fixed tail fractions no matter what NUM_CTRL_IK is;
-spline_control_index maps however many clusters were built back onto
-those 5. IK/Float counts follow NUM_CTRL_IK.
+USING IT
+
+    The build calls create_root_cog, create_basectrl, create_controls_fk and
+    create_controls_ik. To make a control of your own:
+
+        import rig_tail_control as rt_control
+        ctrl, grp = rt_control.create_control(
+            'L_tail_extra_ctrl', match_to='L_tail_mid_ctrl',
+            parent='L_tail_base_ctrl', size=2, color='yellow',
+            shape='circle')
+
+HOW A CONTROL IS MADE
+
+    create_control does this for every control:
+
+    1. It looks for the control and its group by name, and makes them if
+       they aren't there.
+    2. build_control_shapes puts new curves under the existing transform.
+       Children and connections stay. With preserve on, shapes that exist
+       are left alone. keeps_shapes says when it is on: for every control
+       with the KEEP_SHAPES setting, and otherwise for the types ticked in
+       PRESERVE_CTRL.
+    3. The group is matched to its target and the control is set to zero on
+       it.
+
+THE CONTROL SETS
+
+    Variable FK  NUM_CTRL_FK controls, spread evenly by length along the
+                 tail. With INDIV_FK there is also one for each joint.
+    IK           NUM_CTRL_IK controls, each under the one before it.
+    Float        NUM_CTRL_IK controls, all under the base control.
+    SplineIK     bot, bot_sml, mid, top_sml, top and mid_rot, at fixed
+                 places along the tail (SPLINE_MAIN_FRACS). NUM_CTRL_IK
+                 doesn't change them. spline_control_index says which of
+                 them moves a given cluster.
+    Up-vector    one before the base and one past the tip. They set the
+                 twist.
+
+    The IK rows are oriented by orient_control_aims: +Y points along the
+    row, and +Z rolls toward rig_tail_mirror.spline_up_vector.
+
+ADDING TO IT
+
+    A new control in a set: add it where the set is made, and in
+    get_controls_ik, which other modules use to find the sets. Add its name
+    to _control_names too, so that a rebuild finds it and keeps what is on
+    it (wanted_controls, built_controls). Then connect it in
+    rig_tail_connect, and add it to the manifest in rig_tail_meta so that
+    the animation tools can find it. A new type of control also needs its
+    shape and color in rig_tail_keep.LOOKS.
+
+THINGS TO WATCH FOR
+
+    Write colors on the shape nodes. A transform keeps its old color when
+    its shapes are replaced.
+
+    Write a mirrored frame as an absolute matrix, not as a relative turn. A
+    rebuild would turn a relative one back (mirror_control_frames).
+
+    A cluster handle has no rotation. Take only the position from it.
 
 Functions:
-    spline_control_index: map a cluster index onto the fixed spline set
-    create_root_cog: root and cog controls at the top of the hierarchy
-    create_basectrl: one per-tail base control, aimed down its chain
-    create_circle_control, create_sphere_control, create_cube_control,
-        create_control_shape, build_control_shapes: shape primitives
-    set_control_color: write an override colour on a control's shapes
-    create_control: one control + offset group, reused on rebuild
-    create_control_match_list: a control per entry of a match list
-    create_controls_fk: the variable-FK sliding control set
-    create_controls_ik / create_spline_controls_ik / _float / _spline /
-        create_spline_up_vectors: the IK-mode control sets
-    get_controls_ik: collect the IK sets back from the scene
-    get_control_hierarchy: controls under a control, in DAG order
-    add_fk_attributes_to_controls: position/falloff attrs on FK controls
-    set_attributes_visibility_fk / _ik: lock and hide unused channels
-    get_control_position: a control's position along the chain, as a
-        fraction of TAIL LENGTH from the base (the animator-facing dial;
-        see rig_tail_fk for how it converts into joint_pos units)
-    orient_control_aims / orient_aim_controls_nulls: aim controls at
-        each other via throwaway nulls
+    Names:
+        wanted_controls: the controls that the current settings make
+        built_controls: the controls of a part that are in the scene
+        keeps_shapes: whether existing controls keep their shapes
+    Sets:
+        create_root_cog: the root and cog controls
+        create_basectrl: the base control of a tail
+        create_controls_fk: the variable FK and individual FK controls
+        create_controls_ik: every IK set below
+        create_spline_controls_ik: the IK row
+        create_spline_controls_float: the Float row
+        create_spline_controls_spline: the SplineIK controls
+        create_spline_up_vectors: the up-vector pair
+        get_controls_ik: the IK sets, found in the scene
+        get_control_hierarchy: the controls under a control
+        spline_control_index: the SplineIK control that moves a cluster
+    One control:
+        create_control: a control and its group
+        create_control_match_list: a control for each object of a list
+        build_control_shapes: give a control its shape
+        create_control_shape: a curve of a given shape
+        create_circle_control: a circle
+        create_sphere_control: a sphere of three circles
+        create_cube_control: a cube
+        set_control_color: color the shapes of a control
+    Attributes and frames:
+        add_fk_attributes_to_controls: the attributes of variable FK controls
+        set_attributes_visibility_fk: lock and hide unused FK channels
+        set_attributes_visibility_ik: lock and hide unused IK channels
+        get_control_position: how far along the tail a control is
+        mirror_control_frames: turn FK controls into the mirrored frame
+        orient_control_aims: aim a row of controls along itself
+        orient_aim_controls_nulls: the temporary nulls that do it
 '''
+
+import re
 
 import maya.cmds as cmds
 from logger_config import logger_setup
 import rig_tail_constants as rt_constants
 import rig_tail_naming as rt_naming
+import rig_tail_layout as rt_layout
 import rig_tail_maya as rt_maya
 import rig_tail_math as rt_math
 import rig_tail_mirror as rt_mirror
 
 logger = logger_setup(__name__)
 
-# Number of SplineIK controls (bot, bot_sml, mid, top_sml, top).
-# Spline controls are positioned at fixed tail fractions:
-# 0, 1/4, 1/2, 3/4, 1 (mid_rot shares the mid position).
-# SplineIK controls stay the same in number and position
-# regardless of change in NUM_CTRL_IK.
-# spline_control_index maps each of the NUM_CTRL_IK clusters
-# back onto the SplineIK control
+# Number of SplineIK controls in the main row (bot, bot_sml, mid, top_sml,
+# top). They sit at fixed fractions of the tail, SPLINE_MAIN_FRACS, and
+# mid_rot shares mid's position. Their number and places don't change with
+# NUM_CTRL_IK; spline_control_index maps each of the NUM_CTRL_IK clusters
+# back onto a SplineIK control
 NUM_SPLINEIK = 5
-# Fixed position fractions of the 5 SplineIK controls:
-# bot, bot_sml, mid, top_sml, top. Used to place them independently of the cluster count.
+# The fractions of the tail where the main SplineIK controls sit: bot,
+# bot_sml, mid, top_sml, top. They place the controls whatever the cluster
+# count.
 SPLINE_MAIN_FRACS = [0.0, 0.25, 0.5, 0.75, 1.0]
 
 def spline_control_index(cluster_j, num_clusters):
@@ -79,7 +147,118 @@ def spline_control_index(cluster_j, num_clusters):
     return round(cluster_j * (NUM_SPLINEIK - 1) / (num_clusters - 1))
 
 
+# CONTROL NAMES ========================================================
+
+# Stands in for the number in a control's name, to make a pattern of it
+_ANY_NUMBER = 7777777
+
+def _control_names(rigname, varfk, indiv, ik):
+    '''
+    {control: (group, type)} of a rig part, a parent before its children.
+    The type is the control's key in PRESERVE_CTRL.
+
+    Arguments
+        rigname (str): Name of rig component
+        varfk (iterable): Numbers of the variable FK controls
+        indiv (iterable): Numbers of the individual FK controls
+        ik (iterable): Numbers of the IK and Float controls. The SplineIK
+            and up-vector controls are listed when there are any
+    '''
+    fstr = rt_naming.fstr
+    fk_typ, ik_typ = rt_constants.TYPE_FK, rt_constants.TYPE_IK
+    out = {fstr(rigname, rt_constants.BASECTRL):
+           (fstr(rigname, rt_constants.BASECTRL_GRP), 'base')}
+    for typ, numbers, kind in (('', varfk, 'varfk'), (fk_typ, indiv, 'fk')):
+        for n in numbers:
+            out[fstr(rigname, rt_constants.CONTROL, typ, n)] = (
+                fstr(rigname, rt_constants.CTRL_GRP, typ, n), kind)
+    rows = [(fstr(rigname, template, ik_typ, n), kind)
+            for template, kind in ((rt_constants.SPLINE_IK_CTRL, 'ik'),
+                                   (rt_constants.SPLINE_FLOAT_CTRL, 'float'))
+            for n in ik]
+    if rows:
+        rows += [(fstr(rigname, template, ik_typ), 'spline')
+                 for template in rt_constants.SPLINE_CONTROLS]
+    for ctrl, kind in rows:
+        # The group name that create_control makes when it is given none
+        out[ctrl] = (f'{ctrl}_{rt_constants.GRP}', kind)
+    if rows:
+        for tag in ('base', 'end'):
+            out[fstr(rigname, rt_constants.UPV_CTRL, TAG=tag)] = (
+                fstr(rigname, rt_constants.UPV_CTRLGRP, TAG=tag), 'upvec')
+    return out
+
+
+def wanted_controls(rigname, fk, ik):
+    '''
+    The controls that a build with the current settings makes for a rig
+    part, whether or not they exist yet.
+
+    Arguments
+        rigname (str): Name of rig component
+        fk (bool): FK is built
+        ik (bool): IK is built
+
+    Return
+        dict: {control: (group, type)}, the base control first. The type is
+            the control's key in PRESERVE_CTRL
+    '''
+    # The FK chain is a copy of the BN chain, and may not be there yet
+    joints = rt_constants.JOINTS_BN.get(rigname) or []
+    return _control_names(
+        rigname,
+        range(1, rt_constants.NUM_CTRL_FK + 1) if fk else (),
+        range(len(joints)) if fk and rt_constants.INDIV_FK else (),
+        range(1, rt_constants.NUM_CTRL_IK + 1) if ik else ())
+
+
+def built_controls(rigname):
+    '''
+    The controls of a rig part that are in the scene, whatever counts and
+    options they were built with. They are found by whole name, so an object
+    named after a control ('IK_tail_ik_01_ctrl_offset') isn't taken for one.
+
+    Arguments
+        rigname (str): Name of rig component
+
+    Return
+        dict: {control: (group, type)}, as wanted_controls gives it. The
+            group may be missing from the scene
+    '''
+    number = str(_ANY_NUMBER)
+    names = _control_names(rigname, [_ANY_NUMBER], [_ANY_NUMBER], [_ANY_NUMBER])
+    patterns = [(re.compile(re.escape(ctrl).replace(number, r'(\d+)')), group, kind)
+                for ctrl, (group, kind) in names.items()]
+    out = {}
+    for ctrl in cmds.ls(f'*{rigname}*', type='transform') or []:
+        for pattern, group, kind in patterns:
+            match = pattern.fullmatch(ctrl)
+            if match:
+                out[ctrl] = (group.replace(number, ''.join(match.groups())), kind)
+                break
+    return out
+
+
 # CREATE CONTROLS ======================================================
+
+def keeps_shapes(kind):
+    '''
+    Whether a build leaves the shapes of existing controls of one type as
+    they are: all of them with KEEP_SHAPES on, otherwise those ticked in
+    PRESERVE_CTRL.
+
+    A session that was open during an update can lack KEEP_SHAPES, since
+    the shelf buttons don't reload rig_tail_constants. It counts as on.
+
+    Arguments
+        kind (str): A key of PRESERVE_CTRL
+
+    Return
+        bool: True to keep them
+    '''
+    return bool(getattr(rt_constants, 'KEEP_SHAPES', True)
+                or rt_constants.PRESERVE_CTRL.get(kind, kind in ('root', 'cog')))
+
 
 def create_root_cog():
     '''
@@ -87,8 +266,8 @@ def create_root_cog():
 
     Root and cog sit above the rig parts and are usually built once for
     the whole character, so PRESERVE_CTRL defaults them to True: an
-    existing root or cog keeps its shapes. When either does not exist yet
-    it is built from the constants, since there is nothing to preserve.
+    existing root or cog keeps its shapes. When either doesn't exist yet,
+    it is built from the constants, since there is nothing to keep.
 
     Return
         root_grp (str): Root group
@@ -101,10 +280,10 @@ def create_root_cog():
     rt_maya.create_group(root_grp) # Create root group
     build_control_shapes(root_ctrl, rt_constants.ROOT_CTRL_SZ, nr=(0,1,0),
                          color='lightgreen', shape='circle',
-                         preserve=rt_constants.PRESERVE_CTRL.get('root', True))
+                         preserve=keeps_shapes('root'))
     build_control_shapes(cog_ctrl, rt_constants.COG_CTRL_SZ, nr=(0,1,0),
                          color='cyan', shape='circle',
-                         preserve=rt_constants.PRESERVE_CTRL.get('cog', True))
+                         preserve=keeps_shapes('cog'))
     return root_grp, root_ctrl, cog_ctrl
 
 def create_basectrl(rigname, aim_axis=None):
@@ -118,7 +297,7 @@ def create_basectrl(rigname, aim_axis=None):
     The aim axis is read from the joints' own orientation
     (get_local_orientation), not from where the chain sits in world
     space: a tail pointing sideways is oriented the same way as one
-    hanging straight down.
+    pointing straight down.
 
     Arguments
         rigname (str): Name of rig component
@@ -137,7 +316,7 @@ def create_basectrl(rigname, aim_axis=None):
                                             match_to=joints[0], parent=cog_ctrl,
                                             size=rt_constants.BASE_CTRL_SZ, nr=(0,-1,0),
                                             color='magenta', shape='circle',
-                                            preserve=rt_constants.PRESERVE_CTRL.get('base', False))
+                                            preserve=keeps_shapes('base'))
     rt_maya.opm(basectrl_grp)
     if not aim_axis:
         aim_axis = rt_math.get_local_orientation(joints)
@@ -147,13 +326,11 @@ def create_basectrl(rigname, aim_axis=None):
         # every IK control rolled off a made-up up-vector, so stop here
         # with the rig component named rather than build something wrong.
         #
-        # The usual cause is not a bad skeleton but a PREVIOUS build that
-        # aborted: build_matrix_offset_network zeroes every BN joint's
-        # local TRS and jointOrient before re-driving the pose through
-        # offsetParentMatrix, so a run that died in between leaves the
-        # whole chain stacked on one point. Rebuilding cannot recover it -
-        # the pose is gone from the scene - so say so instead of letting
-        # the next run fail somewhere less obvious.
+        # The usual cause is an earlier build that stopped partway.
+        # build_matrix_offset_network zeroes every BN joint before driving
+        # it through offsetParentMatrix, so a run that stopped in between
+        # leaves the chain stacked on one point. Rebuilding can't recover
+        # that, so say so here.
         raise ValueError(
             f"{rigname}: cannot orient base control, chain direction is "
             f"'{aim_axis}': every joint from '{joints[0]}' is at the same "
@@ -235,12 +412,12 @@ def set_control_color(control, color='neonblue'):
     '''
     Set control color using Maya's override system.
 
-    The override is written onto the control's SHAPE nodes -- the shape is
-    what the viewport draws, and shape colour survives a rebuild's shape
-    swap. Writing it only on the transform is fragile on re-runs: a
-    swapped-in shape that carries its own overrideEnabled masks the
-    transform's override, so the colour silently stops updating. Locked or
-    connected override plugs are skipped rather than erroring.
+    The override is written onto the control's shape nodes: the shape is
+    what the viewport draws, and a shape's color is kept when a rebuild
+    swaps the shapes. Written only on the transform, it breaks on a rerun:
+    a new shape with its own overrideEnabled hides the transform's
+    override, so the color stops updating without a warning. Locked or
+    connected override plugs are skipped rather than raising an error.
 
     Arguments
         control (str): Control name
@@ -290,10 +467,8 @@ def build_control_shapes(control, size=1, nr=(1,0,0), color='darkcyan',
     parented under the control is ever detached, so no child has to be
     found again by name afterwards.
 
-    preserve leaves existing shapes untouched - size, CV edits and colour
-    all survive. It is ignored when the control does not exist yet, since
-    there is nothing to preserve and the constants are the only source of
-    a shape.
+    preserve leaves existing shapes as they are, with their size, CV edits
+    and color. It is ignored when the control doesn't exist yet.
 
     Arguments
         control (str): Control name
@@ -323,8 +498,8 @@ def build_control_shapes(control, size=1, nr=(1,0,0), color='darkcyan',
                                color=color, shape=shape)
     rt_maya.swap_shapes(control, tmp)
     cmds.delete(tmp)
-    # The swapped-in shapes are named after the temporary transform, and
-    # colour lives on the transform so it does not travel with them
+    # The new shapes are named after the temporary transform, and the color
+    # is on that transform, so it doesn't come with them
     rt_naming.rename_shapes(control, typ='ctrl')
     set_control_color(control, color=color)
     return control
@@ -448,12 +623,9 @@ def create_controls_fk(rigname, joints, jnt_pos):
     rt_maya.parent_to(fkroot_grp, basectrl) # Move fkroot_grp under basectrl
     rt_maya.match_transform(fkroot_grp, basectrl)
 
-    # Spread the controls evenly by LENGTH along the chain, rounded to the
-    # nearest joint. Evenly spaced INDICES look equivalent and are not: the
-    # squid fintails taper 8:1 from first bone to last, so indices put the
-    # three controls at 44%, 66% and 85% of the tail instead of 25/50/75 -
-    # all of them past halfway, bunched at the tip. By length they land on
-    # joints 5, 15 and 30, i.e. 26/50/75%.
+    # Spread the controls evenly by length along the chain, rounded to the
+    # nearest joint. Evenly spaced indices would bunch them at the tip of a
+    # chain whose bones get shorter.
     fractions = list(rt_math.linspace(0, 1, rt_constants.NUM_CTRL_FK+2))
     lengths = rt_math.length_fractions(jnt_pos)
     positions = [joints[rt_math.nearest_index(lengths, f)]
@@ -469,11 +641,11 @@ def create_controls_fk(rigname, joints, jnt_pos):
                                                              size=rt_constants.VARFK_CTRL_SZ,
                                                              color='lightpink',
                                                              shape='cube',
-                                                             preserve=rt_constants.PRESERVE_CTRL.get('varfk', False))
-    # Stand them in the behavior-mirrored frame on the mirrored side of an
-    # L/R pair, so the same values pose both sides as mirror images. No-op
-    # for a center, unpaired or source-side part. The matching sign on the
-    # rotation the controls send out is rig_tail_fk.falloff_rotation's.
+                                                             preserve=keeps_shapes('varfk'))
+    # Give them the frame mirrored by behavior on the mirrored side of an
+    # L/R pair, so the same values pose both sides as mirror images. Does
+    # nothing for a center, unpaired or source-side part. The matching sign
+    # on the rotation the controls send out is rig_tail_fk.falloff_rotation's.
     mirror_control_frames(rigname, varfk_ctrl_grps, positions)
 
     for varfk_ctrl in varfk_ctrls:
@@ -492,11 +664,10 @@ def create_controls_fk(rigname, joints, jnt_pos):
                                                            size=rt_constants.FK_CTRL_SZ,
                                                            color='pink',
                                                            shape='circle',
-                                                           preserve=rt_constants.PRESERVE_CTRL.get('fk', False))
-        # Same frame treatment as the variable-FK controls above. Their
-        # groups are parent-constrained to the SDK stack in
-        # rig_tail_connect.connect_fk, which captures this frame as its
-        # offset - so the flip has to be on before that runs.
+                                                           preserve=keeps_shapes('fk'))
+        # Same frame treatment as the variable-FK controls above. This has
+        # to run before rig_tail_connect.connect_fk, which constrains the
+        # groups and takes this frame as its offset.
         mirror_control_frames(rigname, fk_ctrl_grps, joints)
         # Set FK control visibility (hide translate, scale)
         set_attributes_visibility_fk(fk_ctrls)
@@ -507,25 +678,24 @@ def create_controls_fk(rigname, joints, jnt_pos):
 
 def mirror_control_frames(rigname, groups, matches):
     '''
-    Re-stand control groups in the behavior-mirrored frame of the joints
-    they were matched to, on the mirrored side of an L/R pair.
+    Give control groups the frame, mirrored by behavior, of the joints they
+    were matched to, on the mirrored side of an L/R pair.
 
-    A no-op wherever control_signs answers None - a center part, an
+    Does nothing where control_signs returns None: a center part, an
     unpaired part, the source side, or a behavior with no right-handed
-    control frame - which is what leaves an unmirrored rig untouched.
+    control frame.
 
-    The frame is written ABSOLUTELY, off the joint's own world matrix,
-    rather than applied as a relative roll: a rebuild then lands on the
-    same frame instead of flipping the flip, and a nested control stack
-    cannot compound its parents' flips into its own.
+    The frame is written as an absolute value, from the joint's own world
+    matrix. A rebuild would flip a relative roll back, and a nested control
+    would add its parents' flips to its own.
 
     A constraint already driving a group is deleted first, since it would
-    both block this write and then hold the group in the unmirrored frame;
-    rig_tail_connect.connect_fk rebuilds it with maintain-offset on.
+    block this write. rig_tail_connect.connect_fk rebuilds it with
+    maintain-offset on.
 
     Arguments
         rigname (str): Name of rig component
-        groups (list): Control groups to re-stand
+        groups (list): Control groups to give the frame
         matches (list): The joint each group was matched to, in step
 
     Return
@@ -632,7 +802,7 @@ def create_spline_controls_ik(rigname, cluster_handles, orient_world, scale=1):
                                                  size=rt_constants.IK_CTRL_SZ*scale,
                                                  color='neonyellow',
                                                  shape='cube',
-                                                 preserve=rt_constants.PRESERVE_CTRL.get('ik', False))
+                                                 preserve=keeps_shapes('ik'))
     orient_control_aims(groups, orient_world,
                         flip_aim=rt_mirror.flip_control_aim(rigname))
     return controls, groups
@@ -662,7 +832,7 @@ def create_spline_controls_float(rigname, cluster_handles, orient_world, scale=1
                                                  size=rt_constants.IK_CTRL_SZ*scale,
                                                  color='cyan',
                                                  shape='cube',
-                                                 preserve=rt_constants.PRESERVE_CTRL.get('float', False))
+                                                 preserve=keeps_shapes('float'))
     orient_control_aims(groups, orient_world,
                         flip_aim=rt_mirror.flip_control_aim(rigname))
     return controls, groups
@@ -670,22 +840,18 @@ def create_spline_controls_float(rigname, cluster_handles, orient_world, scale=1
 def create_spline_controls_spline(rigname, cluster_handles, orient_world,
                                   scale=1, joints=None):
     '''
-    Build the fixed six SplineIK controls: five main plus a rotation
-    offset mid (SPLINE_CONTROLS = [bot, bot_sml, mid, top_sml, top,
-    mid_rot]).
+    Build the SplineIK controls: the main row plus a rotation offset mid
+    (SPLINE_CONTROLS = [bot, bot_sml, mid, top_sml, top, mid_rot]).
 
-    The set is fixed regardless of NUM_CTRL_IK, each main control placed
-    at a fixed fraction of the tail: bot=0, bot_sml=0.25, mid=0.5,
-    top_sml=0.75, top=1.0. mid_rot shares mid's position and orientation
-    both; SPLINE_CONTROLS lists it last for its own shape and colour,
-    which is a creation order and not a place in the row.
+    The set doesn't depend on NUM_CTRL_IK. Each main control has a fixed
+    fraction of the tail (SPLINE_MAIN_FRACS). mid_rot has mid's position and
+    orientation. SPLINE_CONTROLS lists it last for its shape and color, not
+    for a place in the row.
 
-    Fractions resolve to the nearest JOINT, since joints are far denser
-    than clusters and a fraction resolved against clusters shifts onto a
-    different one when NUM_CTRL_IK changes. The nearest cluster handle is
-    the fallback when no joints are supplied. This keeps placement in step
-    with the influence mapping (spline_control_index): control k drives
-    the clusters nearest fraction k/4, which is where control k sits.
+    Each fraction goes to the nearest joint. Against clusters, a fraction
+    would move to a different one when NUM_CTRL_IK changes. The nearest
+    cluster handle is the fallback when no joints are supplied. This matches
+    spline_control_index: a control moves the clusters nearest to it.
 
     Hierarchy: bot_sml under bot, top_sml under top, top under mid_rot.
 
@@ -713,7 +879,7 @@ def create_spline_controls_spline(rigname, cluster_handles, orient_world,
             return joints[round(frac * (len(joints) - 1))]
         return cluster_handles[round(frac * (num_clusters - 1))]
 
-    preserve = rt_constants.PRESERVE_CTRL.get('spline', False)
+    preserve = keeps_shapes('spline')
     controls = list()
     groups = list()
     # Create spline controls at fixed tail fractions
@@ -735,16 +901,14 @@ def create_spline_controls_spline(rigname, cluster_handles, orient_world,
                                             preserve=preserve)
         controls.append(control)
         groups.append(group)
-    # The five main controls only. orient_aim_controls_nulls aims each
-    # entry at the NEXT in the list, so the list it gets has to BE the row -
-    # and SPLINE_CONTROLS is not one past the fifth, since it ends on
-    # mid_rot at 0.5 of the tail. All six would aim top back down at
-    # mid_rot, and mid_rot, as the last entry, away from top above it.
+    # The main row only. orient_aim_controls_nulls aims each entry at the
+    # next in the list, and SPLINE_CONTROLS ends on mid_rot, which is in the
+    # middle of the tail. With it, top would aim back down at mid_rot.
     main = len(SPLINE_MAIN_FRACS)
     orient_control_aims(groups[:main], orient_world,
                         flip_aim=rt_mirror.flip_control_aim(rigname))
-    # mid_rot shares mid's position by construction, so it has no row of
-    # its own to aim along and takes mid's frame outright
+    # mid_rot is built at mid's position, so it has no row of its own to
+    # aim along, and takes mid's frame as it is
     cmds.matchTransform(groups[5], groups[2], pos=1, rot=1, scl=0, piv=0)
 
     rt_maya.parent_to(groups[1], controls[0]) # Parent bot_sml to bot
@@ -757,25 +921,22 @@ def create_spline_up_vectors(rigname, cluster_handles, scale=1):
     '''
     Build up-vector controls for twist on first and last controls.
 
-    The two BRACKET the chain: base sits before the first joint, end past
-    the last, so the tail runs between them.
+    The two sit at either end of the chain: base before the first joint,
+    end past the last, so the tail runs between them.
 
-    Position comes from the cluster handle, which is where the CV is;
-    orientation from orient_control_aims, the same frame the other IK rows
-    get and the one setup_switch_upvec then constrains these to. A cluster
-    handle carries no rotation, so matching it for both leaves these
-    world-aligned - and the bracket offset along the row then only brackets
-    a tail that happens to run along world Y.
+    Position comes from the cluster handle, and orientation from
+    orient_control_aims, as for the other IK rows. A cluster handle has no
+    rotation, so matching it for both would leave these world-aligned.
 
     Reorienting them is safe because rig_tail_connect constrains the
-    CLUSTER with maintainOffset: the handle keeps the world-aligned rest
-    that build_advanced_twist's up vectors were measured in, so the twist
-    at rest is unchanged and only the animator's frame moves.
+    cluster with maintainOffset. The handle keeps the rest orientation that
+    build_advanced_twist's up vectors were measured in, so the twist at rest
+    is unchanged.
 
-    The offset is baked into the CVs, so it is applied only to shapes
-    built by this call. Preserved shapes already carry it from the build
-    that created them, and moving their CVs again would push the controls
-    further out on every rebuild.
+    The offset is written into the CVs, so it is applied only to shapes
+    built by this call. Kept shapes already have it from the build that
+    made them, and moving their CVs again would push the controls further
+    out on every rebuild.
 
     Arguments
         rigname (str): Name of rig component
@@ -787,11 +948,14 @@ def create_spline_up_vectors(rigname, cluster_handles, scale=1):
         groups_upv (list): [upvec_base_grp, upvec_end_grp]
     '''
     basectrl = rt_naming.fstr(rigname, rt_constants.BASECTRL)
-    preserve = rt_constants.PRESERVE_CTRL.get('upvec', False)
+    preserve = keeps_shapes('upvec')
     upvec_bsectrl = rt_naming.fstr(rigname, rt_constants.UPV_CTRL, TAG='base')
     upvec_endctrl = rt_naming.fstr(rigname, rt_constants.UPV_CTRL, TAG='end')
     upvec_bsegrp = rt_naming.fstr(rigname, rt_constants.UPV_CTRLGRP, TAG='base')
     upvec_endgrp = rt_naming.fstr(rigname, rt_constants.UPV_CTRLGRP, TAG='end')
+    # The controls whose shapes this call builds
+    shaped = [ctrl for ctrl in (upvec_bsectrl, upvec_endctrl)
+              if not (preserve and cmds.objExists(ctrl))]
 
     upvec_bsectrl, upvec_bsegrp = create_control(upvec_bsectrl,
                                                  group=upvec_bsegrp,
@@ -816,24 +980,18 @@ def create_spline_up_vectors(rigname, cluster_handles, scale=1):
     orient_control_aims([upvec_bsegrp, upvec_endgrp], basectrl,
                         flip_aim=flip_aim)
 
-    if not preserve:
-        # Full paths: short shape names are ambiguous when the scene
-        # contains duplicate node names
-        upvec_bsectrl_shapes = cmds.listRelatives(upvec_bsectrl, s=True, f=True) or []
-        upvec_endctrl_shapes = cmds.listRelatives(upvec_endctrl, s=True, f=True) or []
-        # Bracketing is an offset ALONG the row, which is local Y once
-        # orient_control_aims has run. orient_aim_controls_nulls negates
-        # the aim on a mirrored side, so +Y runs back UP the row there;
-        # carrying the same factor keeps both controls pointing away from
-        # the tail on both sides rather than folding into it on one.
-        aim_sign = -1 if flip_aim else 1
-        for shape in upvec_bsectrl_shapes:
-            tr = (rt_constants.SPLINE_BOT_SZ + 0.5) * scale
-            cmds.move(0, -aim_sign*tr, 0, f'{shape}.cv[*]',
-                      r=True, objectSpace=True)
-        for shape in upvec_endctrl_shapes:
-            tr = (rt_constants.SPLINE_TOP_SZ + 0.5) * scale
-            cmds.move(0, aim_sign*tr, 0, f'{shape}.cv[*]',
+    # The offset to each end is along the row, which is local Y once
+    # orient_control_aims has run. On a mirrored side +Y runs back up the
+    # row, so the offset takes the same factor to keep both shapes outside
+    # the tail.
+    aim_sign = -1 if flip_aim else 1
+    offsets = {upvec_bsectrl: -aim_sign * (rt_constants.SPLINE_BOT_SZ + 0.5) * scale,
+               upvec_endctrl: aim_sign * (rt_constants.SPLINE_TOP_SZ + 0.5) * scale}
+    for ctrl in shaped:
+        # Full paths: short shape names are ambiguous when the scene has
+        # two nodes with one name
+        for shape in cmds.listRelatives(ctrl, s=True, f=True) or []:
+            cmds.move(0, offsets[ctrl], 0, f'{shape}.cv[*]',
                       r=True, objectSpace=True)
     return [upvec_bsectrl, upvec_endctrl], [upvec_bsegrp, upvec_endgrp]
 
@@ -928,7 +1086,7 @@ def get_control_hierarchy(control, end_control=None):
 
 def add_fk_attributes_to_controls(controls, joints):
     '''
-    Add the sliding dials to the variable-FK controls, after the FK joint
+    Add the sliding attributes to the variable-FK controls, after the FK joint
     chain's controls exist.
 
     Attributes added:
@@ -946,27 +1104,32 @@ def add_fk_attributes_to_controls(controls, joints):
         # Attribute: Original Position
         ctrlpos = get_control_position(ctrl, joints)
         if cmds.attributeQuery('orig_position', n=ctrl, ex=1):
-            cmds.addAttr(f'{ctrl}.orig_position', e=1, nn='Orig Position',
-                         at='float', min=0, max=10, dv=ctrlpos*10)
+            rt_maya.edit_attribute(f'{ctrl}.orig_position', nn='Orig Position',
+                                   at='float', min=0, max=10, dv=ctrlpos*10)
         else:
             cmds.addAttr(ctrl, ln='orig_position', nn='Orig Position',
                          at='float', min=0, max=10, dv=ctrlpos*10)
+        # A kept control may have had another place, with another count
+        cmds.setAttr(f'{ctrl}.orig_position', l=False)
+        cmds.setAttr(f'{ctrl}.orig_position', ctrlpos*10)
         cmds.setAttr(f'{ctrl}.orig_position', cb=True, l=True)
 
         # Attribute: Position
         ctrlpos = get_control_position(ctrl, joints)
         if cmds.attributeQuery('position', n=ctrl, ex=1):
-            cmds.addAttr(f'{ctrl}.position', e=1, nn='Position',
-                         at='float', min=0, max=10, dv=ctrlpos*10)
+            rt_maya.edit_attribute(f'{ctrl}.position', nn='Position',
+                                   at='float', min=0, max=10, dv=ctrlpos*10)
         else:
             cmds.addAttr(ctrl, ln='position', nn='Position',
                          at='float', min=0, max=10, dv=ctrlpos*10)
         cmds.setAttr(f'{ctrl}.position', k=True, l=False)
+        if cmds.getAttr(f'{ctrl}.position', settable=True):
+            cmds.setAttr(f'{ctrl}.position', ctrlpos*10)
 
         # Attribute: Falloff
         if cmds.attributeQuery('falloff', n=ctrl, ex=1):
-            cmds.addAttr(f'{ctrl}.falloff', e=1, nn='Falloff',
-                         at='float', min=0.1, max=10, dv=2)
+            rt_maya.edit_attribute(f'{ctrl}.falloff', nn='Falloff',
+                                   at='float', min=0.1, max=10, dv=2)
         else:
             cmds.addAttr(ctrl, ln='falloff', nn='Falloff',
                          at='float', min=0.1, max=10, dv=2)
@@ -980,14 +1143,16 @@ def add_fk_attributes_to_controls(controls, joints):
             cmds.addAttr(ctrl, ln='num_joints', nn='Num Joints',
                          at='float', min=0, max=len(joints)-1)
         cmds.setAttr(f'{ctrl}.num_joints', cb=True, l=False)
+        for attr in ('orig_position', 'position', 'falloff', 'num_joints'):
+            rt_layout.declare(ctrl, attr)
 
         logger.trace(f"Added attributes to FK control '{ctrl}'")
 
 def set_attributes_visibility_fk(fk_controls):
     '''
     Leave FK controls keyable on rotate and visibility only, hiding
-    translate and scale: the variable-FK controls transmit rotation, and
-    their position along the chain comes from the position dial.
+    translate and scale: the variable-FK controls pass on rotation, and
+    their position along the chain comes from the position attribute.
 
     Arguments
         controls (list): List of FK control names
@@ -1005,8 +1170,8 @@ def set_attributes_visibility_fk(fk_controls):
         # Show rotate
         for axis in 'XYZ':
             cmds.setAttr(f'{ctrl}.rotate{axis}', k=1, cb=0, l=0)
-        # Show visibility
-        rt_maya.set_visibility(ctrl, 1, k=0, cb=1, l=0) # Unlock and show cb
+        # Show visibility, unless a kept control's is locked or driven
+        rt_maya.set_visibility(ctrl, 1, k=0, cb=1, l=0, keep_locked=True)
 
 def set_attributes_visibility_ik(ik_controls):
     '''
@@ -1038,26 +1203,25 @@ def set_attributes_visibility_ik(ik_controls):
                 rk, rcb, rl = 1, 0, 0
             for axis in 'XYZ':
                 cmds.setAttr(f'{ctrl}.rotate{axis}', k=rk, cb=rcb, l=rl)
-            # Show visibility
-            rt_maya.set_visibility(ctrl, 1, k=0, cb=1, l=0) # Unlock and show cb
+            # Show visibility, unless a kept control's is locked or driven
+            rt_maya.set_visibility(ctrl, 1, k=0, cb=1, l=0, keep_locked=True)
 
 
 # CONTROL UTILITY ======================================================
 
 def get_control_position(control, joints):
     '''
-    Get control position along the chain, measured from the BASE (0 to 1).
+    A control's position along the chain, from the base (0) to the tip (1).
 
-    This is the animator-facing number: it feeds the `position` attribute
-    (x10, so 0-10), and it is a fraction of TAIL LENGTH, so position 5 is
-    genuinely halfway down the tail whatever the bones do. It is NOT the
-    same metric as joint_pos, which is a Greville (parameter) fraction - a
-    remapValue converts between them, see rig_tail_fk.set_curveinfo_fk.
+    This feeds the position attribute, times 10, so 0 to 10. It is a
+    fraction of the tail's length, so position 5 is halfway down the tail.
+    It isn't the same measure as joint_pos, which is a Greville (parameter)
+    fraction. A remapValue converts between them; see
+    rig_tail_fk.set_curveinfo_fk.
 
-    Measured along the chain and snapped to the nearest joint, rather than
-    as a straight line: on a curled tail a chord shortens as the tail bends
-    (so the dial would drift under animation) and is not even monotonic -
-    two joints can sit the same distance from the tip.
+    Measured along the chain and snapped to the nearest joint. A straight
+    line would get shorter as the tail curls, and two joints could have the
+    same distance.
 
     Arguments
         control (str): Control to measure
@@ -1084,18 +1248,17 @@ def orient_control_aims(controls, orient_world=None, flip_aim=False):
     Orient controls so that they aim toward each other.
 
     Controls aim on +Y down the row and roll so their +Z meets a world up
-    reference: rt_mirror.spline_up_vector(), a stated direction lying in
-    the symmetry plane. Falls back to orient_world's +Z only when no usable
-    axis is configured - taking it from the basectrl makes these frames a
-    by-product of MIRROR_BEHAVIOR, since the basectrl is oriented from the
-    joints.
+    reference, rt_mirror.spline_up_vector(), which is in the symmetry plane.
+    Falls back to orient_world's +Z only when no usable axis is configured.
+    The basectrl is oriented from the joints, so these frames would then
+    depend on MIRROR_BEHAVIOR.
 
     Arguments
         controls (list): List of control group names to orient
         orient_world (str): Fallback object defining the world up (+Z),
             used only when no in-plane axis is available. If None, uses
             the first control
-        flip_aim (bool): Aim the row BACKWARDS, putting the mirror's
+        flip_aim (bool): Aim the row backward, putting the mirror's
             negation on the aim instead of the third axis
             (rt_mirror.flip_control_aim)
     '''
@@ -1112,14 +1275,15 @@ def orient_control_aims(controls, orient_world=None, flip_aim=False):
 
 def orient_aim_controls_nulls(controls, up_vector, flip_aim=False):
     '''
-    Creates temporary nulls/groups for orient matching via aim constraints.
+    Make temporary nulls, oriented by aim constraints, for the controls to
+    match.
 
-    Each null aims at the NEXT one in the row on +Y, with its +Z rolled
+    Each null aims at the next one in the row on +Y, with its +Z rolled
     toward up_vector; the last aims at the one before it on -Y, which
     leaves its +Y pointing the same way down the row as the rest.
 
-    flip_aim negates both, so +Y runs back UP the row: the whole of the
-    mirrored side's frame difference. See rt_mirror.flip_control_aim for
+    flip_aim negates both, so +Y runs back up the row: that is the whole
+    difference in the mirrored side's frame. See rt_mirror.flip_control_aim for
     why the negation goes on the aim rather than another axis.
 
     Arguments
@@ -1135,7 +1299,7 @@ def orient_aim_controls_nulls(controls, up_vector, flip_aim=False):
         tmp_grp = cmds.group(em=True, n=f'null_{i:02}_tmp', w=1)
         nulls.append(tmp_grp)
         cmds.matchTransform(nulls[i], obj, pos=1, rot=1, scl=0, piv=0)
-    # The mirrored side's whole frame difference rides on this one factor
+    # The whole difference in the mirrored side's frame is this one factor
     sign = -1 if flip_aim else 1
 
     for i, null in enumerate(nulls):

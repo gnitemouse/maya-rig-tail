@@ -2,43 +2,148 @@
 # rig_tail_build_ui.py
 author: Daisy Jane @gnitemouse
 
-Tail Builder window.
-The Qt binding comes from rig_tail_qt, which picks PySide6 or PySide2
-to match the running Maya.
+The Tail Builder window and its editors.
 
-Main window (RigTailUI) shows the current configuration, the build
-options, and buttons that open pop-up editors:
-  - RigPartsEditor: edit RIGPARTS or fill it from selected joints
-  - NamingTemplateEditor: edit naming templates per section
-    (type labels, controls/joints, groups, curves/clusters, spline,
-    ikfk attributes)
-  - ConstantsEditor: edit numeric constants (control counts and sizes)
+This header is a guide to the module. It covers what the window does with
+the settings, how it stays in step with Tail Setup, and how to add to it.
+For what each button and option does, see Tail Builder in
+rig_tail_documentation.md.
 
-Three buttons along the bottom: Remove Rig strips an existing rig back
-to skeleton + geometry (destructive, confirms first), Build Rig keeps
-unchanged tails as they are (the joint cache decides), and Force Rebuild
-tears everything down first. The force flag lasts exactly one click - it
-is never persisted, so a saved config can never leave every build
-forcing. The other options, including the two geometry settings Bind
-Geometry (BIND_GEOMETRY) and Keep Weights (KEEP_WEIGHTS), are committed
-to rig_tail_constants on build AND on close, so they survive reopening.
+USING IT
 
-A build that would add rig joints to an already-painted skinCluster at
-weight 0 - the joint-count-change case, where the rig looks built and the
-mesh still follows the joints it was painted to - confirms first
-(confirm_unpainted_influences).
+        import rig_tail_build_ui
+        rig_tail_build_ui.show_ui()
 
-All edited values live in rig_tail_constants and can be imported or
-exported through a user-chosen JSON config file (Load/Save Config).
+HOW THE WINDOW WORKS
+
+    1. load_current_values fills the fields from rig_tail_constants, and
+       save_current_values writes them back, on a build and on close.
+    2. Build Rig checks that there is something to build, writes the fields,
+       and asks the two questions below. It then calls
+       rig_tail.rig_tail_multiple, and closes the window if the build works.
+    3. Force Rebuild does the same with FORCE_REBUILD on. That is set for
+       the one click and never saved.
+    4. Remove Rig asks first, then calls rig_tail_cleanup.remove_rig.
+
+    The editors write to rig_tail_constants when OK is clicked. Renaming and
+    removing a built part in RigPartsEditor change the scene right away.
+
+HOW THE TWO WINDOWS STAY IN STEP
+
+    Tail Builder and Tail Setup share one set of settings. Each has some of
+    them in its own fields and writes those back later. With both open, one
+    could write old values over a config that the other has loaded. So the
+    window that changes something calls one of these:
+
+        reload_windows    after Load Config. The other window reads its
+                          fields again.
+        commit_windows    before Save Config. Every open window writes its
+                          fields, so the file has the changes of both.
+        refresh_windows   after a change to rig parts, names, sizes or the
+                          root name. The other window redraws its summary.
+
+    The windows find each other by object name (settings_windows). The shelf
+    buttons reload these modules, so a module global would be lost while its
+    window is still open.
+
+ADDING TO IT
+
+    A new option: add its setting to rig_tail_constants, a checkbox in
+    setup_ui, and a line in load_current_values and in save_current_values.
+    If update_display shows it, call refresh_windows after changing it.
+
+THINGS TO WATCH FOR
+
+    Get Qt from rig_tail_qt, never from PySide.
+
+    Build Rig asks two questions, and Cancel on either changes nothing:
+
+        confirm_unpainted_influences   before a build adds joints without
+                                       weights to a painted mesh. Such a rig
+                                       looks finished, but the mesh doesn't
+                                       follow the new joints.
+        confirm_losses                 before a build deletes work on the
+                                       controls. rig_tail_keep.losses
+                                       decides what counts as work, from the
+                                       settings the fields were written to.
+
+    Build Rig and Remove Rig refuse to run on an older rig_tail or
+    rig_tail_cleanup in the session, and ask for Tail Reload.
+
+Functions:
+    show_ui: open the Tail Builder, closing the one that is open
+    get_maya_window: Maya's main window, for parenting
+    settings_windows: the open Tail Builder and Tail Setup windows
+    commit_windows: write the fields of every open window
+    reload_windows: read the fields again in the other window
+    refresh_windows: redraw the summary of the other window
+    RigTailUI: the Tail Builder window
+    RigPartsEditor: the editor for the list of rig parts
+    NamingTemplateEditor: the editor for naming templates
+    ConstantsEditor: the editor for control counts and sizes
 '''
 
 import os
 
 import maya.OpenMayaUI as omui
 import maya.cmds as cmds
-from rig_tail_qt import QtWidgets, QtCore, wrapInstance
+from rig_tail_qt import QtWidgets, QtCore, QtGui, wrapInstance, ask
+import rig_tail_cache as rt_cache
 import rig_tail_constants as rt_constants
 import rig_tail_naming as rt_naming
+
+# The Builder and Setup windows each hold some of the shared settings in
+# their own fields and write them back on close, so with both open, each has
+# to know when the other loads, saves or edits the settings. They find each
+# other, and show_ui finds its own previous window, by object name: the shelf
+# buttons drop these modules before every launch, and a module global goes
+# with them while the window stays open.
+BUILDER_NAME = 'rigTailBuilder'
+SETUP_NAME = 'rigTailSetup'
+
+
+def settings_windows(names=(BUILDER_NAME, SETUP_NAME), visible=True):
+    '''The open Builder and Setup windows, from any import of their modules.
+
+    With visible=False, also the closed ones not yet deleted.
+
+    '''
+    app = QtWidgets.QApplication.instance()
+    if not isinstance(app, QtWidgets.QApplication):
+        return []
+    return [widget for widget in app.topLevelWidgets()
+            if widget.objectName() in names
+            and (widget.isVisible() or not visible)]
+
+
+def commit_windows(source):
+    '''Write the fields of source and every other open window into
+    rig_tail_constants, so a config saved from one window holds what is on
+    screen in both.'''
+    source.commit_fields()
+    for window in settings_windows():
+        if window is not source:
+            window.commit_fields()
+
+
+def reload_windows(source):
+    '''Read the fields of every open window but source again from
+    rig_tail_constants, after source loaded a config. Otherwise the other
+    window keeps the old values and writes them back over the loaded ones on
+    its next build, run or close.'''
+    for window in settings_windows():
+        if window is not source:
+            window.load_current_values()
+
+
+def refresh_windows(source):
+    '''Redraw the summary of every open window but source, after source
+    edited settings that no window holds in a field (RIGPARTS, ROOT, naming,
+    sizes).'''
+    for window in settings_windows():
+        if window is not source:
+            window.update_display()
+
 
 class RigTailUI(QtWidgets.QDialog):
     '''Main Tail Builder window.'''
@@ -50,14 +155,13 @@ class RigTailUI(QtWidgets.QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setObjectName(BUILDER_NAME)
         self.setWindowTitle('Tail Builder')
         self.setMinimumWidth(500)
         self.setup_ui()
         self.load_current_values()
-        # Fit height to content so no dead space is left under the buttons.
-        # Opens wider than the 500 minimum: the three geometry/cog toggles
-        # very nearly fill a 500px row on their own, and at that width they
-        # would sit shoulder to shoulder with no gap to group them.
+        # Fit the height to the content so no empty space is left under the
+        # buttons.
         self.resize(560, self.sizeHint().height())
 
     def setup_ui(self):
@@ -66,8 +170,8 @@ class RigTailUI(QtWidgets.QDialog):
         main_layout.setSpacing(10)
         main_layout.setContentsMargins(15, 10, 15, 10)
 
-        # Title and its one-line descriptor read as one heading, so they sit
-        # in their own tight layout instead of taking the main 10px spacing.
+        # The title and its one-line description are one heading, so they
+        # sit in their own tight layout instead of taking the main spacing.
         title_layout = QtWidgets.QVBoxLayout()
         title_layout.setSpacing(2)
         title = QtWidgets.QLabel('TAIL BUILDER')
@@ -154,12 +258,6 @@ class RigTailUI(QtWidgets.QDialog):
         main_layout.addWidget(display_group)
 
         options_group = self.create_group_box('Build Options')
-        options_layout = QtWidgets.QVBoxLayout()
-        options_layout.setSpacing(8)
-
-        root_layout = QtWidgets.QHBoxLayout()
-        root_label = QtWidgets.QLabel('Root Name:')
-        root_label.setMinimumWidth(100)
         self.txt_root = QtWidgets.QLineEdit()
         self.txt_root.setPlaceholderText('e.g. tail_root_grp')
         self.txt_root.setToolTip(
@@ -171,7 +269,7 @@ class RigTailUI(QtWidgets.QDialog):
                 background-color: #3a3a3a;
                 color: #cccccc;
                 font-size: 11px;
-                border: 1px solid #4A90E2;
+                border: 1px solid #555555;
                 border-radius: 4px;
                 padding: 4px 6px;
             }
@@ -179,29 +277,19 @@ class RigTailUI(QtWidgets.QDialog):
                 border-color: #F5D041;
             }
         ''')
-        root_layout.addWidget(root_label)
-        root_layout.addWidget(self.txt_root)
-        options_layout.addLayout(root_layout)
-        options_layout.addSpacing(8)
 
-        # Build: two rows of two columns.
-        #   Row 1: FK          Indiv FK (requires FK)
-        #   Row 2: IK          Stretchy (requires IK)
         self.chk_fk = QtWidgets.QCheckBox('FK')
         self.chk_ik = QtWidgets.QCheckBox('IK')
         self.chk_indiv_fk = QtWidgets.QCheckBox('Indiv FK')
         self.chk_stretchy = QtWidgets.QCheckBox('Stretchy')
         # getattr defaults: reopening the tool reloads the code modules but
-        # deliberately not rig_tail_constants (it holds the session state),
-        # so a constant added after this session started may be missing
-        # from the cached module. Fall back rather than crash the window.
+        # not rig_tail_constants, which holds the session's settings, so a
+        # constant added to the code after this session started may be
+        # missing from the loaded module. Fall back rather than fail.
         self.chk_fk.setChecked(rt_constants.BUILD_FK)
         self.chk_ik.setChecked(rt_constants.BUILD_IK)
         self.chk_indiv_fk.setChecked(rt_constants.INDIV_FK)
         self.chk_stretchy.setChecked(True)
-        # First-column boxes share a width so the second column aligns
-        self.chk_fk.setMinimumWidth(52)
-        self.chk_ik.setMinimumWidth(52)
         self.chk_fk.toggled.connect(self.on_build_mode_changed)
         self.chk_ik.toggled.connect(self.on_build_mode_changed)
         self.chk_fk.setToolTip(
@@ -214,36 +302,9 @@ class RigTailUI(QtWidgets.QDialog):
             'A control at every joint for direct rotation, alongside the '
             'sliding FK controls. Requires FK.')
         self.chk_stretchy.setToolTip(
-            'Squash and stretch dials for whichever chains are built. IK '
-            'also stretches on its own as its controls pull the curve; '
-            'variable FK follows the slider only.')
-        self.style_checkbox(self.chk_fk)
-        self.style_checkbox(self.chk_ik)
-        self.style_checkbox(self.chk_indiv_fk, sub=True)
-        self.style_checkbox(self.chk_stretchy, sub=True)
+            'Attributes to stretch and squash the tail. In the IK modes, '
+            'pulling the controls apart stretches it too.')
 
-        build_row1 = QtWidgets.QHBoxLayout()
-        build_label = QtWidgets.QLabel('Build:')
-        build_label.setMinimumWidth(100)
-        build_row1.addWidget(build_label)
-        build_row1.addWidget(self.chk_fk)
-        build_row1.addWidget(self.chk_indiv_fk)
-        build_row1.addStretch()
-        options_layout.addLayout(build_row1)
-
-        build_row2 = QtWidgets.QHBoxLayout()
-        build_empty_label = QtWidgets.QLabel('')
-        build_empty_label.setMinimumWidth(100)
-        build_row2.addWidget(build_empty_label)
-        build_row2.addWidget(self.chk_ik)
-        build_row2.addWidget(self.chk_stretchy)
-        build_row2.addStretch()
-        options_layout.addLayout(build_row2)
-        options_layout.addSpacing(8)
-
-        features_layout = QtWidgets.QHBoxLayout()
-        features_label = QtWidgets.QLabel('Features:')
-        features_label.setMinimumWidth(100)
         self.chk_wave = QtWidgets.QCheckBox('Wave')
         self.chk_curl = QtWidgets.QCheckBox('Curl')
         self.chk_noise = QtWidgets.QCheckBox('Noise')
@@ -253,65 +314,102 @@ class RigTailUI(QtWidgets.QDialog):
         self.chk_noise.setChecked(False)
         self.chk_loop.setChecked(False)
         self.chk_wave.setToolTip(
-            'A travelling sine ripple along the tail, with amplitude and '
-            'frequency per axis.')
+            'A sine wave that travels along the tail, with a strength for '
+            'each axis.')
         self.chk_curl.setToolTip(
-            'Rolls the tail up around its base, per axis.')
+            'Rolls the tail up, with a strength for each axis.')
         self.chk_noise.setToolTip(
-            'Random jitter on the joints, for organic motion.')
+            'Small random movements along the tail.')
         self.chk_loop.setToolTip(
-            'Cycles wave, curl and noise seamlessly over the timeline.')
-        self.style_checkbox(self.chk_wave)
-        self.style_checkbox(self.chk_curl)
-        self.style_checkbox(self.chk_noise)
-        self.style_checkbox(self.chk_loop)
-        features_layout.addWidget(features_label)
-        features_layout.addWidget(self.chk_wave)
-        features_layout.addWidget(self.chk_curl)
-        features_layout.addWidget(self.chk_noise)
-        features_layout.addWidget(self.chk_loop)
-        features_layout.addStretch()
-        options_layout.addLayout(features_layout)
-        options_layout.addSpacing(8)
+            'Repeats the wave and noise without a jump, over a number of '
+            'frames you set.')
 
-        # Geometry: two questions, asked in the order they matter. Bind
-        # Geometry decides whether the build touches skinClusters at all;
-        # Keep Weights only means something once it does, so it reads as
-        # the sub-option it is and greys out when binding is off.
-        toggles_layout = QtWidgets.QHBoxLayout()
-        self.chk_main = QtWidgets.QCheckBox('All Tails (Attrs on Cog)')
-        self.chk_main.setEnabled(len(rt_constants.RIGPARTS) > 1)
-        self.chk_main.setToolTip(
-            'Drive every tail from one ALL section on the cog, with a '
-            'per-tail Override to opt out. Needs 2+ rig parts.')
         self.chk_bind = QtWidgets.QCheckBox('Bind Geometry')
         self.chk_bind.setToolTip(
-            'Bind each mesh named after a rig part to that part\'s BN '
-            'joints. Off leaves geometry untouched, bound or not, for '
-            'meshes another department owns or a model that is not '
-            'final. The rig still builds and drives its joints.')
-        self.chk_keep = QtWidgets.QCheckBox('Keep Weights (skinClusters)')
-        self.chk_keep.setToolTip(
-            'Add rig joints to existing skinClusters at weight 0, so '
-            'painted weights survive. Off rebinds from scratch. Only '
-            'applies while Bind Geometry is on.')
+            'Bind the mesh named after each rig part to its BN joints. Off '
+            'leaves every mesh as it is, bound or not.')
         self.chk_bind.toggled.connect(self.on_bind_geometry_changed)
-        self.style_checkbox(self.chk_main)
-        self.style_checkbox(self.chk_bind)
-        self.style_checkbox(self.chk_keep, sub=True)
-        # Stretch shares of whatever slack the row has left. The three
-        # labels nearly fill it at the window's minimum width, so the
-        # weights only decide where the last few pixels go: a little
-        # before the first box, the rest split between the pairs.
-        toggles_layout.addStretch(2)
-        toggles_layout.addWidget(self.chk_main)
-        toggles_layout.addStretch(5)
-        toggles_layout.addWidget(self.chk_bind)
-        toggles_layout.addStretch(3)
-        toggles_layout.addWidget(self.chk_keep)
-        toggles_layout.addStretch(2)
-        options_layout.addLayout(toggles_layout)
+        self.chk_main = QtWidgets.QCheckBox('Inherit (Attrs from)')
+        self.chk_main.setEnabled(len(rt_constants.RIGPARTS) > 1)
+        self.chk_main.setToolTip(
+            'Add an ALL TAILS section to the cog that can drive every tail. '
+            'A tail uses its own base control until its Attrs from is set to '
+            'Cog. A build sets it back to Base, and nothing moves. Needs 2+ '
+            'rig parts.')
 
+        # What a rebuild keeps. Build Rig and Force Rebuild both follow
+        # these. Weights only means something while the build binds, so it is
+        # grayed out with Bind Geometry off.
+        self.chk_keep = QtWidgets.QCheckBox('Weights')
+        self.chk_keep.setToolTip(
+            'Keep painted weights. Joints missing from a skinCluster are '
+            'added at weight 0. Off binds the mesh again from scratch. '
+            'Needs Bind Geometry.')
+        self.chk_keep_constraints = QtWidgets.QCheckBox('Constraints')
+        self.chk_keep_constraints.setToolTip(
+            'Keep the constraints you added to controls and their groups. '
+            'Off deletes them.')
+        self.chk_keep_keys = QtWidgets.QCheckBox('Keys')
+        self.chk_keep_keys.setToolTip(
+            'Keep the pose, attribute values, keys, driven keys, Space and '
+            'IKFK mode of the controls. Off puts the controls back at rest.')
+        self.chk_keep_shapes = QtWidgets.QCheckBox('Shapes')
+        self.chk_keep_shapes.setToolTip(
+            'Keep the curves and colors of the controls. Off builds them '
+            'again, except the types ticked Preserve in Edit Constants: '
+            'Control Size.')
+
+        # Keep and Features share four columns: their boxes line up because
+        # they are all as wide as the longest label among them. FK and IK
+        # share a width for the same reason. Bind Geometry comes first in its
+        # row, right above the box that it grays out, Weights.
+        columns = (self.chk_keep, self.chk_keep_constraints,
+                   self.chk_keep_keys, self.chk_keep_shapes,
+                   self.chk_wave, self.chk_curl, self.chk_noise, self.chk_loop)
+        for box in (self.chk_fk, self.chk_ik, self.chk_bind, self.chk_main) + columns:
+            self.style_checkbox(box)
+        self.style_checkbox(self.chk_indiv_fk, sub=True)
+        self.style_checkbox(self.chk_stretchy, sub=True)
+        width = max(box.sizeHint().width() for box in columns)
+        for box in columns:
+            box.setMinimumWidth(width)
+        self.chk_fk.setMinimumWidth(52)
+        self.chk_ik.setMinimumWidth(52)
+        def option_row(text, *widgets):
+            row = QtWidgets.QHBoxLayout()
+            row.setSpacing(8)
+            row_label = QtWidgets.QLabel(text)
+            row_label.setMinimumWidth(100)
+            row.addWidget(row_label)
+            for widget in widgets:
+                row.addWidget(widget)
+            if self.txt_root not in widgets:
+                row.addStretch()
+            return row
+
+        # Rows that share columns sit close together, as one block
+        build_layout = QtWidgets.QVBoxLayout()
+        build_layout.setSpacing(8)
+        build_layout.addLayout(option_row('Build:', self.chk_fk, self.chk_indiv_fk))
+        build_layout.addLayout(option_row('', self.chk_ik, self.chk_stretchy))
+
+        keep_layout = QtWidgets.QVBoxLayout()
+        keep_layout.setSpacing(8)
+        keep_layout.addLayout(option_row(
+            'Keep:', self.chk_keep, self.chk_keep_constraints,
+            self.chk_keep_keys, self.chk_keep_shapes))
+        keep_layout.addLayout(option_row(
+            'Features:', self.chk_wave, self.chk_curl,
+            self.chk_noise, self.chk_loop))
+
+        options_layout = QtWidgets.QVBoxLayout()
+        options_layout.setSpacing(18)
+        for layout in (
+                option_row('Root Name:', self.txt_root),
+                build_layout,
+                option_row('Rig:', self.chk_bind, self.chk_main),
+                keep_layout):
+            options_layout.addLayout(layout)
         options_group.setLayout(options_layout)
         main_layout.addWidget(options_group)
 
@@ -321,8 +419,8 @@ class RigTailUI(QtWidgets.QDialog):
 
         editor_buttons = [
             ('Edit Rig Parts', lambda: self.open_rigparts_editor(),
-             'Edit RIGPARTS: the list of {rigname} components to rig, '
-             'one tail per entry. Can also be filled from selected joints.'),
+             'Edit RIGPARTS, the list of tails to rig: add, rename, '
+             'remove, reorder or exclude them.'),
             ('Edit Naming: Type Labels', lambda: self.open_naming_editor('types'),
              'Edit the naming labels used as suffixes in every template '
              '(grp, ctrl, jnt, sdk, ...).'),
@@ -344,7 +442,8 @@ class RigTailUI(QtWidgets.QDialog):
             ('Edit Constants: Number of Controls', lambda: self.open_constants_editor('num'),
              'Edit how many FK and IK controls are built along the tail.'),
             ('Edit Constants: Control Size', lambda: self.open_constants_editor('size'),
-             'Edit the size of each control curve.'),
+             'Edit the size of each control, and which types keep their '
+             'shape in a rebuild (Preserve).'),
         ]
 
         for btn_text, btn_func, btn_tip in editor_buttons:
@@ -365,23 +464,25 @@ class RigTailUI(QtWidgets.QDialog):
         self.btn_force = QtWidgets.QPushButton('Force Rebuild')
         self.btn_build = QtWidgets.QPushButton('Build Rig')
         self.btn_remove.setToolTip(
-            'Delete the whole rig, leaving only the posed skeleton and '
-            'the geometry still bound to it. Not an undo: asks first.')
+            'Delete the rig and its animation, except on excluded tails. '
+            'The skeleton stays at its rest pose, with the geometry bound to '
+            'it. Asks first.')
         self.btn_force.setToolTip(
-            'Rebuild everything from scratch, ignoring the cache that '
-            'normally leaves unchanged tails alone.')
+            'Rebuild every included tail from scratch, even if nothing '
+            'changed. The Keep options still apply.')
         self.btn_build.setToolTip(
-            'Build with the settings above, reusing tails whose joints '
-            'have not changed since the last build.')
+            'Build or update the rig with the settings above. Rebuilds a '
+            'tail from scratch only when it has to, such as when its joints '
+            'changed.')
 
-        # Lambdas so Qt's clicked(checked) bool cannot land in `force`
+        # Lambdas so Qt's clicked(checked) bool can't end up in force
         self.btn_remove.clicked.connect(lambda: self.remove_rig())
         self.btn_force.clicked.connect(lambda: self.build_rig(force=True))
         self.btn_build.clicked.connect(lambda: self.build_rig())
 
-        # Remove Rig wears the same grey outline as Setup's Cancel: it is
-        # the step back, not the loud one. Force Rebuild carries the
-        # burnt orange warning, Build Rig the olive primary.
+        # Remove Rig has the same gray outline as Setup's Cancel: it is the
+        # step back, not the one to draw the eye. Force Rebuild has the
+        # burnt orange warning, and Build Rig the olive of the main action.
         self.style_button(self.btn_remove, 0)
         self.style_button(self.btn_force, 3)
         self.style_button(self.btn_build, 4)
@@ -411,7 +512,7 @@ class RigTailUI(QtWidgets.QDialog):
         return group
 
     def style_button(self, button, style):
-        if style == 0: # grey
+        if style == 0: # gray
             button.setStyleSheet('''
                 QPushButton {
                     background-color: #3a3a3a;
@@ -504,11 +605,11 @@ class RigTailUI(QtWidgets.QDialog):
 
     def style_checkbox(self, checkbox, sub=False):
         '''
-        Style a build-option checkbox. sub=True marks a secondary option
-        (Indiv FK, Stretchy) with lighter grey text so it reads as a
-        sub-option of the primary above it. The disabled color is set
-        explicitly, otherwise the stylesheet text color would override
-        Qt's disabled dimming and a disabled sub-option would look enabled.
+        Style a build option checkbox. sub=True gives a secondary option
+        (Indiv FK, Stretchy) lighter gray text, so it looks like a
+        sub-option of the one above it. The disabled color is set too,
+        otherwise the stylesheet text color would override Qt's dimming
+        and a disabled sub-option would look enabled.
         '''
         style = '''
             QCheckBox {
@@ -533,34 +634,45 @@ class RigTailUI(QtWidgets.QDialog):
     def load_current_values(self):
         '''Refresh UI fields and checkboxes from rig_tail_constants.'''
         self.txt_root.setText(rt_constants.ROOT)
-        self.chk_indiv_fk.setChecked(rt_constants.INDIV_FK)
-        self.chk_indiv_fk.setEnabled(self.chk_fk.isChecked())
+        # FK and IK are set together with their signals blocked: set one at
+        # a time, an IK-only config loaded over an FK-only window passes
+        # through 'neither', and on_build_mode_changed would tick again the
+        # box that was cleared. Checked once both hold the loaded values,
+        # which also sets IKFK_MODES for them.
+        fk, ik = bool(rt_constants.BUILD_FK), bool(rt_constants.BUILD_IK)
+        for checkbox, value in ((self.chk_fk, fk or not ik),
+                                (self.chk_ik, ik)):
+            checkbox.blockSignals(True)
+            checkbox.setChecked(value)
+            checkbox.blockSignals(False)
+        self.on_build_mode_changed()
+        self.chk_indiv_fk.setChecked(rt_constants.INDIV_FK
+                                     and self.chk_fk.isChecked())
         self.chk_stretchy.setChecked(rt_constants.EFFECTS.get('stretchy', False))
         self.chk_wave.setChecked(rt_constants.EFFECTS.get('wave', False))
         self.chk_curl.setChecked(rt_constants.EFFECTS.get('curl', False))
         self.chk_noise.setChecked(rt_constants.EFFECTS.get('noise', False))
         self.chk_loop.setChecked(rt_constants.EFFECTS.get('loop', False))
-        self.chk_fk.setChecked(rt_constants.BUILD_FK)
-        self.chk_ik.setChecked(rt_constants.BUILD_IK)
         self.chk_bind.setChecked(rt_constants.BIND_GEOMETRY)
         self.chk_keep.setChecked(rt_constants.KEEP_WEIGHTS)
+        # On in a session whose rig_tail_constants is from before these
+        self.chk_keep_keys.setChecked(getattr(rt_constants, 'KEEP_KEYS', True))
+        self.chk_keep_constraints.setChecked(
+            getattr(rt_constants, 'KEEP_CONSTRAINTS', True))
+        self.chk_keep_shapes.setChecked(getattr(rt_constants, 'KEEP_SHAPES', True))
         self.on_bind_geometry_changed(self.chk_bind.isChecked())
         self.chk_main.setChecked(rt_constants.MAIN_CONTROLLER)
         self.update_display()
 
     def save_current_values(self):
         '''
-        Snapshot the main-window checkboxes into rig_tail_constants.
+        Write the main window's checkboxes into rig_tail_constants.
 
-        The RIGPARTS / naming / size editors already write to the constants
-        module when their OK is clicked, so those survive reopening the
-        window. The main-window checkboxes had no such path - they were
-        read only at build time - so they reset on reopen. Called from
-        closeEvent so any close persists them, not only a build.
+        Called on a build and from closeEvent, so the options are still set
+        when the window is opened again.
 
-        Conditioned the same way as the build: individual FK needs FK, so
-        an unreachable combination is never stored. Stretchy has no such
-        condition - it builds against whichever chains are built.
+        Individual FK needs FK, so it is stored as off without it. Stretchy
+        works with whichever chains are built.
         '''
         fk = self.chk_fk.isChecked()
         ik = self.chk_ik.isChecked()
@@ -568,12 +680,15 @@ class RigTailUI(QtWidgets.QDialog):
         setattr(rt_constants, 'BUILD_IK', ik)
         rt_constants.INDIV_FK = self.chk_indiv_fk.isChecked() and fk
         rt_constants.BIND_GEOMETRY = self.chk_bind.isChecked()
-        # Stored as ticked, not as 'ticked and binding'. Keep Weights is
-        # inert while Bind Geometry is off rather than wrong, and folding
-        # the dependency in here would turn a build with binding off into
-        # a silent instruction to throw the weights away next time it is
+        # Stored as ticked, not as 'ticked and binding'. Keep Weights does
+        # nothing while Bind Geometry is off, but it isn't wrong, and
+        # combining the two here would make a build with binding off throw
+        # the weights away, without saying so, the next time binding is
         # turned back on.
         rt_constants.KEEP_WEIGHTS = self.chk_keep.isChecked()
+        rt_constants.KEEP_KEYS = self.chk_keep_keys.isChecked()
+        rt_constants.KEEP_CONSTRAINTS = self.chk_keep_constraints.isChecked()
+        rt_constants.KEEP_SHAPES = self.chk_keep_shapes.isChecked()
         rt_constants.MAIN_CONTROLLER = self.chk_main.isChecked()
         rt_constants.EFFECTS = {
             'stretchy': self.chk_stretchy.isChecked(),
@@ -583,13 +698,23 @@ class RigTailUI(QtWidgets.QDialog):
             'loop': self.chk_loop.isChecked(),
             }
 
+    def commit_fields(self):
+        '''Write every field, the Root Name included, into
+        rig_tail_constants.'''
+        self.apply_root_name()
+        self.save_current_values()
+
     def closeEvent(self, event):
-        '''Persist the checkboxes before the window goes away.'''
-        try:
-            self.save_current_values()
-        except Exception:
-            # Never let a persistence error prevent the window closing
-            pass
+        '''Save the checkboxes before the window goes away.'''
+        # A hidden window wrote its fields when it was closed. show_ui closes
+        # it again, and Qt 5 (Maya 2024) sends that a close event too, which
+        # would put back fields a config loaded since has replaced
+        if self.isVisible():
+            try:
+                self.save_current_values()
+            except Exception:
+                # Never let an error while saving stop the window closing
+                pass
         super().closeEvent(event)
 
     def _summary_line(self, label, value):
@@ -604,10 +729,9 @@ class RigTailUI(QtWidgets.QDialog):
             self._summary_line('ROOT', f"'{rt_constants.ROOT}'"),
             self._summary_line('RIGPARTS', parts),
         ]
-        # Excluded parts are not built, so say so here rather than leaving
-        # RIGPARTS reading as the build list it no longer is. Labelled
-        # EXCLUDE, not RIGPARTS_EXCLUDE, to keep the value column near the
-        # left edge.
+        # RIGPARTS isn't the list of what is built, so show the excluded
+        # parts too. Labeled EXCLUDE, not RIGPARTS_EXCLUDE, to keep the
+        # value column near the left edge.
         excluded = [p for p in parts
                     if p in set(rt_constants.RIGPARTS_EXCLUDE or [])]
         if excluded:
@@ -627,13 +751,12 @@ class RigTailUI(QtWidgets.QDialog):
         self.chk_main.setEnabled(len(rt_constants.RIGPARTS) > 1)
 
     def apply_root_name(self):
-        '''Commit the Root Name textbox to rt_constants.ROOT (stripping a
-        trailing group label) so the configuration summary and Save
-        Config always reflect what is typed. A name already used by an
-        unrelated scene node is refused: the build would adopt that
-        node as the rig root group. The root group of a previous build
-        is still allowed, so renaming ROOT across rebuilds keeps
-        working.'''
+        '''Write the Root Name textbox to rt_constants.ROOT, without a
+        trailing group label, so the configuration summary and Save Config
+        always show what is typed. A name already used by another node in
+        the scene is refused: the build would take that node as the rig's
+        root group. The root group of an earlier build is still allowed,
+        so ROOT can be renamed between rebuilds.'''
         root = self.txt_root.text().strip()
         if root:
             stripped = rt_naming.strip_group_suffix(root)
@@ -651,15 +774,16 @@ class RigTailUI(QtWidgets.QDialog):
                     return
                 rt_constants.ROOT = stripped
                 self.update_display()
+                refresh_windows(self)
 
     def on_build_mode_changed(self):
         '''
-        Enforce build mode rules:
-        - At least one of FK/IK stays checked (unchecking the last one
-          is reverted).
+        Keep the build mode rules:
+        - At least one of FK and IK stays checked; unchecking the last one
+          is undone.
         - IKFK_MODES follows the build options: IK-only drops 'FK' from
-          the switch modes, re-checking FK restores it (the same check
-          also runs at build time in setup_rig).
+          the switch modes, and checking FK again puts it back. The same
+          check also runs at build time in setup_rig.
         '''
         if not self.chk_fk.isChecked() and not self.chk_ik.isChecked():
             sender = self.sender()
@@ -669,8 +793,8 @@ class RigTailUI(QtWidgets.QDialog):
                 sender.blockSignals(False)
         fk = self.chk_fk.isChecked()
         ik = self.chk_ik.isChecked()
-        # Stretchy is not gated: it builds against FK, IK or both, and one
-        # of the two is always checked.
+        # Stretchy is always available: it builds for FK, IK or both, and
+        # one of the two is always checked.
         # Individual FK controls require FK
         self.chk_indiv_fk.setEnabled(fk)
         if not fk:
@@ -681,25 +805,25 @@ class RigTailUI(QtWidgets.QDialog):
     def on_bind_geometry_changed(self, checked):
         '''
         Keep Weights only decides what happens to the weights on a mesh
-        the build is about to touch, so it greys out when Bind Geometry is
-        off. Deliberately NOT unchecked with it: the setting is inert
-        here, not invalid, and clearing it would quietly rewrite the
-        answer for the next build that turns binding back on.
+        the build is about to bind, so it is grayed out when Bind Geometry
+        is off. It isn't unchecked with it: the setting does nothing here
+        but isn't wrong, and clearing it would change, without saying so,
+        what the next build with binding back on does.
         '''
         self.chk_keep.setEnabled(checked)
 
     def config_start_path(self):
-        '''Config path to preselect in file dialogs: the textbox path if
-        one is typed/displayed, otherwise the default CONFIG_FILE.'''
+        '''Config path to select first in file dialogs: the textbox path if
+        one is typed or shown, otherwise the default CONFIG_FILE.'''
         return self.txt_config.text().strip() or rt_constants.CONFIG_FILE
 
     def load_config_path(self, filepath):
         '''Load the given config file and refresh the UI.'''
         if rt_constants.load_config(filepath):
-            # Reconcile the loaded mode list with the build checkboxes
-            rt_constants.update_ikfk_modes(self.chk_fk.isChecked(),
-                                     self.chk_ik.isChecked())
+            # load_current_values reconciles the loaded mode list with the
+            # loaded FK/IK options
             self.load_current_values()
+            reload_windows(self)
             QtWidgets.QMessageBox.information(
                 self, 'Success', f'Configuration loaded from:\n{filepath}')
         else:
@@ -727,14 +851,16 @@ class RigTailUI(QtWidgets.QDialog):
 
     def save_config(self):
         '''Export configuration to a user-chosen JSON config file.'''
-        self.apply_root_name()
+        commit_windows(self)
         filepath, _ = QtWidgets.QFileDialog.getSaveFileName(
             self, 'Save Config', self.config_start_path(),
             'JSON Files (*.json);;All Files (*)')
         if not filepath:
             return
         if rt_constants.save_config(filepath):
+            # Both windows show the name of the saved file (LOADED_CONFIG)
             self.update_display()
+            refresh_windows(self)
             QtWidgets.QMessageBox.information(
                 self, 'Success', f'Configuration saved to:\n{filepath}')
         else:
@@ -746,21 +872,25 @@ class RigTailUI(QtWidgets.QDialog):
         dialog = RigPartsEditor(self, phase='Build')
         if dialog.exec() == QtWidgets.QDialog.Accepted:
             self.update_display()
+            refresh_windows(self)
 
     def open_naming_editor(self, section):
         '''Open the naming template pop-up editor for the given section.'''
         dialog = NamingTemplateEditor(section, self)
         if dialog.exec() == QtWidgets.QDialog.Accepted:
             if section == 'ikfk':
-                # Re-derive the active modes from the edited
+                # Work out the active modes again from the edited
                 # IKFK_MODES_ALL for the current build checkboxes
                 rt_constants.update_ikfk_modes(self.chk_fk.isChecked(),
                                          self.chk_ik.isChecked())
             self.update_display()
+            # The naming templates decide Setup's L/R pairs
+            refresh_windows(self)
 
     def open_constants_editor(self, section):
         '''Open the numeric constants pop-up editor for the given section.'''
-        dialog = ConstantsEditor(section, self)
+        dialog = ConstantsEditor(section, self,
+                                 keep_shapes=self.chk_keep_shapes.isChecked())
         if dialog.exec() == QtWidgets.QDialog.Accepted:
             self.update_display()
 
@@ -768,11 +898,22 @@ class RigTailUI(QtWidgets.QDialog):
         '''
         Apply the UI options to rig_tail_constants and build the rig.
 
-        force=True (the Force Rebuild button) tears every included part
-        down and rebuilds it even when its joints are unchanged since the
-        last build; the default keeps unchanged tails as they are.
+        force=True (the Force Rebuild button) makes a full teardown of every
+        included part, even when nothing changed since the last build. The
+        default gives an unchanged part a light rebuild. Both keep what the
+        Keep options say.
         '''
         import rig_tail as rt
+
+        # The shelf buttons load every module fresh, but a button from an
+        # older install, or show_ui from the Script Editor, can leave an
+        # older rig_tail in the session. It would delete what the Keep
+        # options promise to keep
+        if not hasattr(rt, 'prepare_rebuild'):
+            QtWidgets.QMessageBox.warning(self, 'Build Rig',
+                'This Maya session is running an older rig_tail.\n'
+                'Run the TailReload shelf button, then try again.')
+            return
 
         self.apply_root_name()
         # Pass the raw text through; rt_cleanup.set_root strips the group
@@ -816,11 +957,14 @@ class RigTailUI(QtWidgets.QDialog):
         if not self.confirm_unpainted_influences(parts):
             return
 
-        # Commit the checkbox state (BUILD_FK/IK, INDIV_FK, BIND_GEOMETRY,
-        # KEEP_WEIGHTS, MAIN_CONTROLLER, EFFECTS) as closeEvent does. The
-        # force flag is per-click, not a setting: it lasts exactly one
-        # build and is never persisted.
+        # Write the checkboxes (BUILD_FK/IK, INDIV_FK, BIND_GEOMETRY,
+        # the KEEP_ options, MAIN_CONTROLLER, EFFECTS) as closeEvent does.
+        # The force flag belongs to the click, not to the settings: it lasts
+        # one build and is never saved.
         self.save_current_values()
+        # Reads the settings that were just written
+        if not self.confirm_losses(fk, ik, parts):
+            return
         rt_constants.FORCE_REBUILD = force
 
         try:
@@ -835,29 +979,55 @@ class RigTailUI(QtWidgets.QDialog):
         except Exception as e:
             QtWidgets.QMessageBox.critical(self, 'Error', f'Failed to build rig:\n{str(e)}')
 
+    def confirm_losses(self, fk, ik, parts):
+        '''
+        List the hand-made work that this build would delete, and let the
+        build be called off. Doesn't ask when there is none.
+
+        Arguments
+            fk (bool): FK is built
+            ik (bool): IK is built
+            parts (list): Rig parts this build will act on
+
+        Return
+            bool: True to go ahead with the build
+        '''
+        import rig_tail_keep as rt_keep
+
+        found = rt_keep.losses(fk, ik, parts)
+        if not found:
+            return True
+        lines = []
+        for reason, items in found.items():
+            lines.append(f'{reason}:')
+            lines += [f'  {item}' for item in items[:8]]
+            if len(items) > 8:
+                lines.append(f'  ... and {len(items) - 8} more')
+            lines.append('')
+        detail = '\n'.join(lines)
+        answer = ask(
+            self, 'This Build Deletes Work',
+            f'This build would delete work on the controls:\n\n{detail}\n'
+            'Build anyway? One undo brings it back.')
+        return answer == 'Yes'
+
     def confirm_unpainted_influences(self, parts):
         '''
         Warn before a preserving bind adds rig joints to an existing
         skinCluster at weight 0, and let the build be called off.
 
-        This is the joint-count-change trap. Nothing errors: the painted
-        weights stay on the joints that had them, the joints the chain has
-        gained since join the cluster weightless, and the mesh goes on
-        following the old joints while the new ones do nothing. The rig
-        looks built and the tail deforms wrong, which is the worst way for
-        a build to fail - so it is said out loud, before the build, while
-        the two checkboxes that decide it are still on screen.
+        This happens when a painted chain has gained joints. Nothing errors:
+        the new joints join the skinCluster without weights, and the mesh
+        goes on following the old ones.
 
-        Reads the chains from the scene (detect_joints_bn) because the
-        cached JOINTS_BN is empty in a fresh session; it is the same
-        non-destructive detection Setup and the build both start from.
-        Best-effort - a scene this cannot read is not a reason to block a
-        build, and the build's own log warning still covers it.
+        Reads the chains from the scene (detect_joints_bn), because the
+        cached JOINTS_BN is empty in a fresh session. If the check fails, the
+        build goes ahead, and its own log warning covers the case.
 
-        Arguments:
+        Arguments
             parts (list): Rig parts this build will act on
 
-        Return:
+        Return
             bool: True to go ahead with the build
         '''
         import rig_tail_maya as rt_maya
@@ -865,8 +1035,9 @@ class RigTailUI(QtWidgets.QDialog):
 
         if not (self.chk_bind.isChecked() and self.chk_keep.isChecked()):
             return True
-        # A session started before this feature has a stale rig_tail_maya
-        # (modules are only reloaded by TailReload); skip rather than die
+        # A session can still hold a rig_tail_maya without this function,
+        # after a shelf button from an older install or show_ui from the
+        # Script Editor; skip the check rather than fail
         if not hasattr(rt_maya, 'joints_missing_from_skin'):
             return True
 
@@ -876,9 +1047,9 @@ class RigTailUI(QtWidgets.QDialog):
                         for geo, missing in
                         rt_maya.joints_missing_from_skin(part)]
         except Exception as err:
-            # Said out loud rather than swallowed: a check that quietly
-            # stops running is indistinguishable from one that found
-            # nothing, which is the wrong way round for a warning.
+            # Warned about rather than hidden: a check that stops running
+            # without a word looks the same as one that found nothing,
+            # which is the wrong way round for a warning.
             cmds.warning(f'Could not check skinned geometry for missing '
                          f'influences: {err}')
             return True
@@ -893,7 +1064,7 @@ class RigTailUI(QtWidgets.QDialog):
         if len(affected) > 8:
             detail += f'\n  ... and {len(affected) - 8} more mesh(es)'
 
-        answer = QtWidgets.QMessageBox.warning(
+        answer = ask(
             self, 'Skinned Geometry Has Fewer Joints',
             f'{len(affected)} already-skinned mesh(es) are missing rig '
             f'joints as influences:\n\n{detail}\n\n'
@@ -903,25 +1074,25 @@ class RigTailUI(QtWidgets.QDialog):
             'nothing - the rig will look built and deform as though the '
             'chain had not changed.\n\n'
             'Build anyway (then paint the new joints in), or Cancel and '
-            'turn Keep Weights off to rebind these meshes from scratch.',
-            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel,
-            QtWidgets.QMessageBox.Cancel)
-        return answer == QtWidgets.QMessageBox.Yes
+            'turn Keep Weights off to rebind these meshes from scratch.')
+        return answer == 'Yes'
 
     def remove_rig(self):
         '''
-        Strip the rig back to skeleton + geometry (the Remove Rig button).
+        Take the rig back to the skeleton and geometry (the Remove Rig
+        button).
 
-        Confirms first: this deletes controls and their animation, and
-        Maya's undo is not a reliable way back from a teardown this
-        large. The scene is left with the posed BN skeleton and the
-        geometry still bound to it, ready to build again or hand on.
+        Confirms first, because this deletes controls and their animation.
+        One undo brings them back. The scene is left with the BN skeleton at
+        its rest pose and the geometry still bound to it, ready to build again
+        or hand on.
         '''
         import rig_tail_cleanup as rt_cleanup
 
-        # A session started before this feature existed holds a stale
-        # rig_tail_cleanup (modules are only reloaded by TailReload), and
-        # the call below would die with a bare AttributeError
+        # A session can still hold a rig_tail_cleanup without this
+        # function, after a shelf button from an older install or show_ui
+        # from the Script Editor, and the call below would fail with a bare
+        # AttributeError
         if not hasattr(rt_cleanup, 'remove_rig'):
             QtWidgets.QMessageBox.warning(self, 'Remove Rig',
                 'This Maya session is running an older rig_tail_cleanup.\n'
@@ -934,18 +1105,14 @@ class RigTailUI(QtWidgets.QDialog):
                 'No built rig found in this scene.')
             return
 
-        # Removal follows the Include/Exclude roster, so say what it will
-        # actually take before asking - the answer differs from "the rig"
-        # whenever anything is excluded
-        import rig_tail_cache as rt_cache
-        parts = rt_cache.active_parts()
-        kept = [p for p in rt_constants.RIGPARTS if p not in parts]
+        # Say what it will take before asking, since an excluded part stays
+        parts, kept = rt_cleanup.removal_scope()
         if not parts:
             QtWidgets.QMessageBox.information(self, 'Remove Rig',
                 'Every rig part is Excluded, so there is nothing to remove.\n'
                 'Include the parts you want removed and try again.')
             return
-        scope = (f"Remove {len(parts)} included rig part(s):\n"
+        scope = (f"Remove {len(parts)} rig part(s):\n"
                  f"{', '.join(parts)}\n\n")
         if kept:
             scope += (f"{len(kept)} Excluded part(s) are left built and "
@@ -957,20 +1124,18 @@ class RigTailUI(QtWidgets.QDialog):
                       f"unless other rigging lives in it. Then it stays, "
                       f"with that rigging, the root and the cog.\n\n")
 
-        answer = QtWidgets.QMessageBox.warning(
+        answer = ask(
             self, 'Remove Rig',
             scope +
             'Controls, curves, clusters, FX networks and the FK/IK joint '
             'chains are deleted, along with any animation on them.\n\n'
-            'The BN skeleton is kept in its current pose and the geometry '
-            'stays bound to it.\n\nThis cannot be reliably undone.',
-            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel,
-            QtWidgets.QMessageBox.Cancel)
-        if answer != QtWidgets.QMessageBox.Yes:
+            'The BN skeleton is kept at its rest pose and the geometry '
+            'stays bound to it.\n\nOne undo brings the rig back.')
+        if answer != 'Yes':
             return
 
         try:
-            # One undo chunk, so a failed teardown is not left half-applied
+            # One undo chunk, so a failed teardown can be undone in one step
             cmds.undoInfo(openChunk=True, chunkName='rigTail Remove Rig')
             try:
                 removed = rt_cleanup.remove_rig()
@@ -992,24 +1157,28 @@ class RigTailUI(QtWidgets.QDialog):
 
 class RigPartsEditor(QtWidgets.QDialog):
     '''
-    Pop-up editor for RIGPARTS, with an Include / Exclude split.
+    Pop-up editor for RIGPARTS and RIGPARTS_EXCLUDE.
 
-    Rig parts can be added/removed manually or filled from the current
-    joint selection via 'Get RIGPARTS from Selected Joints'. Rename
-    renames the part in the scene immediately (not deferred to build), so
-    the list and the scene node names never drift apart.
+    One list in RIGPARTS order, which is the order the cog lists the
+    tails' switches and Inherit flags in. Drag a part to move it; untick it
+    to exclude it. Nothing else moves a part: excluding one leaves it in its
+    place, a part added goes beside its neighbors on the cog when the scene
+    still has its switch (rt_cache.place_index), and Get from Selected
+    Joints keeps the order of the parts already listed.
 
-    Two lists side by side, moved between with the arrow buttons or by
-    double-clicking an entry, in the manner of Maya's channel editor.
-    Excluded parts stay in RIGPARTS - they keep their name, stay
-    renameable, and still resolve for L/R pairing - they are simply left
-    alone: Setup does not orient or mirror them and leaves their geometry
-    bound, and the build neither tears their rig down nor rebuilds it.
-    See rt_constants.RIGPARTS_EXCLUDE.
+    Rig parts can be added and removed by hand or filled from the current
+    joint selection. Rename renames the part in the scene right away, not
+    at the build, so the list and the scene's node names always match.
+    Removing a part that is built in the scene asks first, then removes its
+    rig right away; like Rename, it doesn't wait for OK.
 
-    The editor is shared by both windows, so `phase` names the caller
-    ('Setup' or 'Build') for the wording that would otherwise have to
-    describe both at once.
+    Excluded parts stay in RIGPARTS and can be renamed. Setup does not
+    orient or mirror them, and the build leaves their rig as it is. See
+    rt_constants.RIGPARTS_EXCLUDE.
+
+    The editor is shared by both windows, so phase is the caller ('Setup'
+    or 'Build'), for the wording that would otherwise have to describe both
+    at once.
     '''
 
     def __init__(self, parent=None, phase='Setup'):
@@ -1035,10 +1204,9 @@ class RigPartsEditor(QtWidgets.QDialog):
         }
     '''
 
-    # The move column is just two arrows: keep it as narrow as the glyphs.
-    ARROW_W = 20
-    ARROW_H = 22
     BUTTON_H = 26
+    # An excluded part is grayed out, in its place
+    EXCLUDED_COLOR = '#777777'
 
     def setup_ui(self):
         '''Build the dialog layout.'''
@@ -1046,72 +1214,27 @@ class RigPartsEditor(QtWidgets.QDialog):
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(6)
 
+        self.parts_list = QtWidgets.QListWidget()
+        self.parts_list.setSelectionMode(
+            QtWidgets.QAbstractItemView.ExtendedSelection)
+        self.parts_list.setDragDropMode(QtWidgets.QAbstractItemView.InternalMove)
+        self.parts_list.setDefaultDropAction(QtCore.Qt.MoveAction)
+        self.parts_list.setStyleSheet(self.LIST_STYLE)
+        self.parts_list.setToolTip(
+            'Rig parts, in the order the cog lists them. Drag to reorder.\n'
+            'Untick a part to exclude it: Setup and Build then leave its '
+            'joints, rig and geometry as they are.')
         excluded = set(rt_constants.RIGPARTS_EXCLUDE or [])
-        self.list_widget = self._make_list(
-            [p for p in rt_constants.RIGPARTS if p not in excluded],
-            f'Rig parts {self.phase} will process.')
-        self.list_exclude = self._make_list(
-            [p for p in rt_constants.RIGPARTS if p in excluded],
-            'Rig parts held back from both Setup and Build. They keep their '
-            'place in RIGPARTS and their geometry stays bound; Setup leaves '
-            'their joints alone, and the build neither tears their rig down '
-            'nor rebuilds it.\n'
-            'Use this to freeze a finished tail while the rest of the '
-            'roster is iterated on.')
-        # Double-click sends an entry to the other side, like the channel
-        # editor. Move buttons handle multi-selection.
-        self.list_widget.itemDoubleClicked.connect(
-            lambda _: self.move_selected(to_exclude=True))
-        self.list_exclude.itemDoubleClicked.connect(
-            lambda _: self.move_selected(to_exclude=False))
+        for part in rt_constants.RIGPARTS:
+            self._insert_part(part, included=part not in excluded)
+        self.parts_list.itemChanged.connect(self._style_item)
+        self.parts_list.model().rowsMoved.connect(self._refresh_counts)
 
-        self.btn_to_exclude = QtWidgets.QToolButton()
-        self.btn_to_exclude.setArrowType(QtCore.Qt.RightArrow)
-        self.btn_to_exclude.setToolTip('Exclude the selected rig part(s) '
-                                       'from Setup and Build.')
-        self.btn_to_include = QtWidgets.QToolButton()
-        self.btn_to_include.setArrowType(QtCore.Qt.LeftArrow)
-        self.btn_to_include.setToolTip('Include the selected rig part(s) '
-                                       'in Setup and Build again.')
-        for btn in (self.btn_to_exclude, self.btn_to_include):
-            btn.setStyleSheet('''
-                QToolButton {
-                    background-color: #3a3a3a; color: #cccccc;
-                    border: 1px solid #555555; border-radius: 3px;
-                }
-                QToolButton:hover { background-color: #4a4a4a; border-color: #666666; }
-                QToolButton:pressed { background-color: #2a2a2a; }
-            ''')
-            btn.setFixedSize(self.ARROW_W, self.ARROW_H)
-        self.btn_to_exclude.clicked.connect(
-            lambda: self.move_selected(to_exclude=True))
-        self.btn_to_include.clicked.connect(
-            lambda: self.move_selected(to_exclude=False))
-
-        move_col = QtWidgets.QVBoxLayout()
-        move_col.setSpacing(4)
-        move_col.setContentsMargins(2, 0, 2, 0)
-        move_col.addStretch()
-        move_col.addWidget(self.btn_to_exclude)
-        move_col.addWidget(self.btn_to_include)
-        move_col.addStretch()
-
-        self.lbl_include = QtWidgets.QLabel()
-        self.lbl_exclude = QtWidgets.QLabel()
-        include_col = QtWidgets.QVBoxLayout()
-        include_col.setSpacing(3)
-        include_col.addWidget(self.lbl_include)
-        include_col.addWidget(self.list_widget)
-        exclude_col = QtWidgets.QVBoxLayout()
-        exclude_col.setSpacing(3)
-        exclude_col.addWidget(self.lbl_exclude)
-        exclude_col.addWidget(self.list_exclude)
-
-        lists_layout = QtWidgets.QHBoxLayout()
-        lists_layout.setSpacing(0)
-        lists_layout.addLayout(include_col, 1)
-        lists_layout.addLayout(move_col)
-        lists_layout.addLayout(exclude_col, 1)
+        self.lbl_parts = QtWidgets.QLabel()
+        lists_layout = QtWidgets.QVBoxLayout()
+        lists_layout.setSpacing(3)
+        lists_layout.addWidget(self.lbl_parts)
+        lists_layout.addWidget(self.parts_list)
 
         btn_layout = QtWidgets.QHBoxLayout()
         btn_layout.setSpacing(4)
@@ -1119,13 +1242,15 @@ class RigPartsEditor(QtWidgets.QDialog):
         self.btn_rename = QtWidgets.QPushButton('Rename')
         self.btn_remove = QtWidgets.QPushButton('Remove')
         self.btn_add.setToolTip(
-            'Add a new rig part name to the list. Warns if no matching '
-            'joints exist in the scene yet.')
+            'Add a rig part by name. It goes after the selected part, or '
+            'back to its old place if the cog still lists it. Warns if the '
+            'scene has no joints for it.')
         self.btn_rename.setToolTip(
-            'Rename the selected rig part immediately in the scene: every '
-            'node belonging to the part is renamed and RIGPARTS is updated '
-            'to match. Reverts to the old name if the rename fails.')
-        self.btn_remove.setToolTip('Delete the selected rig part from the list.')
+            'Rename the selected rig part and all its nodes in the scene, '
+            'right away. If a node can\'t be renamed, nothing changes.')
+        self.btn_remove.setToolTip(
+            'Take the selected rig parts off the list. If a part is built, '
+            'asks first, then deletes its rig right away.')
         self.btn_add.clicked.connect(self.add_item)
         self.btn_rename.clicked.connect(self.rename_item)
         self.btn_remove.clicked.connect(self.remove_item)
@@ -1139,12 +1264,18 @@ class RigPartsEditor(QtWidgets.QDialog):
 
         self.btn_get_rigparts = QtWidgets.QPushButton('Get from Selected Joints')
         self.btn_get_rigparts.setToolTip(
-            'Replace both lists with {rigname}s extracted from the joints '
-            'selected in the scene (joints must follow the JOINT template). '
-            'Everything lands in Include; any existing exclusion is cleared.')
+            'Replace the list with the rig parts of the selected joints, '
+            'all included. Joint names must follow the JOINT template.')
         self.btn_get_rigparts.clicked.connect(self.get_rigparts_from_selection)
         self.parent().style_button(self.btn_get_rigparts, 2)
-        self.btn_get_rigparts.setFixedHeight(self.BUTTON_H)
+        # The yellow style pads 8px above and below the text, more than a
+        # list-sized button has room for, so this one pads 3px and takes
+        # its height from the font
+        self.btn_get_rigparts.setStyleSheet(
+            self.btn_get_rigparts.styleSheet()
+            + 'QPushButton { padding-top: 3px; padding-bottom: 3px; }')
+        self.btn_get_rigparts.setFixedHeight(max(
+            self.BUTTON_H, self.btn_get_rigparts.fontMetrics().height() + 2 * 3 + 6))
 
         button_box = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel
@@ -1152,12 +1283,12 @@ class RigPartsEditor(QtWidgets.QDialog):
         button_box.accepted.connect(self.accept)
         button_box.rejected.connect(self.reject)
 
-        # Named for the window that opened the editor: both phases honour
+        # Worded for the window that opened the editor: both phases keep to
         # the exclusion, and this is the one place a user checks before
-        # relying on it, so it states the caller's own behaviour rather
-        # than describing both at once.
+        # relying on it, so it describes the caller's own behavior rather
+        # than both at once.
         hint = QtWidgets.QLabel(
-            f'{self.phase} runs on Included parts only.')
+            f'{self.phase} runs on ticked parts only. Drag to reorder.')
         hint.setStyleSheet('color: #999999; font-size: 10px;')
         hint.setWordWrap(True)
 
@@ -1168,59 +1299,58 @@ class RigPartsEditor(QtWidgets.QDialog):
         layout.addWidget(button_box)
         self._refresh_counts()
 
-    def _make_list(self, items, tooltip):
-        '''One styled, multi-select list column.'''
-        widget = QtWidgets.QListWidget()
-        widget.addItems(items)
-        widget.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
-        widget.setStyleSheet(self.LIST_STYLE)
-        widget.setToolTip(tooltip)
-        return widget
+    def _insert_part(self, name, included=True, row=None):
+        '''One checkable, draggable row; appended unless row is given.'''
+        item = QtWidgets.QListWidgetItem(name)
+        item.setFlags(QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsSelectable
+                      | QtCore.Qt.ItemIsUserCheckable | QtCore.Qt.ItemIsDragEnabled)
+        item.setCheckState(QtCore.Qt.Checked if included else QtCore.Qt.Unchecked)
+        if row is None:
+            self.parts_list.addItem(item)
+        else:
+            self.parts_list.insertItem(row, item)
+        self._style_item(item)
+        return item
 
-    def _refresh_counts(self):
-        '''Keep the column headings showing the current counts.'''
-        self.lbl_include.setText(
-            f'Include ({self.list_widget.count()}):')
-        self.lbl_exclude.setText(
-            f'Exclude ({self.list_exclude.count()}):')
+    def _style_item(self, item):
+        '''Gray an excluded part out, in its place.'''
+        excluded = item.checkState() != QtCore.Qt.Checked
+        item.setForeground(QtGui.QColor(self.EXCLUDED_COLOR) if excluded
+                           else QtGui.QBrush())
+        item.setToolTip(f'{item.text()}: excluded' if excluded else '')
+        if hasattr(self, 'lbl_parts'):
+            self._refresh_counts()
 
-    def _current_list(self):
-        '''
-        The list Add/Rename/Remove should act on: whichever holds the
-        current selection, preferring the focused one when both do.
-        '''
-        if self.list_exclude.hasFocus() and self.list_exclude.selectedItems():
-            return self.list_exclude
-        if self.list_widget.selectedItems():
-            return self.list_widget
-        if self.list_exclude.selectedItems():
-            return self.list_exclude
-        return self.list_widget
+    def _names(self):
+        return [self.parts_list.item(i).text()
+                for i in range(self.parts_list.count())]
 
-    def move_selected(self, to_exclude):
-        '''Move the selected entries to the other column.'''
-        source = self.list_widget if to_exclude else self.list_exclude
-        target = self.list_exclude if to_exclude else self.list_widget
-        # Take from the bottom up so the rows above keep their indices,
-        # then add in the original top-down order so a multi-selection does
-        # not arrive reversed.
-        rows = sorted(source.row(item) for item in source.selectedItems())
-        taken = [source.takeItem(row) for row in reversed(rows)]
-        for item in reversed(taken):
-            target.addItem(item)
-        self._refresh_counts()
+    def _refresh_counts(self, *_):
+        '''Keep the heading showing the current counts.'''
+        total = self.parts_list.count()
+        excluded = sum(self.parts_list.item(i).checkState() != QtCore.Qt.Checked
+                       for i in range(total))
+        self.lbl_parts.setText(
+            f'Rig parts ({total - excluded} included, {excluded} excluded):'
+            if excluded else f'Rig parts ({total}):')
 
+    def set_included(self, names, included=True):
+        '''Tick or untick the named parts (scripted use and tests).'''
+        for i in range(self.parts_list.count()):
+            item = self.parts_list.item(i)
+            if item.text() in names:
+                item.setCheckState(QtCore.Qt.Checked if included
+                                   else QtCore.Qt.Unchecked)
     def get_rigparts_from_selection(self):
         '''
-        Replace both lists with rig names extracted from selected joints.
+        Replace the list with the rig names read from the selected joints.
 
-        A joint whose name the template cannot read is REPORTED, not added.
-        Adding its own name was the same length of string but not the same
-        kind of thing: 'BN_L_leg_jnt' entered as a rig part sends every
-        later lookup after 'BN_BN_L_leg_jnt_00_jnt', so the part reads as
-        missing everywhere downstream and the roster looks populated while
-        naming nothing. Saying which joints could not be read, and leaving
-        them out, is the answer the caller can act on.
+        A joint whose name the template can't read is reported, not added.
+        Its own name isn't a rig name: 'BN_L_leg_jnt' entered as a rig part
+        makes every later lookup look for 'BN_BN_L_leg_jnt_00_jnt', so the
+        part is missing everywhere after that, and the list looks full but
+        refers to nothing. Saying which joints couldn't be read, and leaving
+        them out, gives the user something to act on.
         '''
         selected = cmds.ls(selection=True, type='joint')
         if not selected:
@@ -1244,13 +1374,13 @@ class RigPartsEditor(QtWidgets.QDialog):
                 'Joint Chain Builder, or add the rig part by name with Add.')
             return
 
-        # A full reset of the roster, so any previous exclusion goes too -
-        # keeping it would silently hold back a part the user just picked.
-        self.list_widget.clear()
-        self.list_exclude.clear()
-        self.list_widget.addItems(sorted(rignames))
+        # Every part listed is included, since the user has picked it.
+        # Parts already listed keep their order; the rest go to their slot
+        # on the cog.
+        self.parts_list.clear()
+        for name in rt_cache.order_parts(rignames):
+            self._insert_part(name)
         self._refresh_counts()
-
         if unreadable:
             QtWidgets.QMessageBox.warning(self, 'Joints Skipped',
                 f'{len(unreadable)} selected joint(s) do not follow the JOINT '
@@ -1260,16 +1390,28 @@ class RigPartsEditor(QtWidgets.QDialog):
                 'Joint Chain Builder, or add their rig parts with Add.')
 
     def add_item(self):
-        '''Prompt for a new rig part name and append it to Include.'''
+        '''
+        Prompt for a new rig part name and put it in its place: its slot on
+        the cog when the scene still has its switch, otherwise after the
+        selected part, otherwise at the end.
+        '''
         text, ok = QtWidgets.QInputDialog.getText(self, 'Add Rig Part', 'Enter rig part name:')
         if not (ok and text):
             return
         text = text.strip()
         if not text:
             return
-        self.list_widget.addItem(text)
+        names = self._names()
+        if text in names:
+            QtWidgets.QMessageBox.warning(self, 'Already Listed',
+                f"'{text}' is already in the list.")
+            return
+        current = self.parts_list.currentItem()
+        anchor = current.text() if current is not None and current.isSelected() \
+            else None
+        self._insert_part(text, row=rt_cache.place_index(names, text, anchor))
         self._refresh_counts()
-        # Validate/warn: an added name with no joints builds nothing
+        # Check and warn: an added name with no joints builds nothing
         import rig_tail_cleanup as rt_cleanup
         if not rt_cleanup.rigpart_has_joints(text):
             QtWidgets.QMessageBox.warning(self, 'Missing Joints',
@@ -1279,13 +1421,12 @@ class RigPartsEditor(QtWidgets.QDialog):
         '''
         Rename the selected rig part immediately in the scene.
 
-        The scene rename happens now (not on OK): the backend swaps the
-        rigname in every node for the part and updates RIGPARTS/caches, so
-        the list and the scene never drift. A failed rename is reverted and
-        the old name is kept.
+        The scene rename happens now, not on OK: rig_tail_cleanup replaces
+        the rigname in every node of the part and updates RIGPARTS and the
+        caches, so the list and the scene always match. A failed rename is
+        undone and the old name is kept.
         '''
-        widget = self._current_list()
-        item = widget.currentItem()
+        item = self.parts_list.currentItem()
         if item is None or not item.isSelected():
             QtWidgets.QMessageBox.warning(self, 'Warning', 'No rig part selected.')
             return
@@ -1303,12 +1444,12 @@ class RigPartsEditor(QtWidgets.QDialog):
         success, message = rt_cleanup.rename_rigpart(old, new)
         if success:
             item.setText(new)
-            # The scene rename is already committed, so keep the stored
-            # exclusion in step even if the dialog is cancelled afterwards -
-            # otherwise it would still name a part that no longer exists.
+            # The scene is already renamed, so rename the stored exclusion
+            # too, even if the dialog is canceled afterwards.
             stored = rt_constants.RIGPARTS_EXCLUDE or []
             rt_constants.RIGPARTS_EXCLUDE = [new if p == old else p for p in stored]
-            # Backend already updated RIGPARTS/ROOT/caches; refresh main UI
+            # rig_tail_cleanup has updated RIGPARTS, ROOT and the caches;
+            # refresh the main window
             if self.parent():
                 self.parent().load_current_values()
             QtWidgets.QMessageBox.information(self, 'Renamed', message)
@@ -1316,39 +1457,85 @@ class RigPartsEditor(QtWidgets.QDialog):
             QtWidgets.QMessageBox.warning(self, 'Rename Failed', message)
 
     def remove_item(self):
-        '''Delete the selected rig part(s) from whichever column holds them.'''
-        widget = self._current_list()
-        for item in sorted(widget.selectedItems(), key=widget.row, reverse=True):
-            widget.takeItem(widget.row(item))
+        '''
+        Take the selected rig parts off the list.
+
+        A part built in the scene asks first, since its rig is removed with
+        it: right away rather than on OK, so RIGPARTS is updated then too,
+        and a canceled dialog can't leave it listing a part whose rig is
+        gone. A removal that fails keeps every selected part listed.
+        '''
+        items = sorted(self.parts_list.selectedItems(),
+                       key=self.parts_list.row, reverse=True)
+        built = [i.text() for i in reversed(items) if rt_cache.is_built(i.text())]
+        if built:
+            import rig_tail_cleanup as rt_cleanup
+            _, kept = rt_cleanup.removal_scope(built)
+            one = len(built) == 1
+            answer = ask(
+                self, 'Remove Built Rig Part',
+                f'{", ".join(built)} {"is" if one else "are"} built in the '
+                f'scene.\n\nRemove deletes {"its rig" if one else "their rigs"} '
+                'now: controls and the animation on them, curves, FX and '
+                'FK/IK joints. The BN skeleton goes back to its rest pose and '
+                'the geometry stays bound to it. '
+                + ('' if kept else 'No other part is built, so the rig '
+                   'hierarchy goes too, unless other rigging lives in it. ')
+                + ('One undo brings the rig back, but not the name in this '
+                   'list: add it again.' if one else
+                   'One undo brings the rigs back, but not the names in this '
+                   'list: add them again.')
+                + '\n\nExclude keeps '
+                f'{"it as it is, in its" if one else "them as they are, in their"} '
+                'place.', ('Exclude', 'Remove'), default='Exclude')
+            if answer == 'Exclude':
+                self.set_included(built, False)
+                return
+            if answer != 'Remove':
+                return
+            try:
+                # One undo chunk, as for Remove Rig
+                cmds.undoInfo(openChunk=True, chunkName='rigTail Remove Rig Part')
+                try:
+                    rt_cleanup.remove_rig(built)
+                finally:
+                    cmds.undoInfo(closeChunk=True)
+            except Exception as e:
+                QtWidgets.QMessageBox.critical(self, 'Error',
+                    f'Failed to remove {", ".join(built)}:\n{e}')
+                return
+            if self.parent():
+                self.parent().update_display()
+                refresh_windows(self.parent())
+        for item in items:
+            self.parts_list.takeItem(self.parts_list.row(item))
         self._refresh_counts()
 
     def accept(self):
         '''
-        Commit both columns to rt_constants.RIGPARTS / RIGPARTS_EXCLUDE.
+        Write the list to rt_constants.RIGPARTS and RIGPARTS_EXCLUDE.
 
-        RIGPARTS keeps every name, included first then excluded, so the
-        roster survives an exclusion intact; RIGPARTS_EXCLUDE records which
-        of them the Setup phase should skip.
+        RIGPARTS keeps every name in list order, so an exclusion leaves the
+        roster whole and the cog's order follows the list;
+        RIGPARTS_EXCLUDE records which of them Setup and Build skip.
         '''
-        included = [self.list_widget.item(i).text()
-                    for i in range(self.list_widget.count())]
-        excluded = [self.list_exclude.item(i).text()
-                    for i in range(self.list_exclude.count())]
-        rt_constants.RIGPARTS = included + excluded
-        rt_constants.RIGPARTS_EXCLUDE = excluded
+        names = self._names()
+        rt_constants.RIGPARTS = names
+        rt_constants.RIGPARTS_EXCLUDE = [
+            self.parts_list.item(i).text() for i in range(len(names))
+            if self.parts_list.item(i).checkState() != QtCore.Qt.Checked]
         super().accept()
-
 
 class NamingTemplateEditor(QtWidgets.QDialog):
     '''
     Pop-up editor for one section of the naming templates.
 
     Most fields are plain string templates set directly on
-    rig_tail_constants. The 'ikfk' section also edits list/tuple
+    rig_tail_constants. The 'ikfk' section also edits list and tuple
     attribute templates: those are shown as comma-separated values and
-    parsed back on OK. IKFK_SWITCH's enum string is derived from
-    IKFK_MODES, so it is not edited directly; it is rebuilt via
-    rt_constants.rebuild_derived() whenever the dialog is accepted.
+    read back on OK. IKFK_SWITCH's enum string comes from IKFK_MODES, so
+    it isn't edited here; rt_constants.rebuild_derived() makes it again
+    whenever the dialog is accepted.
     '''
 
     # Human-readable titles per section key
@@ -1503,10 +1690,10 @@ class NamingTemplateEditor(QtWidgets.QDialog):
         elif self.section == 'ikfk':
             return {
                 'IKFK': rt_constants.IKFK,
-                # Edit the full list; the active subset (IKFK_MODES) is
-                # re-derived from it for the current build options
+                # Edit the full list; the active modes (IKFK_MODES) are
+                # worked out from it again for the current build options
                 'IKFK_MODES': ', '.join(rt_constants.IKFK_MODES_ALL),
-                # Show (longName, niceName, dv); enum derived from IKFK_MODES
+                # Show (longName, niceName, dv); the enum comes from IKFK_MODES
                 'IKFK_SWITCH': ', '.join([rt_constants.IKFK_SWITCH[0],
                                           rt_constants.IKFK_SWITCH[1],
                                           str(rt_constants.IKFK_SWITCH[3])]),
@@ -1533,8 +1720,10 @@ class NamingTemplateEditor(QtWidgets.QDialog):
                               '3=Float, 4=FK), so they can be renamed '
                               'freely. The FK mode is only offered when '
                               'FK is built alongside IK.',
-                'IKFK_SWITCH': 'Switch attribute shown on every control: '
-                               '(longName, niceName, default mode index).',
+                'IKFK_SWITCH': 'Switch attribute on every control of a tail: '
+                               '(longName, niceName, default mode index).\n'
+                               'A build sets the default mode itself: FK if '
+                               'it is built, otherwise SplineIK.',
             }
         return {}
 
@@ -1559,7 +1748,8 @@ class NamingTemplateEditor(QtWidgets.QDialog):
                             self, 'Warning',
                             'IKFK_SWITCH default index must be an integer.')
                         return
-                    # Placeholder enum; rebuild_derived() fills it from IKFK_MODES below
+                    # Empty enum for now; rebuild_derived() fills it from
+                    # IKFK_MODES below
                     parsed[name] = (items[0], items[1], '', dv)
                 elif name in self.TUPLE_FIELDS:
                     parsed[name] = tuple(items)
@@ -1571,8 +1761,8 @@ class NamingTemplateEditor(QtWidgets.QDialog):
                             'names (SplineIK, IK, Float and optionally '
                             'FK positions).')
                         return
-                    # Commit to the full list; the active IKFK_MODES
-                    # subset is derived from it per build options
+                    # Write the full list; the active IKFK_MODES are worked
+                    # out from it for the build options
                     parsed['IKFK_MODES_ALL'] = items
                 else:
                     parsed[name] = items
@@ -1591,10 +1781,10 @@ class ConstantsEditor(QtWidgets.QDialog):
     control sizes ('size').
     '''
 
-    # Which PRESERVE_CTRL control types each size constant governs.
+    # Which PRESERVE_CTRL control types each size constant controls.
     # Several sizes share a type (every spline control is sized from its
     # own constant but preserved as one set, and IK_CTRL_SZ builds both
-    # the IK and Float sets), so their checkboxes are kept in sync.
+    # the IK and Float sets), so their checkboxes are kept in step.
     PRESERVE_KEYS = {
         'ROOT_CTRL_SZ': ['root'],
         'COG_CTRL_SZ': ['cog'],
@@ -1611,10 +1801,15 @@ class ConstantsEditor(QtWidgets.QDialog):
         'SPLINE_TOP_SZ': ['spline'],
     }
 
-    def __init__(self, section, parent=None):
+    # The title of each section, as on the button that opens it
+    TITLES = {'num': 'Number of Controls', 'size': 'Control Size'}
+
+    def __init__(self, section, parent=None, keep_shapes=False):
         super().__init__(parent)
         self.section = section
-        self.setWindowTitle(f'Edit Constants: {section.title()}')
+        # Keep Shapes keeps every type, so the Preserve boxes do nothing
+        self.keep_shapes = keep_shapes
+        self.setWindowTitle(f'Edit Constants: {self.TITLES[section]}')
         self.setMinimumSize(480, 440)
         self.fields = {}
         self.preserve_fields = {}
@@ -1622,8 +1817,8 @@ class ConstantsEditor(QtWidgets.QDialog):
 
     def on_preserve_toggled(self, name, checked):
         '''
-        Grey out the size this checkbox governs, and keep checkboxes that
-        share a control type in step so the same flag cannot be shown
+        Gray out the size this checkbox controls, and keep checkboxes that
+        share a control type in step, so the same flag can't be shown
         checked on one row and unchecked on another.
         '''
         spinbox = self.fields.get(name)
@@ -1648,11 +1843,17 @@ class ConstantsEditor(QtWidgets.QDialog):
         layout.setContentsMargins(15, 15, 15, 15)
 
         if self.section == 'size':
-            note = QtWidgets.QLabel(
+            text = (
+                'Keep Shapes is on, so these sizes have no effect on existing '
+                'controls. They only count for new ones. To resize existing '
+                'controls, turn Keep Shapes off and build again. Types ticked '
+                'Preserve stay as they are even then.'
+                if self.keep_shapes else
                 'Preserve keeps an existing control\'s curves as they are, '
                 'so hand-tuned shapes survive a rebuild. The size next to it '
                 'then has no effect and is greyed out. Controls that do not '
                 'exist yet are always built from the size.')
+            note = QtWidgets.QLabel(text)
             note.setWordWrap(True)
             note.setStyleSheet('color: #999999; padding-bottom: 6px;')
             layout.addWidget(note)
@@ -1697,11 +1898,12 @@ class ConstantsEditor(QtWidgets.QDialog):
             checkbox = QtWidgets.QCheckBox('Preserve')
             checkbox.setChecked(bool(rt_constants.PRESERVE_CTRL.get(keys[0], False)))
             checkbox.setToolTip(
-                f"Keep existing shapes for: {', '.join(keys)}.\n"
-                f'{name} is ignored while this is checked.')
+                f"Keep the existing shapes of: {', '.join(keys)}.\n"
+                f'{name} then only counts for new controls.')
             checkbox.toggled.connect(
                 lambda checked, n=name: self.on_preserve_toggled(n, checked))
-            spinbox.setEnabled(not checkbox.isChecked())
+            checkbox.setEnabled(not self.keep_shapes)
+            spinbox.setEnabled(self.keep_shapes or not checkbox.isChecked())
             self.preserve_fields[name] = checkbox
 
             row = QtWidgets.QWidget()
@@ -1752,7 +1954,7 @@ class ConstantsEditor(QtWidgets.QDialog):
         return {}
 
     def accept(self):
-        '''Commit all spinbox values and Preserve flags to rig_tail_constants.'''
+        '''Write all spinbox values and Preserve flags to rig_tail_constants.'''
         for name, spinbox in self.fields.items():
             setattr(rt_constants, name, spinbox.value())
         # Written into the existing dict so any control type without a
@@ -1777,24 +1979,22 @@ def show_ui():
     so closing and reopening keeps the current values and whichever
     config file was loaded.
 
-    What does reset them is reloading rig_tail_constants, since that
-    re-executes the module and runs load_config() again. Reopening with
+    What does reset them is a fresh import of rig_tail_constants, which
+    runs load_config() again. Reopening with
 
         rig_tail.main()          (or rig_tail_build_ui.show_ui())
 
-    keeps the session's settings; the usual development snippet
-
-        il.reload(rig_tail); rig_tail.main()
-
-    reloads every module, constants included, and starts from the config
-    file or the module defaults.
+    keeps the session's settings. Tail Reload drops every Rig Tail module,
+    constants included, and starts again from the config file or the
+    module defaults.
     '''
     global rig_tail_window
-    try:
-        rig_tail_window.close()
-        rig_tail_window.deleteLater()
-    except:
-        pass
+    # Found by object name, not by the module global, which the shelf
+    # button has already dropped while the window it pointed to stays open.
+    # Closing it writes its fields back, and the new window reads them.
+    for old in settings_windows((BUILDER_NAME,), visible=False):
+        old.close()
+        old.deleteLater()
 
     parent = get_maya_window()
     rig_tail_window = RigTailUI(parent=parent)
