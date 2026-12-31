@@ -1086,6 +1086,10 @@ alone.
 
 - A joint that is added with no weight doesn't move the mesh until you paint it.
   The window asks before a build does this.
+- A mesh in `geometry` that you skinned yourself, such as the body, moves twice
+  as far when you move the top group. Move the rig with the root control, or set
+  **Relative Space Mode** on the mesh's skinCluster to **Local**. The build does
+  that for the meshes it binds, except one that was moved after it was bound.
 - Setup follows the same two options. See
   [Geometry during Setup](#geometry-during-setup).
 
@@ -1547,6 +1551,9 @@ counts joints or controls, and `nn` counts variable FK controls.
   referenced meshes. A chain that already has a parent stays under it.
 - A build with FK only puts the FK chain under `skeleton`, and makes no
   `FK_skeleton` or `IK_skeleton`.
+- You can place the rig in a scene by moving or rotating the top group. The
+  tails and their meshes follow it in one piece. To scale the rig, use the root
+  control: the IK modes don't follow a scale on the top group.
 
 ### Build order
 

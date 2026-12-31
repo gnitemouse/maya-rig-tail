@@ -1240,6 +1240,10 @@ def build_advanced_twist(ikhandle, start_obj, end_obj, start_vec, end_vec,
     twists along its whole length. The up axis is the same on both sides,
     since each side has its own mirrored up objects.
 
+    The up objects are read in world space, as the solver expects. Their
+    local matrix misses a turn of the rig's top group, and the chain would
+    roll by it.
+
     Arguments
         ikhandle (str): spline ik handle
         start_obj (str): First obj (cluster transform) for twist
@@ -1271,8 +1275,8 @@ def build_advanced_twist(ikhandle, start_obj, end_obj, start_vec, end_vec,
                  f'up +{up.upper()}')
 
     # Start / end obj
-    rt_maya.ensure_connect(f'{start_obj}.xformMatrix', f'{ikhandle}.dWorldUpMatrix')
-    rt_maya.ensure_connect(f'{end_obj}.xformMatrix', f'{ikhandle}.dWorldUpMatrixEnd')
+    rt_maya.ensure_connect(f'{start_obj}.worldMatrix[0]', f'{ikhandle}.dWorldUpMatrix')
+    rt_maya.ensure_connect(f'{end_obj}.worldMatrix[0]', f'{ikhandle}.dWorldUpMatrixEnd')
 
     # Start / end vec
     cmds.setAttr(f'{ikhandle}.dWorldUpVectorX', start_vec[0])

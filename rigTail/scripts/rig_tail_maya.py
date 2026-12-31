@@ -125,6 +125,7 @@ Functions:
         find_geometry_for_rigname: the meshes of a rig part
         report_missing_geometry: warn about parts without a mesh
         bind_skincluster: bind one mesh or curve
+        follow_joints_only: keep a mesh from moving twice with the rig
         unbind_skincluster: unbind it
         find_skincluster: the skinCluster of a mesh
         mesh_skinclusters: the skinClusters that deform a mesh itself
@@ -1747,12 +1748,44 @@ def bind_geometry(rigname):
     for geo in geos:
         if geometry_matches_rigname(rigname, geo, warn=True):
             geo_leaf = geo.split('|')[-1]
-            bind_skincluster(rt_constants.JOINTS_BN[rigname], geo,
-                             f'{geo_leaf}_skinCluster',
-                             preserve=keep_weights())
+            skin = bind_skincluster(rt_constants.JOINTS_BN[rigname], geo,
+                                    f'{geo_leaf}_skinCluster',
+                                    preserve=keep_weights())
+            follow_joints_only(skin, geo)
             bound.append(geo_leaf)
     if not bound:
         logger.trace(f'{rigname}: No geometry named after rig part, skip bind')
+
+
+# skinCluster.relativeSpaceMode
+RELATIVE_LOCAL = 1
+
+
+def follow_joints_only(skincluster, geo):
+    '''
+    Let a mesh follow its joints, and not the groups above it as well.
+
+    The mesh and the joints are both under the rig's top group. A
+    skinCluster works in world space by default, so moving that group moves
+    the mesh twice: once with the joints and once with its parent.
+
+    The mesh's own transform then has no effect. A mesh that somebody moved
+    after it was bound would jump back, so that one is left as it is.
+
+    Arguments
+        skincluster (str): skinCluster of the mesh
+        geo (str): Mesh transform
+    '''
+    bound = om.MMatrix(cmds.getAttr(f'{skincluster}.geomMatrix'))
+    now = om.MMatrix(cmds.getAttr(f'{geo}.worldMatrix[0]'))
+    top = om.MMatrix(cmds.getAttr(
+        f"{rt_naming.fstr('', rt_constants.ROOT_GRP)}.worldMatrix[0]"))
+    # Where it was bound, or carried from there by the top group
+    if now.isEquivalent(bound, 1e-4) or now.isEquivalent(bound * top, 1e-4):
+        cmds.setAttr(f'{skincluster}.relativeSpaceMode', RELATIVE_LOCAL)
+    else:
+        logger.debug(f"'{_leaf(geo)}' was moved after it was bound, so it "
+                     f"doesn't follow the rig's top group")
 
 
 def geometry_transforms(root=None):
@@ -2075,7 +2108,28 @@ def _chain_influence_joints(rigname):
     return joints
 
 
-def _rest_drift(bind_pre, joint):
+def _rest_offset(skincluster):
+    '''
+    What bindPreMatrix * the joint's world matrix gives at rest.
+
+    That is the identity while the mesh's own transform counts. On a mesh
+    that follows its joints only (follow_joints_only), the skinCluster also
+    has to bring it from where it was bound to where it is now.
+
+    Arguments
+        skincluster (str): skinCluster
+
+    Return
+        MMatrix: the rest offset
+    '''
+    if cmds.getAttr(f'{skincluster}.relativeSpaceMode') != RELATIVE_LOCAL:
+        return om.MMatrix()
+    shape = cmds.skinCluster(skincluster, q=True, geometry=True)[0]
+    bound = om.MMatrix(cmds.getAttr(f'{skincluster}.geomMatrix'))
+    return bound.inverse() * om.MMatrix(cmds.getAttr(f'{shape}.worldMatrix[0]'))
+
+
+def _rest_drift(bind_pre, joint, offset=IDENTITY_MATRIX):
     '''
     How far a joint has moved since the skinCluster's rest pose was set.
 
@@ -2086,13 +2140,14 @@ def _rest_drift(bind_pre, joint):
     Arguments
         bind_pre (list): Stored bindPreMatrix (16 floats)
         joint (str): Influence joint
+        offset (MMatrix): _rest_offset of the skinCluster
 
     Return
         tuple: (distance moved in scene units, largest change of a
             rotation term)
     '''
     delta = om.MMatrix(bind_pre) * om.MMatrix(
-        cmds.getAttr(f'{joint}.worldMatrix[0]'))
+        cmds.getAttr(f'{joint}.worldMatrix[0]')) * offset.inverse()
     pos = om.MVector(delta[12], delta[13], delta[14]).length()
     rot = max(abs(delta[r * 4 + c] - (1.0 if r == c else 0.0))
               for r in range(3) for c in range(3))
@@ -2158,18 +2213,19 @@ def rebaseline_skin(rigname, tolerance=None):
     # or not it is named the way the convention asks.
     for skincluster in skinclusters_for_joints(joints):
         indices = skin_influence_indices(skincluster)
+        offset = _rest_offset(skincluster)
         written, max_drift = [], 0.0
         for jnt in joints:
             index = indices.get(_leaf(jnt))
             if index is None:
                 continue
             plug = f'{skincluster}.bindPreMatrix[{index}]'
-            pos, rot = _rest_drift(cmds.getAttr(plug), jnt)
+            pos, rot = _rest_drift(cmds.getAttr(plug), jnt, offset)
             max_drift = max(max_drift, pos)
             if pos <= tolerance and rot <= 1e-5:
                 continue
-            cmds.setAttr(plug, cmds.getAttr(f'{jnt}.worldInverseMatrix[0]'),
-                         type='matrix')
+            inverse = om.MMatrix(cmds.getAttr(f'{jnt}.worldInverseMatrix[0]'))
+            cmds.setAttr(plug, list(offset * inverse), type='matrix')
             written.append(jnt)
         updated = len(written)
         # Only what was written: a joint whose rest pose is unchanged needs
@@ -2284,7 +2340,8 @@ def bind_skincluster(joints, node, name, preserve=False):
             _delete_orphan_bindposes(poses)
 
     # bm=0: closest-distance bind method
-    return cmds.skinCluster(joints, node, n=name, nw=1, bm=0, sm=0, mi=4, tsb=True)
+    return cmds.skinCluster(joints, node, n=name, nw=1, bm=0, sm=0, mi=4,
+                            tsb=True)[0]
 
 
 def mesh_skinclusters(node):

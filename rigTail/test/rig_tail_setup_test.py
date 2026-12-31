@@ -978,11 +978,12 @@ def check_skin(rigname=DEFAULT_CHAIN):
         total = len(cmds.skinCluster(skincluster, q=True, inf=True) or [])
         bound = [j for j in joints if j.split('|')[-1] in indices]
         missing = [j for j in joints if j.split('|')[-1] not in indices]
+        offset = rt_maya._rest_offset(skincluster)
         drift = 0.0
         for jnt in bound:
             index = indices[jnt.split('|')[-1]]
             pos, _ = rt_maya._rest_drift(
-                cmds.getAttr(f'{skincluster}.bindPreMatrix[{index}]'), jnt)
+                cmds.getAttr(f'{skincluster}.bindPreMatrix[{index}]'), jnt, offset)
             drift = max(drift, pos)
         print(f"  {leaf}: '{skincluster}', {total} influence(s), "
               f'{len(bound)}/{len(joints)} of this chain, '

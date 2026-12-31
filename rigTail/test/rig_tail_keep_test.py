@@ -32,6 +32,8 @@ Functions:
     test_root_toggles: the visibility toggles on the root
     test_posed_body: a rebuild while the root and cog are posed
     test_moved_rig: a rebuild after the whole rig was moved
+    test_top_group: the joints and meshes move with the top group, no more
+        and no less
     test_selected: a build of the selected tail keeps the other tails too
     test_single: a build of one tail leaves the others and the rig's
         settings alone
@@ -47,6 +49,7 @@ Functions:
 import os
 import tempfile
 
+import maya.api.OpenMaya as om
 import maya.cmds as cmds
 
 import rig_tail as rt
@@ -57,6 +60,7 @@ import rig_tail_control as rt_control
 import rig_tail_keep as rt_keep
 import rig_tail_layout as rt_layout
 import rig_tail_maya as rt_maya
+import rig_tail_meta as rt_meta
 import rig_tail_mirror as rt_mirror
 import rig_tail_naming as rt_naming
 import rig_tail_restpose as rt_rest
@@ -954,6 +958,116 @@ def test_moved_rig(force=False):
     return check.ok()
 
 
+def test_top_group(force=False):
+    '''The joints, controls and meshes move with the top group exactly.'''
+    check = Checks('TOP GROUP MOVED')
+    rt_constants.KEEP_WEIGHTS = True
+    _new()
+    top = rt_naming.fstr('', rt_constants.ROOT_GRP)
+    joints = [j for p in PAIR for j in rt_constants.JOINTS_BN[p]]
+
+    def move(t=(0, 0, 0), r=(0, 0, 0)):
+        cmds.setAttr(f'{top}.translate', *t)
+        cmds.setAttr(f'{top}.rotate', *r)
+
+    def places():
+        points = []
+        for node in joints + _controls(PAIR):
+            points.append(_world(node)[12:15])
+        for part in PAIR:
+            flat = cmds.xform(f'{part}_geo.vtx[*]', q=True, ws=True, t=True)
+            points += [flat[i:i + 3] for i in range(0, len(flat), 3)]
+        # Two more points on each joint, for its rotation
+        for joint in joints:
+            matrix = om.MMatrix(_world(joint))
+            points += [list(om.MPoint(p) * matrix)[:3] for p in ((1, 0, 0), (0, 1, 0))]
+        return points
+
+    def off(a, b, matrix=om.MMatrix()):
+        return max((om.MPoint(p) * matrix).distanceTo(om.MPoint(q))
+                   for p, q in zip(a, b))
+
+    def pose(mode):
+        for part in PAIR:
+            rig = rt_meta.find_rig(part, '')
+            cmds.setAttr(rig.mode_plug(), mode)
+            for i, ctrl in enumerate(rig.mode_controls(rig.modes[mode])):
+                for attr, value in (('translateX', 0.3 * i), ('rotateZ', 8), ('rotateY', 5)):
+                    if cmds.getAttr(f'{ctrl}.{attr}', settable=True):
+                        cmds.setAttr(f'{ctrl}.{attr}', value)
+
+    def follows(label):
+        for mode in range(4):
+            pose(mode)
+            for name, t, r in (('moved', (10, 30, 0), (0, 0, 0)),
+                               ('turned', (0, 0, 0), (20, 30, 40))):
+                move()
+                rest = places()
+                move(t, r)
+                error = off(rest, places(), om.MMatrix(_world(top)))
+                # The last CV of the solver curve is a little off after any
+                # turn, one of root_ctrl too
+                check(f'{label}, mode {mode}, {name}: it stays in one piece',
+                      error < 0.02, error)
+        move()
+
+    def meshes():
+        for part in PAIR:
+            mesh = cmds.polyCylinder(n=f'{part}_geo', sy=8, h=20, ax=(0, 0, 1))[0]
+            cmds.xform(mesh, ws=True, t=_world(f'BN_{part}_05_jnt')[12:15])
+            cmds.parent(mesh, 'geometry')
+        _build(bind_geometry=True)
+
+    meshes()
+    follows('a new rig')
+    for full, word in KINDS:
+        pose(1)
+        home = places()
+        move((10, 30, 0), (20, 30, 40))
+        _build(bind_geometry=True, force_rebuild=full)
+        move()
+        error = off(home, places())
+        check(f'{word} rebuild while it is moved: it goes back', error < 1e-3, error)
+        follows(f'{word} rebuild')
+
+    # A mesh that was bound by an older version, or by hand
+    skins = [rt_maya.find_skincluster(f'{p}_geo') for p in PAIR]
+    for skin in skins:
+        cmds.setAttr(f'{skin}.relativeSpaceMode', 0)
+    move((10, 30, 0))
+    _build(bind_geometry=True)
+    follows('a mesh bound before')
+    # One that was placed by hand afterwards stays where it is
+    cmds.setAttr(f'{skins[0]}.relativeSpaceMode', 0)
+    for axis in 'XYZ':
+        cmds.setAttr(f'L_tail_geo.translate{axis}', lock=False)
+    cmds.move(0, 4, 0, 'L_tail_geo', r=True)
+    before = places()
+    _build(bind_geometry=True)
+    error = off(before, places())
+    check('a mesh placed by hand after binding stays there', error < 1e-3, error)
+
+    # A new rest pose, as Setup makes it, under a group that has been moved
+    _new()
+    meshes()
+    rt_cleanup.remove_rig()
+    group = cmds.group('BN_L_tail_00_jnt', 'L_tail_geo')
+    cmds.setAttr(f'{group}.translate', 10, 30, 0)
+    cmds.setAttr(f'{group}.rotate', 20, 30, 40)
+    before = cmds.xform('L_tail_geo.vtx[*]', q=True, ws=True, t=True)
+    joint = 'BN_L_tail_04_jnt'
+    kids = cmds.listRelatives(joint, c=True, f=True)
+    kids = cmds.parent(kids, w=True)
+    cmds.rotate(30, 0, 0, joint, r=True, os=True)
+    cmds.parent(kids, joint)
+    check('a turned joint bends the mesh first', not _close(
+        before, cmds.xform('L_tail_geo.vtx[*]', q=True, ws=True, t=True)))
+    rt_maya.rebaseline_skin('L_tail')
+    check('a new rest pose leaves the mesh where it is', _close(
+        before, cmds.xform('L_tail_geo.vtx[*]', q=True, ws=True, t=True)))
+    return check.ok()
+
+
 def test_selected(force=False):
     '''
     rig_tail_selected builds every included tail, not only the one whose
@@ -1297,7 +1411,7 @@ def test_config(force=False):
 TESTS = (test_like_new, test_controls_stay, test_children, test_mesh_history,
          test_keys, test_links, test_linked_controls, test_changed_counts,
          test_constraints, test_added_targets, test_shapes,
-         test_root_toggles, test_posed_body, test_moved_rig, test_selected, test_single,
+         test_root_toggles, test_posed_body, test_moved_rig, test_top_group, test_selected, test_single,
          test_single_names, test_single_roster, test_new_session, test_undo, test_failed_build, test_losses, test_config)
 
 
