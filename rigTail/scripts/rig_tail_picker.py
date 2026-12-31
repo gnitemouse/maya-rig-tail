@@ -761,7 +761,10 @@ class TailPicker(QtWidgets.QDialog):
         self._tail_picked()
 
     def _tail_picked(self, node=None):
-        '''Show node's tail, or the first picked; keep what the toggles select.'''
+        '''
+        Show node's tail, or the first picked one, and keep what the
+        toggles select.
+        '''
         if node is None:
             items = self.tail_list.selectedItems()
             node = items[0].data(QtCore.Qt.UserRole) if items else None
@@ -1121,7 +1124,7 @@ class TailPicker(QtWidgets.QDialog):
 
     @contextmanager
     def _busy(self):
-        '''A wait cursor while a switch or match runs.'''
+        '''A wait cursor while a switch, a match or a Pose or Key call runs.'''
         try:
             cmds.waitCursor(state=True)
         except RuntimeError:
@@ -1198,7 +1201,10 @@ class TailPicker(QtWidgets.QDialog):
             self._report(f'Offset the keys, {step:+d} frames from one control to the next')
 
     def copy_keys(self):
-        '''Keep the target's keys for paste_keys. Without any, keep the last copy.'''
+        '''
+        Keep the target's keys for paste_keys. Without any, the last copy
+        stays.
+        '''
         frames = self._highlighted()
         keys = self._pose('Copy Keys', rt_pose.copy_keys, frames=frames,
                           **self._key_flags())

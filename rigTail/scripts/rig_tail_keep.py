@@ -58,9 +58,9 @@ WHAT EACH OPTION COVERS
 
     The ALL TAILS attributes and the keys of the Inherit flags on the cog are
     always kept, and so is the pose of the root and the cog. Tails that
-    aren't being built use them too. Where the whole rig was moved is kept as well: the
-    top group, and the offsetParentMatrix of the root and cog. The build
-    runs with them at rest, as when the rig was first built.
+    aren't being built use them too. Where the whole rig was moved is kept
+    as well: the top group, and the offsetParentMatrix of the root and cog.
+    The build runs with them at rest, as when the rig was first built.
 
 ADDING TO IT
 
@@ -461,7 +461,10 @@ def _has_keys(plug):
 
 
 def _animation_on(ctrl):
-    '''What Keep Keys covers on a control: a list of 'keys', 'pose', 'attributes'.'''
+    '''
+    What Keep Keys covers on a control: a list of 'keys', 'pose' and
+    'attributes'.
+    '''
     out = []
     dials = _dials(ctrl)
     for attr in CHANNELS + ['visibility', OPM] + dials:

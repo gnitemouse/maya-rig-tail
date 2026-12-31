@@ -35,14 +35,12 @@ WHETHER THE RIG CAN BE USED AGAIN
         the joints of the part aren't known yet, as in a new session
         a joint is missing, or there are more or fewer than before
         a joint moved further than JOINT_POS_TOLERANCE
-        the tail in the scene isn't the one that the last build left, as
-        after opening another scene
+        the tail isn't the one the last build left, as after opening a scene
         the control counts, INDIV_FK, or the choice of FK and IK changed
 
-    The first three are checked for each part (validate_cache_joints), and
-    so is the fourth (is_last_build). The last is checked for the whole rig
-    (validate_cache_structure). What the last build
-    had is kept in rt_constants.LAST_BUILD.
+    The first four are checked for each part (validate_cache_joints and
+    is_last_build), the last for the whole rig (validate_cache_structure).
+    What the last build had is kept in rt_constants.LAST_BUILD.
 
 THINGS TO WATCH FOR
 

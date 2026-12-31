@@ -551,8 +551,8 @@ def test_cog_layout(force=False):
 
     The controls start with the labels of older builds, ALL TAILS and
     Inherit, and get the new ones on the light rebuild. The flags start with
-    the default of older builds, Cog. Every rebuild puts a tail on Cog on
-    Base with its motion kept, unless its flag has keys.
+    the default of older builds, Cog. Every rebuild switches a tail on Cog
+    to Base with its motion kept, unless its flag has keys.
 
     Arguments
         force (bool): Discard unsaved changes in the open scene

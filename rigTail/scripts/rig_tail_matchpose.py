@@ -1986,6 +1986,9 @@ def key_for_switch(plug, key):
     Arguments
         plug (str): The switch
         key (bool or None): as in match_and_switch
+
+    Return
+        bool or None: the key argument to use
     '''
     if key is None and rt_meta.animated(plug)[1]:
         return True

@@ -682,7 +682,7 @@ def _pairs_to_paste(copied, target, mode):
 
 
 def _source_for(copied, rig):
-    '''What was copied for a tail: see HOW A COPY IS PASTED. None for nothing.'''
+    '''What was copied for a tail (HOW A COPY IS PASTED), or None.'''
     if len(copied) == 1:
         return list(copied.values())[0]
     if _tail_key(rig) in copied:
@@ -940,7 +940,7 @@ def _flags(rig, switch, inherit):
 
 
 def _frame_range(frames):
-    '''(first, last) of a range of frames, or the current frame twice for None.'''
+    '''(first, last) of a range of frames; the current frame twice for None.'''
     now = cmds.currentTime(q=True)
     return frames or (now, now)
 
@@ -1043,7 +1043,7 @@ def _write_keys(plug, curve, start, length):
 
 
 def _follow_curve(plug):
-    '''Set a channel to its curve's value at the current frame, if it has a curve.'''
+    '''Set a channel to its curve's value at the current frame, if keyed.'''
     node, attr = plug.split('.', 1)
     now = cmds.currentTime(q=True)
     value = cmds.keyframe(node, attribute=attr, q=True, eval=True, time=(now,))
@@ -1200,7 +1200,7 @@ def _set(plug, value, written, skipped):
 
 
 def _switch_mode(rig, mode, written, skipped):
-    '''Put a tail in a mode through its switch. None leaves the mode as it is.'''
+    '''Put a tail in a mode through its switch. None leaves the mode alone.'''
     if mode is None or rig.mode() == mode:
         return
     plug = rig.mode_plug()
