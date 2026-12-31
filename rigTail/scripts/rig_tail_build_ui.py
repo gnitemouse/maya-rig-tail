@@ -391,22 +391,28 @@ class RigTailUI(QtWidgets.QDialog):
             build_layout.addWidget(sub, row, 2)
         build_layout.setColumnStretch(3, 1)
 
-        # Features and Keep share four columns. The Rig boxes have longer
-        # labels, so each takes two or more of them. Bind Geometry comes
-        # first, right above the box that it grays out, Weights.
+        # Features and Keep share four columns, all as wide as their longest
+        # label. The Rig boxes are longer, so each takes two columns. Bind
+        # Geometry comes first, right above the box that it grays out,
+        # Weights.
         rows_layout.setVerticalSpacing(14)
         rows = (
             ('Features:', ((self.chk_wave, 1, 1), (self.chk_curl, 2, 1),
                            (self.chk_noise, 3, 1), (self.chk_loop, 4, 1))),
-            ('Rig:', ((self.chk_bind, 1, 2), (self.chk_main, 3, 3))),
+            ('Rig:', ((self.chk_bind, 1, 2), (self.chk_main, 3, 2))),
             ('Keep:', ((self.chk_keep, 1, 1), (self.chk_keep_constraints, 2, 1),
                        (self.chk_keep_keys, 3, 1), (self.chk_keep_shapes, 4, 1))),
         )
+        width = 0
         for row, (text, boxes) in enumerate(rows):
             rows_layout.addWidget(label(text), row, 0)
             for box, column, span in boxes:
                 self.style_checkbox(box)
                 rows_layout.addWidget(box, row, column, 1, span)
+                if span == 1:
+                    width = max(width, box.sizeHint().width())
+        for column in range(1, 5):
+            rows_layout.setColumnMinimumWidth(column, width)
         rows_layout.setColumnStretch(5, 1)
 
         options_group.setLayout(options_layout)
