@@ -566,7 +566,7 @@ def _choose_destination(src_dir, modules_dir):
                   'folder) puts them on the path.',
             align='left')
         cmds.text(
-            label="- 'Chain Builder' creates and re-spaces joint chains.",
+            label="- 'Joint Chain Builder' creates and re-spaces joint chains.",
             align='left')
         cmds.text(
             label="- 'Tail Setup' orients and mirrors the skeleton.",
@@ -585,7 +585,7 @@ def _choose_destination(src_dir, modules_dir):
 
         cmds.text(label='Which shelf buttons should be installed?', align='left')
         boxes = {}
-        boxes[CHAIN] = cmds.checkBox(label='Chain Builder', value=True)
+        boxes[CHAIN] = cmds.checkBox(label='Joint Chain Builder', value=True)
         boxes[SETUP] = cmds.checkBox(label='Tail Setup', value=True)
         # Ticked and disabled, so the Builder reads as going in rather than
         # as an option that went missing
@@ -780,7 +780,7 @@ def _add_shelf_buttons(icons_dir, tool_dir, selection, test_dir=None):
         RELOAD: _reload_command(selection, tests=bool(test_dir)),
     }
     annotations = {
-        CHAIN: 'Chain Builder UI (create and re-space joint chains)',
+        CHAIN: 'Joint Chain Builder UI (create and re-space joint chains)',
         SETUP: 'Tail Setup UI (orient and mirror the skeleton)',
         BUILD: 'Tail Builder UI (build the rig)',
         PICKER: 'Tail Picker UI (select, pose, match and switch spaces)',

@@ -1801,12 +1801,15 @@ class ConstantsEditor(QtWidgets.QDialog):
         'SPLINE_TOP_SZ': ['spline'],
     }
 
+    # The title of each section, as on the button that opens it
+    TITLES = {'num': 'Number of Controls', 'size': 'Control Size'}
+
     def __init__(self, section, parent=None, keep_shapes=False):
         super().__init__(parent)
         self.section = section
         # Keep Shapes keeps every type, so the Preserve boxes do nothing
         self.keep_shapes = keep_shapes
-        self.setWindowTitle(f'Edit Constants: {section.title()}')
+        self.setWindowTitle(f'Edit Constants: {self.TITLES[section]}')
         self.setMinimumSize(480, 440)
         self.fields = {}
         self.preserve_fields = {}
