@@ -135,8 +135,8 @@ TOGGLES = (('All Controls', 'all', 'every control of the picked tails', ''),
 POSE_BUTTONS = (
     ('Copy', 'copy_pose', 'polyCopyUV', 'Copy the pose'),
     ('Paste', 'paste_pose', 'polyPasteUV', 'Paste the copied pose onto the picked tails'),
-    ('Flip', 'flip', 'polyFlip', 'Swap the poses of the two sides'),
-    ('Mirror', 'mirror', 'kinMirrorJoint_S', 'Pose the other side as the mirror image'),
+    ('Flip', 'flip', 'flipU', 'Swap the poses of the two sides'),
+    ('Mirror', 'mirror', 'polySymmetrizeUV', 'Pose the other side as the mirror image'),
     ('Reset', 'reset', 'refresh', 'Put every channel back to its default'))
 KEY_BUTTONS = (
     ('Copy', 'copy_keys', 'polyCopyUV',
