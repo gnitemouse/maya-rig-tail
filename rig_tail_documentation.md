@@ -317,7 +317,8 @@ all its tails. They stay when no tail is picked, and then select those of the
 last tail shown. The other buttons in the window leave these two controls alone.
 
 Every action is one undo step. It sets keys only on channels that are already
-animated, except **Key**, which keys them all.
+animated. **Key** keys them all, and so does a match or a space switch on a tail
+whose switch has keys.
 
 **Limits**
 
@@ -1124,9 +1125,11 @@ posed first, so that the joints stay where they are.
 | Change mode and hold the pose | Tick **Match pose when switching**, then click a mode under **Switch Mode to** |
 | Pose the current mode like another mode, without switching | Click that mode under **Match Pose to** |
 
-A match is one undo step. It sets keys only on channels that are already
-animated: one on the current frame, and one on the frame before. The second
-holds the old motion, so the frames before the match stay as they were.
+A match is one undo step. If the tail's **IKFK Switch** has keys, the match keys
+every channel it writes: one key on the current frame, and one on the frame
+before. The second holds the old motion, so the frames before the match stay as
+they were. If the switch has no keys, only channels that are already animated
+are keyed.
 
 Every mode uses the up-vector controls and the tail's own **Stretch**, so their
 keys after the match were made for the old mode. If the **IKFK Switch** is keyed
@@ -1162,9 +1165,9 @@ to that frame, and keys their old value there.
 - When the switch goes back to a mode that has its own animation, the tail jumps
   to that animation. To go back without a jump, delete the switch's key on that
   frame and match back to the mode there.
-- A channel without keys has one value for the whole shot, so a match changes it
-  on every frame. Key the controls and the **IKFK Switch** before the first match
-  in an animated shot.
+- If the **IKFK Switch** has no keys, the match changes the mode for the whole
+  shot, and so does any channel without keys. Key the switch before the first
+  match in an animated shot.
 - If a curve is set to repeat before or after its keys, such as with Cycle, the
   new keys are repeated too, and earlier frames can change. Bake the curve first.
 - Matching out of FK needs the rest frames that a build stores in the tail's
@@ -1181,8 +1184,9 @@ to that frame, and keys their old value there.
 | `check_match(rig, mode, source=None)` | Raises the error that `match_and_switch` would raise, and changes nothing |
 
 - `mode` is a mode's name or index.
-- `key=None` keys what is already animated, `True` keys every channel the match
-  writes, and `False` keys nothing. A channel that is keyed also gets a key on the
+- `key=None` keys every channel the match writes if the mode switch has keys, and
+  otherwise what is already animated. `True` keys every channel, and `False`
+  keys nothing. A channel that is keyed also gets a key on the
   frame before, which holds its old value.
 - `fit_layout=True` lets a match into variable FK change **Position** and
   **Falloff** too. The result is closer and takes longer.
@@ -1212,9 +1216,11 @@ the tip of a tail in place while the body moves, or to hold a whole tail still.
 | Go back to normal | Pick the first space in the menu. It is the default |
 | Follow an object outside the rig, such as a hip joint | Add the object to `SPACES_EXTRA` and rebuild |
 
-A switch is one undo step. It sets keys only on channels that are already
-animated: one on the current frame, and one on the frame before. The second
-holds the old motion, so the frames before the switch stay as they were.
+A switch is one undo step. If the control's **Space** has keys, the switch keys
+every channel it writes: one key on the current frame, and one on the frame
+before. The second holds the old motion, so the frames before the switch stay as
+they were. If **Space** has no keys, only channels that are already animated are
+keyed.
 
 **Controls that can switch**
 
@@ -1256,9 +1262,9 @@ default is Base. Objects from `SPACES_EXTRA` come after World in every list.
 - After the switch, the control can move away from its old motion, up to the next
   keys. Those keys were made for the old space. Go to each later pose, set it
   again in the new space, and key it.
-- A channel without keys has one value for the whole shot, so a switch changes it
-  on every frame. Key the control, with its **Space**, before the first switch in
-  an animated shot. A curve that is set to repeat has the same limit as in
+- If **Space** has no keys, the switch changes the space for the whole shot, and so
+  does any channel without keys. Key **Space** before the first switch in an
+  animated shot. A curve that is set to repeat has the same limit as in
   [Matching a pose](#matching-a-pose).
 
 **Settings**
@@ -1285,8 +1291,9 @@ Keys** is on. See [Rebuilding a rig](#rebuilding-a-rig).
 - `target` is a control, a tail, or a list of them. Without it, the functions
   use the selection. A joint counts as its whole tail, and a control that can't
   switch is ignored.
-- `key=None` keys what is already animated, `True` keys every channel the
-  switch writes, and `False` keys nothing. A channel that is keyed also gets a
+- `key=None` keys every channel the switch writes if the control's **Space** has
+  keys, and otherwise what is already animated. `True` keys every channel, and
+  `False` keys nothing. A channel that is keyed also gets a
   key on the frame before, which holds its old value.
 - All of them work on a referenced rig, under any namespace.
 

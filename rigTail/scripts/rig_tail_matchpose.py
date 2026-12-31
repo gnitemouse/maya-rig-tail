@@ -23,9 +23,10 @@ USING IT
         rt_matchpose.match_and_switch(rig, 'FK')
 
     A mode is given by name, kind ('spline', 'ik', 'float', 'fk') or index.
-    The key argument decides what is keyed: None keys only the channels
-    that already have animation, True keys every channel written, and False
-    keys nothing. A channel that gets a key is also held on the frame before
+    The key argument decides what is keyed: None keys every channel written
+    if the mode switch has keys, and otherwise only the channels that already
+    have animation. True keys every channel written, and False keys nothing.
+    A channel that gets a key is also held on the frame before
     (see WHAT IS KEYED).
 
 HOW A MATCH RUNS
@@ -64,6 +65,12 @@ WHAT IS KEYED
 
     A channel that ends up at the value it had only gets keys inserted, and
     its curve doesn't change at all.
+
+    A channel without keys has one value for the whole shot. Once the switch
+    has keys, another part of the shot can be using that value: the frames of
+    an earlier match, for a control of the same mode or an up-vector control,
+    which every mode uses. With a keyed switch, a match therefore keys every
+    channel it writes (key_for_switch).
 
     The channels that every mode uses need more: the up-vector controls and
     the tail's own stretch dial. The group of an up-vector control follows
@@ -202,6 +209,7 @@ Functions:
     Used by rig_tail_space too:
         set_world: put a control at a world matrix through its free channels
         write_switch: write an enum switch, keyed if it is animated
+        key_for_switch: whether a switch keys everything it writes
         key_written: key the channels that a match wrote, and hold them on
             the frame before
         auto_key_off: turn Auto Key off while it is open
@@ -308,8 +316,9 @@ def match_and_switch(rig, mode, key=None, fit_layout=False):
     Arguments
         rig (RigPart or str): The tail, or any node of it
         mode: Target mode, as an index, a mode name or a mode kind
-        key (bool or None): None keys channels already animated, True keys
-            every channel written, False keys nothing
+        key (bool or None): None keys every channel written if the switch
+            has keys, and otherwise those already animated. True keys every
+            channel written, False keys nothing
         fit_layout (bool): Into variable FK, let the fit slide the controls
             and change their falloff too; off, only their rotation is fitted
             and the animator's layout stays
@@ -327,6 +336,7 @@ def match_and_switch(rig, mode, key=None, fit_layout=False):
     plug, target, source, moving = _plan(rig, mode)
     if not moving:
         return {}
+    key = key_for_switch(plug, key)
 
     # {plug: (its value before the match, its value now)}
     written, skipped = {}, []
@@ -1916,6 +1926,21 @@ def _set(plug, value, written, skipped, optional=False):
     written[plug] = (was, value)
 
 
+def key_for_switch(plug, key):
+    '''
+    The key argument for the channels that a switch writes: True instead of
+    None once the switch has keys. The header says why (WHAT IS KEYED). Ask
+    before write_switch.
+
+    Arguments
+        plug (str): The switch
+        key (bool or None): as in match_and_switch
+    '''
+    if key is None and rt_meta.animated(plug)[1]:
+        return True
+    return key
+
+
 def key_written(written, key):
     '''
     Key the final values: all of them, or those already animated. Each one is
@@ -1923,7 +1948,8 @@ def key_written(written, key):
 
     Arguments
         written (dict): {plug: (value before, value now)}, as set_world fills it
-        key (bool or None): as in match_and_switch
+        key (bool or None): None keys those already animated, True all of
+            them, False none
     '''
     if key is False:
         return
