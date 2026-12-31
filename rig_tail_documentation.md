@@ -245,9 +245,9 @@ rig the undo can take a while.
 | **Indiv FK** | An extra FK control on every joint. See [Indiv FK](#indiv-fk) |
 | **IK** | The SplineIK, IK and Float modes. See [Modes](#modes) |
 | **Stretchy** | The stretch, squash and thickness dials. See [Stretch and squash](#stretch-and-squash) |
-| **Wave**, **Curl**, **Noise**, **Loop** | The dials of that effect. See [Animation effects](#animation-effects) |
 | **Bind Geometry** | The skinCluster on each tail's mesh. See [Geometry binding](#geometry-binding) |
 | **All Tails (Attrs on Cog)** | One set of dials for all tails. See [Main Controller](#main-controller) |
+| **Wave**, **Curl**, **Noise**, **Loop** | The dials of that effect. See [Animation effects](#animation-effects) |
 
 FK or IK has to stay ticked.
 

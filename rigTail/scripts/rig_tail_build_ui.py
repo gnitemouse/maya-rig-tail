@@ -290,9 +290,6 @@ class RigTailUI(QtWidgets.QDialog):
         self.chk_ik.setChecked(rt_constants.BUILD_IK)
         self.chk_indiv_fk.setChecked(rt_constants.INDIV_FK)
         self.chk_stretchy.setChecked(True)
-        # First-column boxes share a width so the second column aligns
-        self.chk_fk.setMinimumWidth(52)
-        self.chk_ik.setMinimumWidth(52)
         self.chk_fk.toggled.connect(self.on_build_mode_changed)
         self.chk_ik.toggled.connect(self.on_build_mode_changed)
         self.chk_fk.setToolTip(
@@ -362,59 +359,41 @@ class RigTailUI(QtWidgets.QDialog):
             'only count for new controls. Off builds them again, except the '
             'types ticked Preserve in Edit Constants: Control Size.')
 
-        # Three layouts with the same label width and spacing, so that the
-        # first boxes line up. Build has columns of its own.
-        options_layout = QtWidgets.QVBoxLayout()
-        options_layout.setSpacing(14)
-        root_layout = QtWidgets.QHBoxLayout()
-        build_layout = QtWidgets.QGridLayout()
-        rows_layout = QtWidgets.QGridLayout()
-        for layout in (root_layout, build_layout, rows_layout):
-            layout.setSpacing(8)
-            options_layout.addLayout(layout)
-
-        def label(text):
-            widget = QtWidgets.QLabel(text)
-            widget.setMinimumWidth(100)
-            return widget
-
-        root_layout.addWidget(label('Root Name:'))
-        root_layout.addWidget(self.txt_root)
-
-        # Indiv FK and Stretchy are the secondary options of the row
-        build_layout.addWidget(label('Build:'), 0, 0)
-        for row, (box, sub) in enumerate(((self.chk_fk, self.chk_indiv_fk),
-                                          (self.chk_ik, self.chk_stretchy))):
-            self.style_checkbox(box)
-            self.style_checkbox(sub, sub=True)
-            build_layout.addWidget(box, row, 1)
-            build_layout.addWidget(sub, row, 2)
-        build_layout.setColumnStretch(3, 1)
-
-        # Features and Keep share four columns, all as wide as their longest
-        # label. The Rig boxes are longer, so each takes two columns. Bind
-        # Geometry comes first, right above the box that it grays out,
-        # Weights.
-        rows_layout.setVerticalSpacing(14)
+        # One grid, with four columns as wide as the longest label in Keep
+        # and Features. The boxes in Build and Rig take two columns each.
+        # Bind Geometry comes first, right above the box that it grays out,
+        # Weights. The gap above each row is a grid row of its own, because
+        # the two rows of Build are closer together than the others.
+        options_layout = QtWidgets.QGridLayout()
+        options_layout.setHorizontalSpacing(8)
+        options_layout.setVerticalSpacing(0)
+        options_layout.setColumnMinimumWidth(0, 100)
+        options_layout.addWidget(QtWidgets.QLabel('Root Name:'), 0, 0)
+        options_layout.addWidget(self.txt_root, 0, 1, 1, 5)
         rows = (
-            ('Features:', ((self.chk_wave, 1, 1), (self.chk_curl, 2, 1),
-                           (self.chk_noise, 3, 1), (self.chk_loop, 4, 1))),
-            ('Rig:', ((self.chk_bind, 1, 2), (self.chk_main, 3, 2))),
-            ('Keep:', ((self.chk_keep, 1, 1), (self.chk_keep_constraints, 2, 1),
-                       (self.chk_keep_keys, 3, 1), (self.chk_keep_shapes, 4, 1))),
+            (14, 'Build:', (self.chk_fk, self.chk_indiv_fk)),
+            (8, '', (self.chk_ik, self.chk_stretchy)),
+            (14, 'Rig:', (self.chk_bind, self.chk_main)),
+            (14, 'Keep:', (self.chk_keep, self.chk_keep_constraints,
+                           self.chk_keep_keys, self.chk_keep_shapes)),
+            (14, 'Features:', (self.chk_wave, self.chk_curl,
+                               self.chk_noise, self.chk_loop)),
         )
+        secondary = (self.chk_indiv_fk, self.chk_stretchy)
         width = 0
-        for row, (text, boxes) in enumerate(rows):
-            rows_layout.addWidget(label(text), row, 0)
-            for box, column, span in boxes:
-                self.style_checkbox(box)
-                rows_layout.addWidget(box, row, column, 1, span)
+        for i, (gap, text, boxes) in enumerate(rows):
+            row = 2 * i + 2
+            options_layout.setRowMinimumHeight(row - 1, gap)
+            options_layout.addWidget(QtWidgets.QLabel(text), row, 0)
+            span = 4 // len(boxes)
+            for j, box in enumerate(boxes):
+                self.style_checkbox(box, sub=box in secondary)
+                options_layout.addWidget(box, row, 1 + j * span, 1, span)
                 if span == 1:
                     width = max(width, box.sizeHint().width())
         for column in range(1, 5):
-            rows_layout.setColumnMinimumWidth(column, width)
-        rows_layout.setColumnStretch(5, 1)
-
+            options_layout.setColumnMinimumWidth(column, width)
+        options_layout.setColumnStretch(5, 1)
         options_group.setLayout(options_layout)
         main_layout.addWidget(options_group)
 
