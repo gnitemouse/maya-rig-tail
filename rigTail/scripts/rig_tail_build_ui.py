@@ -302,9 +302,8 @@ class RigTailUI(QtWidgets.QDialog):
             'A control at every joint for direct rotation, alongside the '
             'sliding FK controls. Requires FK.')
         self.chk_stretchy.setToolTip(
-            'Squash and stretch dials for whichever chains are built. IK '
-            'also stretches on its own as its controls pull the curve; '
-            'variable FK follows the slider only.')
+            'Dials to stretch and squash the tail. In the IK modes, pulling '
+            'the controls apart stretches it too.')
 
         self.chk_wave = QtWidgets.QCheckBox('Wave')
         self.chk_curl = QtWidgets.QCheckBox('Curl')
@@ -315,21 +314,20 @@ class RigTailUI(QtWidgets.QDialog):
         self.chk_noise.setChecked(False)
         self.chk_loop.setChecked(False)
         self.chk_wave.setToolTip(
-            'A travelling sine ripple along the tail, with amplitude and '
-            'frequency per axis.')
+            'A sine wave that travels along the tail, with a strength for '
+            'each axis.')
         self.chk_curl.setToolTip(
-            'Rolls the tail up around its base, per axis.')
+            'Rolls the tail up, with a strength for each axis.')
         self.chk_noise.setToolTip(
-            'Random jitter on the joints, for organic motion.')
+            'Small random movements along the tail.')
         self.chk_loop.setToolTip(
-            'Cycles wave, curl and noise seamlessly over the timeline.')
+            'Repeats the wave and noise without a jump, over a number of '
+            'frames you set.')
 
         self.chk_bind = QtWidgets.QCheckBox('Bind Geometry')
         self.chk_bind.setToolTip(
-            'Bind each mesh named after a rig part to that part\'s BN '
-            'joints. Off leaves geometry untouched, bound or not, for '
-            'meshes another department owns or a model that is not '
-            'final. The rig still builds and drives its joints.')
+            'Bind the mesh named after each rig part to its BN joints. Off '
+            'leaves every mesh as it is, bound or not.')
         self.chk_bind.toggled.connect(self.on_bind_geometry_changed)
         self.chk_main = QtWidgets.QCheckBox('All Tails (Attrs on Cog)')
         self.chk_main.setEnabled(len(rt_constants.RIGPARTS) > 1)
@@ -342,9 +340,9 @@ class RigTailUI(QtWidgets.QDialog):
         # grayed out with Bind Geometry off.
         self.chk_keep = QtWidgets.QCheckBox('Weights')
         self.chk_keep.setToolTip(
-            'Add rig joints to existing skinClusters at weight 0, so '
-            'painted weights survive. Off rebinds from scratch. Only '
-            'applies while Bind Geometry is on.')
+            'Keep painted weights. Joints missing from a skinCluster are '
+            'added at weight 0. Off binds the mesh again from scratch. '
+            'Needs Bind Geometry.')
         self.chk_keep_constraints = QtWidgets.QCheckBox('Constraints')
         self.chk_keep_constraints.setToolTip(
             'Keep the constraints you added to controls and their groups. '
@@ -355,9 +353,9 @@ class RigTailUI(QtWidgets.QDialog):
             'of the controls. Off puts the controls back at rest.')
         self.chk_keep_shapes = QtWidgets.QCheckBox('Shapes')
         self.chk_keep_shapes.setToolTip(
-            'Keep the curves and colors of the controls. Control sizes then '
-            'only count for new controls. Off builds them again, except the '
-            'types ticked Preserve in Edit Constants: Control Size.')
+            'Keep the curves and colors of the controls. Off builds them '
+            'again, except the types ticked Preserve in Edit Constants: '
+            'Control Size.')
 
         # Keep and Features share four columns: their boxes line up because
         # they are all as wide as the longest label among them. FK and IK
@@ -387,21 +385,28 @@ class RigTailUI(QtWidgets.QDialog):
                 row.addStretch()
             return row
 
+        # Rows that share columns sit close together, as one block
         build_layout = QtWidgets.QVBoxLayout()
         build_layout.setSpacing(8)
         build_layout.addLayout(option_row('Build:', self.chk_fk, self.chk_indiv_fk))
         build_layout.addLayout(option_row('', self.chk_ik, self.chk_stretchy))
 
+        keep_layout = QtWidgets.QVBoxLayout()
+        keep_layout.setSpacing(8)
+        keep_layout.addLayout(option_row(
+            'Keep:', self.chk_keep, self.chk_keep_constraints,
+            self.chk_keep_keys, self.chk_keep_shapes))
+        keep_layout.addLayout(option_row(
+            'Features:', self.chk_wave, self.chk_curl,
+            self.chk_noise, self.chk_loop))
+
         options_layout = QtWidgets.QVBoxLayout()
-        options_layout.setSpacing(14)
+        options_layout.setSpacing(18)
         for layout in (
                 option_row('Root Name:', self.txt_root),
                 build_layout,
                 option_row('Rig:', self.chk_bind, self.chk_main),
-                option_row('Keep:', self.chk_keep, self.chk_keep_constraints,
-                           self.chk_keep_keys, self.chk_keep_shapes),
-                option_row('Features:', self.chk_wave, self.chk_curl,
-                           self.chk_noise, self.chk_loop)):
+                keep_layout):
             options_layout.addLayout(layout)
         options_group.setLayout(options_layout)
         main_layout.addWidget(options_group)
@@ -412,8 +417,8 @@ class RigTailUI(QtWidgets.QDialog):
 
         editor_buttons = [
             ('Edit Rig Parts', lambda: self.open_rigparts_editor(),
-             'Edit RIGPARTS: the list of {rigname} components to rig, '
-             'one tail per entry. Can also be filled from selected joints.'),
+             'Edit RIGPARTS, the list of tails to rig: add, rename, '
+             'remove, reorder or exclude them.'),
             ('Edit Naming: Type Labels', lambda: self.open_naming_editor('types'),
              'Edit the naming labels used as suffixes in every template '
              '(grp, ctrl, jnt, sdk, ...).'),
@@ -435,7 +440,8 @@ class RigTailUI(QtWidgets.QDialog):
             ('Edit Constants: Number of Controls', lambda: self.open_constants_editor('num'),
              'Edit how many FK and IK controls are built along the tail.'),
             ('Edit Constants: Control Size', lambda: self.open_constants_editor('size'),
-             'Edit the size of each control curve.'),
+             'Edit the size of each control, and which types keep their '
+             'shape in a rebuild (Preserve).'),
         ]
 
         for btn_text, btn_func, btn_tip in editor_buttons:
@@ -456,14 +462,16 @@ class RigTailUI(QtWidgets.QDialog):
         self.btn_force = QtWidgets.QPushButton('Force Rebuild')
         self.btn_build = QtWidgets.QPushButton('Build Rig')
         self.btn_remove.setToolTip(
-            'Delete the rig, leaving only the skeleton at its rest pose and '
-            'the geometry still bound to it. Not an undo: asks first.')
+            'Delete the rig and its animation, except on excluded tails. '
+            'The skeleton stays at its rest pose, with the geometry bound to '
+            'it. Asks first.')
         self.btn_force.setToolTip(
-            'Rebuild everything from scratch, ignoring the cache that '
-            'normally leaves unchanged tails alone.')
+            'Rebuild every included tail from scratch, even if nothing '
+            'changed. The Keep options still apply.')
         self.btn_build.setToolTip(
-            'Build with the settings above, reusing tails whose joints '
-            'have not changed since the last build.')
+            'Build or update the rig with the settings above. Rebuilds a '
+            'tail from scratch only when it has to, such as when its joints '
+            'changed.')
 
         # Lambdas so Qt's clicked(checked) bool can't end up in force
         self.btn_remove.clicked.connect(lambda: self.remove_rig())
@@ -1217,13 +1225,9 @@ class RigPartsEditor(QtWidgets.QDialog):
         self.parts_list.setDefaultDropAction(QtCore.Qt.MoveAction)
         self.parts_list.setStyleSheet(self.LIST_STYLE)
         self.parts_list.setToolTip(
-            'Rig parts in the order the cog lists their switches and Inherit '
-            'flags. Drag to reorder.\n'
-            'Untick a part to exclude it from both Setup and Build: it keeps '
-            'its place and its geometry stays bound; Setup leaves its joints '
-            'alone, and the build neither tears its rig down nor rebuilds '
-            'it. Use this to freeze a finished tail while the rest of the '
-            'roster is iterated on.')
+            'Rig parts, in the order the cog lists them. Drag to reorder.\n'
+            'Untick a part to exclude it: Setup and Build then leave its '
+            'joints, rig and geometry as they are.')
         excluded = set(rt_constants.RIGPARTS_EXCLUDE or [])
         for part in rt_constants.RIGPARTS:
             self._insert_part(part, included=part not in excluded)
@@ -1242,18 +1246,15 @@ class RigPartsEditor(QtWidgets.QDialog):
         self.btn_rename = QtWidgets.QPushButton('Rename')
         self.btn_remove = QtWidgets.QPushButton('Remove')
         self.btn_add.setToolTip(
-            'Add a rig part name to the list, beside its neighbours on the '
-            'cog when the scene still has its switch, otherwise after the '
-            'selected part. Warns if no matching joints exist in the scene '
-            'yet.')
+            'Add a rig part by name. It goes after the selected part, or '
+            'back to its old place if the cog still lists it. Warns if the '
+            'scene has no joints for it.')
         self.btn_rename.setToolTip(
-            'Rename the selected rig part immediately in the scene: every '
-            'node belonging to the part is renamed and RIGPARTS is updated '
-            'to match. Reverts to the old name if the rename fails.')
+            'Rename the selected rig part and all its nodes in the scene, '
+            'right away. If a node can\'t be renamed, nothing changes.')
         self.btn_remove.setToolTip(
-            'Take the selected rig part(s) off the list. For a part built in '
-            'the scene this also removes its rig, immediately: it asks first, '
-            'and offers Exclude instead.')
+            'Take the selected rig parts off the list. If a part is built, '
+            'asks first, then deletes its rig right away.')
         self.btn_add.clicked.connect(self.add_item)
         self.btn_rename.clicked.connect(self.rename_item)
         self.btn_remove.clicked.connect(self.remove_item)
@@ -1267,10 +1268,8 @@ class RigPartsEditor(QtWidgets.QDialog):
 
         self.btn_get_rigparts = QtWidgets.QPushButton('Get from Selected Joints')
         self.btn_get_rigparts.setToolTip(
-            'Replace the list with {rigname}s extracted from the joints '
-            'selected in the scene (joints must follow the JOINT template). '
-            'Parts already listed keep their order; every part is included, '
-            'so any existing exclusion is cleared.')
+            'Replace the list with the rig parts of the selected joints, '
+            'all included. Joint names must follow the JOINT template.')
         self.btn_get_rigparts.clicked.connect(self.get_rigparts_from_selection)
         self.parent().style_button(self.btn_get_rigparts, 2)
         # The yellow style pads 8px above and below the text, more than a
@@ -1734,8 +1733,10 @@ class NamingTemplateEditor(QtWidgets.QDialog):
                               '3=Float, 4=FK), so they can be renamed '
                               'freely. The FK mode is only offered when '
                               'FK is built alongside IK.',
-                'IKFK_SWITCH': 'Switch attribute shown on every control: '
-                               '(longName, niceName, default mode index).',
+                'IKFK_SWITCH': 'Switch attribute on every control of a tail: '
+                               '(longName, niceName, default mode index).\n'
+                               'A build sets the default mode itself: FK if '
+                               'it is built, otherwise SplineIK.',
             }
         return {}
 
@@ -1907,8 +1908,8 @@ class ConstantsEditor(QtWidgets.QDialog):
             checkbox = QtWidgets.QCheckBox('Preserve')
             checkbox.setChecked(bool(rt_constants.PRESERVE_CTRL.get(keys[0], False)))
             checkbox.setToolTip(
-                f"Keep existing shapes for: {', '.join(keys)}.\n"
-                f'{name} is ignored while this is checked.')
+                f"Keep the existing shapes of: {', '.join(keys)}.\n"
+                f'{name} then only counts for new controls.')
             checkbox.toggled.connect(
                 lambda checked, n=name: self.on_preserve_toggled(n, checked))
             checkbox.setEnabled(not self.keep_shapes)
