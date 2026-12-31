@@ -25,6 +25,7 @@ the code, start with the guide at the top of each module.
 | Leave a tip in place while the body moves | [Space switching](#space-switching) | **Spaces** in Tail Picker |
 | Reset, mirror, flip or key a pose | [Posing](#posing) | **Pose and Key** in Tail Picker |
 | Copy a pose or keys to another tail or frame | [Posing](#posing) | **Copy** and **Paste** in Tail Picker |
+| Make the keys follow on from base to tip | [Posing](#posing) | **Offset** in Tail Picker |
 | Make a tail longer, shorter or thicker | [Stretch and squash](#stretch-and-squash) | Channel box of the tail's base control |
 | Add curl, wave or noise | [Animation effects](#animation-effects) | Channel box of the tail's base control |
 | Pose several tails at once | [Main Controller](#main-controller) | Channel box of the cog, and **Inherit** in Tail Picker |
@@ -307,9 +308,9 @@ animate. It also works on a referenced rig.
 |---|---|
 | **Tails** | Lists every tail in the scene. Everything in the window acts on the tails you pick here. **Get from Selected** picks the tails of the selected controls |
 | **Controls** | Has a button for each control of the first picked tail. Click selects, Shift toggles and Ctrl deselects. Click a row's name to select the row. The **Rig** row has the root and cog |
-| **Modes** | Switches the mode, or poses the current mode to match another. See [Modes](#modes) and [Matching a pose](#matching-a-pose) |
-| **Pose and Key** | Copies, pastes, flips, mirrors and resets poses, and copies, pastes, deletes and sets keys. See [Posing](#posing) |
-| **Inherit** | Chooses where the tails' attributes come from. See [Main Controller](#main-controller) |
+| **Modes** | Switches the mode, or poses the current mode to match another. **Key Mode** adds the mode switch to the **Key** row. See [Modes](#modes) and [Matching a pose](#matching-a-pose) |
+| **Pose and Key** | Copies, pastes, flips, mirrors and resets poses, and copies, pastes, deletes, sets and offsets keys. See [Posing](#posing) |
+| **Inherit** | Chooses where the tails' attributes come from. **Key Inherit** adds this choice to the **Key** row. See [Main Controller](#main-controller) |
 | **Spaces** | Has a menu for the base control, and for the tip control of the current mode. See [Space switching](#space-switching) |
 
 **All Controls**, **Base Control** and **Active Mode** keep those controls of
@@ -499,7 +500,8 @@ The **Keep** options are all on by default.
 These are kept with any option:
 
 - The root and cog: pose, keys, the visibility options, the ALL TAILS
-  attributes and each tail's Inherit.
+  attributes and the keys of each tail's Inherit. A tail on Cog without such
+  keys goes to Base. See [Main Controller](#main-controller).
 - Where you moved the whole rig: the top group, and the **Offset Parent
   Matrix** of the root and cog. The tails are rebuilt where the rig is now.
 - Connections from other nodes into the controls, such as an expression. That
@@ -1012,8 +1014,8 @@ To learn how an effect is built or to add one, read the guide at the top of
 
 ### Main Controller
 
-Puts one set of attributes on the cog that can drive every tail. Use it to animate
-several tails together.
+Puts one set of attributes on the cog that can drive every tail. Use it to
+animate several tails together.
 
 **Where to find it**
 
@@ -1028,9 +1030,8 @@ several tails together.
 
 | To | Do this |
 |---|---|
-| Move all tails with one attribute | Change it under ALL TAILS on the cog |
-| Give a tail its own attributes | Set its **Attrs from** to Base |
-| Put it back with the others | Set its **Attrs from** to Cog, which is the default |
+| Move several tails with one attribute | Set their **Attrs from** to Cog, then change the attribute under ALL TAILS on the cog |
+| Give a tail its own attributes again | Set its **Attrs from** to Base, which is the default |
 
 **Where the values come from**
 
@@ -1039,14 +1040,18 @@ several tails together.
 | Cog | The ALL TAILS attributes. The same attributes on the tail's own controls have no effect |
 | Base | The attributes on its own base control |
 
-The Picker's **Base** button copies the ALL TAILS values and keys to the tail
-first, so the tail doesn't move. If a driven key, a connection, an expression or
+Use the **Cog** and **Base** buttons in Tail Picker. **Base** copies the ALL
+TAILS values and keys to the tail first, so the tail doesn't move. Once a tail's
+**Attrs from** has keys, both buttons set a key at the current frame. If a driven key, a connection, an expression or
 an animation layer drives an ALL TAILS attribute, the tail's own attribute follows
 the same driver. Changing **Attrs from** in the channel box doesn't copy
 anything.
 
 **Limits**
 
+- Every build puts its tails on Base, with the ALL TAILS values and keys copied
+  to them first, so nothing moves. A tail that you set to Cog has to be set to
+  Cog again after each build, unless its **Attrs from** has keys.
 - The mode is never shared. Each tail has its own switch.
 - The thickness attributes under JNT SCALE are never shared.
 - A build and Remove Rig delete only the attributes Rig Tail makes on the cog.
@@ -1063,6 +1068,12 @@ anything.
 | Setting | Where | Effect |
 |---|---|---|
 | `MAIN_CONTROLLER` | **Inherit (Attrs from)** in Tail Builder | Builds the ALL TAILS attributes and the Inherit attributes |
+
+**Functions** (`rig_tail_matchpose`)
+
+| Function | What it does |
+|---|---|
+| `switch_inherit(rig, cog, key=None)` | Sets a tail's **Attrs from** to Cog (`cog=True`) or Base, as the Picker's buttons do. `rig` is a `RigPart`. `key=None` sets a key if **Attrs from** has keys, and `False` sets none |
 
 To add a shared attribute or to change how the values are chosen, read the guide
 at the top of [`rig_tail_ctrlall.py`](rigTail/scripts/rig_tail_ctrlall.py).
@@ -1342,7 +1353,9 @@ keys from one tail or frame to another.
 | Key controls | Click **Key** |
 | Copy keys to another tail or time | Highlight the frames on the time slider with Shift and drag, and click **Copy** in the **Key** row. Pick the tail, go to the first frame and click **Paste** |
 | Delete keys | Highlight the frames and click **Delete** |
-| Leave the mode switch out of the Key row | Untick **Key Mode** |
+| Make the keys follow on from base to tip | Set the frames in the box after **Offset** and click **Offset**. Click it again to add more |
+| Leave the mode switch out of the Key row | Untick **Key Mode** in the **Modes** panel. It is on by default |
+| Add each tail's Inherit to the Key row | Tick **Key Inherit** in the **Inherit** panel. It is off by default |
 
 The Pose and Key buttons act on the selected controls of the picked tails. If
 none of their controls is selected, they act on the whole picked tails.
@@ -1363,7 +1376,9 @@ another reference.
 | Key Paste | The channels that have copied keys. The copied keys replace those in the frames they cover, and the others stay |
 | Key Delete | The same channels as Key. Only keys are deleted |
 | Mirror, Flip or pose Paste on a whole tail | The mode too |
-| The Key row with **Key Mode** on | The mode switch of each tail too, also when only some of its controls are selected |
+| Key Offset | Every keyed channel of the controls. Each control's keys move the number of frames in the box further than those of the control before it |
+| The Key row with **Key Mode** on | The mode switch of each tail too, also when only some of its controls are selected. Offset leaves it out |
+| The Key row with **Key Inherit** on | Each tail's Inherit too. Offset leaves it out |
 
 **Limits**
 
@@ -1374,8 +1389,10 @@ another reference.
   tails don't move.
 - Key and Delete leave out the attributes a tail takes from the cog. Key those on
   the cog.
-- The Key row doesn't key **Inherit**. Tail Picker can't change an Inherit that
-  has keys.
+- Offset keeps the keys of the base control, and of the first control of each
+  kind, such as the first IK control, where they are. The SplineIK mid rotation control moves with the mid
+  control, and the end up-vector control with the last control of the current
+  mode. A negative number of frames moves the tip first.
 - Paste gives a tail the copied values as they are, and doesn't mirror them. Use
   Mirror for that.
 - A control that the other tail doesn't have is left out of a Paste.
@@ -1402,10 +1419,11 @@ another reference.
 | `mirror(target=None, mode=None, flip=False, key=None)` | Poses the other side as the mirror image. `flip` swaps the two sides |
 | `copy_pose(target=None, mode=None)` | Returns their pose, for `paste_pose` |
 | `paste_pose(pose, target=None, mode=None, key=None)` | Puts a copied pose on them |
-| `key(target=None, mode=None, switch=False)` | Keys them |
-| `copy_keys(target=None, mode=None, frames=None, switch=False)` | Returns their keys, for `paste_keys` |
-| `paste_keys(keys, target=None, mode=None, switch=False)` | Puts copied keys on them, from the current frame on |
-| `delete_keys(target=None, mode=None, frames=None, switch=False)` | Deletes their keys |
+| `key(target=None, mode=None, switch=False, inherit=False)` | Keys them |
+| `copy_keys(target=None, mode=None, frames=None, switch=False, inherit=False)` | Returns their keys, for `paste_keys` |
+| `paste_keys(keys, target=None, mode=None, switch=False, inherit=False)` | Puts copied keys on them, from the current frame on |
+| `delete_keys(target=None, mode=None, frames=None, switch=False, inherit=False)` | Deletes their keys |
+| `offset_keys(target=None, mode=None, step=1)` | Moves their keys later, each control `step` frames further than the one before it |
 
 - `target` is a control, a tail, or a list of them. Without it, the functions
   use the selection. A joint counts as its whole tail. The cog belongs to no
@@ -1417,7 +1435,7 @@ another reference.
   written, and `False` keys nothing.
 - `frames` is the first and last frame, such as `(1, 20)`. Without it, the
   functions use the current frame.
-- `switch=True` adds the mode switch of each tail.
+- `switch=True` adds the mode switch of each tail, and `inherit=True` its Inherit.
 
 To learn how a pose is mirrored or pasted, or to change it, read the guide at
 the top of [`rig_tail_pose.py`](rigTail/scripts/rig_tail_pose.py).

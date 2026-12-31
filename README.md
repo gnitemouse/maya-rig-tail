@@ -133,7 +133,8 @@ Launch it from the **TailPicker** shelf button or with
 `rig_tail_picker.show_ui()`. Pick the tails in the list, then use the buttons.
 
 - Select controls, and mirror, flip, reset or key their pose.
-- Copy a pose or keys, and paste them on another tail or at another frame.
+- Copy a pose or keys, and paste them on another tail or at another frame. Offset
+  the keys so that the motion follows on from base to tip.
 - Change between modes. With **Match pose when switching** ticked, the tail keeps
   its pose.
 - Choose what a control follows, for example to leave the tip in place while the
