@@ -168,7 +168,7 @@ def sweep(skip=()):
                 cmds.delete(curve)
     if stale:
         names = sorted({p.split('.', 1)[1] for p in stale})
-        logger.info(f"Removed {len(stale)} dial(s) of options turned off from "
+        logger.info(f"Removed {len(stale)} attribute(s) of options turned off from "
                     f"{len({p.split('.', 1)[0] for p in stale})} control(s): "
                     f"{', '.join(names[:8])}{' ...' if len(names) > 8 else ''}")
     return [p.rsplit('|', 1)[-1] for p in stale]

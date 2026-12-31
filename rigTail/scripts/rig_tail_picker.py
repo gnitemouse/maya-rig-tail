@@ -513,19 +513,19 @@ class TailPicker(QtWidgets.QDialog):
 
         inherit = _group_box('Inherit')
         row = QtWidgets.QHBoxLayout(inherit)
-        label = QtWidgets.QLabel('Dials from')
+        label = QtWidgets.QLabel('Attrs from')
         label.setStyleSheet('color: #999999;')
-        label.setToolTip('Where the stretch, twist and animation dials of the '
-                         'picked tails come from')
+        label.setToolTip('Where the stretch, twist and animation attributes '
+                         'of the picked tails come from')
         label.setFixedWidth(ROW_LABEL_WIDTH)
         row.addWidget(label)
         self._inherit = {}
         for text, cog, tip in (
-                ('Cog', True, "Take the dials from the cog's ALL TAILS, shared "
-                 'with every tail on Cog; a tail moves where its own values '
-                 'differ'),
-                ('Base', False, "Use each tail's own base control dials, "
-                 'starting from the ALL TAILS values and keys, so nothing moves')):
+                ('Cog', True, "Use the cog's ALL TAILS attributes, shared with "
+                 'every tail on Cog; a tail moves where its own values differ'),
+                ('Base', False, "Use the attributes of each tail's own base "
+                 'control, starting from the ALL TAILS values and keys, so '
+                 'nothing moves')):
             button = _button(text, tip)
             button.clicked.connect(lambda _=False, c=cog: self.set_inherit(c))
             row.addWidget(button)

@@ -205,7 +205,7 @@ def _measure_axis_cosines(rigname):
         # this side builds unsigned while the partner keeps whatever its own
         # build gave it, so the pair stops matching.
         logger.warning(f'{rigname}: Mirror: no BN chain for {partner}, '
-                       'leaving the dials unsigned - run Setup so both '
+                       'leaving the attributes unsigned - run Setup so both '
                        'sides of the pair are detected')
         return None
 
@@ -218,7 +218,7 @@ def _measure_axis_cosines(rigname):
              if cmds.objExists(a) and cmds.objExists(b)]
     if not pairs:
         logger.warning(f'{rigname}: Mirror: no joints in common with '
-                       f'{partner}, leaving the dials unsigned')
+                       f'{partner}, leaving the attributes unsigned')
         return None
     for src_jnt, tgt_jnt in pairs:
         src_rows = _axis_rows(src_jnt)

@@ -985,7 +985,7 @@ def spread_flat(rigname, setname, ctrlgrps, factor, typ=rt_constants.TYPE_IK):
     built = set()
     if len(ctrlgrps) < 2:
         logger.warning(f'{rigname}: fewer than two {setname} control groups, '
-                       'so the stretch dial has no row to spread')
+                       'so the stretch attribute has no row to spread')
         return built
 
     anchor = spread_rest(ctrlgrps[0])

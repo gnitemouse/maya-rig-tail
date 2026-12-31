@@ -460,7 +460,7 @@ def _has_keys(plug):
 
 
 def _animation_on(ctrl):
-    '''What Keep Keys covers on a control: a list of 'keys', 'pose', 'dials'.'''
+    '''What Keep Keys covers on a control: a list of 'keys', 'pose', 'attributes'.'''
     out = []
     dials = _dials(ctrl)
     for attr in CHANNELS + ['visibility', OPM] + dials:
@@ -469,7 +469,7 @@ def _animation_on(ctrl):
             out.append('keys')
         elif attr != 'visibility' and not cmds.connectionInfo(plug, id=True) \
                 and _differs(cmds.getAttr(plug), _default(ctrl, attr)):
-            out.append('dials' if attr in dials else 'pose')
+            out.append('attributes' if attr in dials else 'pose')
     return list(dict.fromkeys(out))
 
 
@@ -506,7 +506,7 @@ def losses(fk, ik, parts=None):
     Return
         dict: {reason: [what is deleted, ...]}, empty when nothing is
     '''
-    dials_off = 'Dials of options that are turned off'
+    dials_off = 'Attributes of options that are turned off'
     parts = rt_cache.active_parts() if parts is None else parts
     rt_cleanup.detect_joints_bn()
     out = {}

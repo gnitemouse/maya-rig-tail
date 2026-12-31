@@ -30,7 +30,7 @@ HOW IT IS BUILT
        dial for each routed dial, named all_*. INHERIT has one flag for
        each tail, {rigname}_override, with the values Cog and Base.
     2. add_override_to_control shows the flag on every control of the
-       tail, as a proxy named Inherit.
+       tail, as a proxy named Attrs from.
     3. build_override_conditions makes one condition node per tail and
        dial. It passes on the base control's value when the flag is on
        Base, and the ALL TAILS value when it is on Cog.
@@ -263,8 +263,8 @@ def cog_layout(fk, ik):
 def add_override_to_control(rigname, control):
     '''
     Show the tail's Inherit flag on one of its controls, as a proxy of the
-    real flag on the cog (like the IKFK switch proxy). It sits under an
-    ALL TAILS divider, named for the section on the cog it inherits from.
+    real flag on the cog (like the IKFK switch proxy). It is named Attrs
+    from, and sits under an INHERIT divider.
 
     Every control of the tail gets it, not only the base control: the flag
     decides whether the tail's dials are live, and an animator holding an
@@ -280,12 +280,12 @@ def add_override_to_control(rigname, control):
     rt_maya.add_attribute_enum(control, rt_constants.OVERRIDE_ALL_DIVIDER[0],
                               rt_constants.OVERRIDE_ALL_DIVIDER[1],
                               rt_constants.OVERRIDE_ALL_DIVIDER[2])
-    rt_maya.add_attribute_enum(control, override, rt_constants.INHERIT_NICE,
+    rt_maya.add_attribute_enum(control, override, rt_constants.ATTRS_FROM_NICE,
                               pxy=f'{cog_ctrl}.{override}')
     # A proxy keeps the nice name and enum labels it was made with, even
     # after its master is relabeled, so it gets them again here
     if cmds.attributeQuery(override, n=control, ex=1):
-        cmds.addAttr(f'{control}.{override}', e=1, nn=rt_constants.INHERIT_NICE,
+        cmds.addAttr(f'{control}.{override}', e=1, nn=rt_constants.ATTRS_FROM_NICE,
                      en=rt_constants.OVERRIDE_ENUM)
 
 def build_override_conditions(rigname, fk, ik):
@@ -445,7 +445,7 @@ def cleanup_ctrlall(fk, ik):
     rt_maya.remove_nodes(sorted(all_condition_nodes(_flagged_parts(cog_ctrl))
                                 - expected_nodes))
 
-    # The controls' Inherit attributes, before their masters on the cog, so
+    # The controls' Attrs from proxies, before their masters on the cog, so
     # that no proxy is left pointing at a deleted master. With the Main
     # Controller off, all of them go. With it on, only an
     # 'override_divider' goes: that one labels the cog's section, and

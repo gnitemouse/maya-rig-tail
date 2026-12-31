@@ -549,6 +549,9 @@ def test_cog_layout(force=False):
     control's proxies (rig_tail_layout), keeping each attribute's value,
     keys and connections. A Force Rebuild then changes nothing.
 
+    The controls start with the labels of older builds, ALL TAILS and
+    Inherit, and get the new ones on the light rebuild.
+
     Arguments
         force (bool): Discard unsaved changes in the open scene
 
@@ -575,6 +578,32 @@ def test_cog_layout(force=False):
         for t, v in ((1, 0), (10, 3)):
             cmds.setKeyframe(cog, attribute='R_tail_ikfk', t=t, v=v, ott='step')
 
+        controls = [c for rig in rigs.values() for c in rig.controls()
+                    if cmds.attributeQuery('override_all_divider', n=c, exists=True)]
+        for control in controls:
+            divider = f'{control}.override_all_divider'
+            cmds.setAttr(divider, lock=False)
+            cmds.addAttr(divider, e=True, at='enum', en='ALL TAILS')
+            cmds.setAttr(divider, lock=True)
+            flag = next(a for a in cmds.listAttr(control, ud=True)
+                        if a.endswith('_override'))
+            cmds.addAttr(f'{control}.{flag}', e=True, nn='Inherit')
+
+        def control_labels():
+            out = set()
+            for control in controls:
+                for attr in cmds.listAttr(control, ud=True):
+                    if attr == 'override_all_divider':
+                        out.add(cmds.attributeQuery(attr, n=control, le=True)[0])
+                    elif attr.endswith('_override'):
+                        out.add(cmds.attributeQuery(attr, n=control, nn=True))
+            return out
+
+        check('the controls have the old labels',
+              control_labels() == {'ALL TAILS', 'Inherit'}, str(control_labels()))
+        attrs = {c: sorted(cmds.listAttr(c, ud=True)) for c in controls}
+        uuids = cmds.ls(controls, uuid=True)
+
         cmds.parent(rt_fixture._make_chain('C_tail', 12), rt_fixture.FIXTURE_ROOT)
         parts = ('L_tail', 'R_tail', 'C_tail')
         rigs = rt_fixture.build_fixture(parts, main_controller=True, new_scene=False)
@@ -585,6 +614,11 @@ def test_cog_layout(force=False):
 
         check('a light rebuild adding a tail lays the cog down in order',
               layout() == wanted, ', '.join(layout()))
+        check('it keeps the controls', cmds.ls(controls, uuid=True) == uuids)
+        check('and gives them the new labels',
+              control_labels() == {'INHERIT', 'Attrs from'}, str(control_labels()))
+        check('on the attributes they had, with none added',
+              all(sorted(cmds.listAttr(c, ud=True)) == attrs[c] for c in controls))
         check('an Inherit choice survives',
               cmds.getAttr(f'{cog}.L_tail_override') == 1)
         check('ALL TAILS keys survive',
@@ -609,13 +643,13 @@ def test_cog_layout(force=False):
             'INHERIT divider': (cog, 'override_divider', ['INHERIT']),
             'flag labels': (cog, 'L_tail_override', ['Cog:Base']),
             'proxy labels': (base, 'L_tail_override', ['Cog:Base']),
-            'control divider': (base, 'override_all_divider', ['ALL TAILS']),
+            'control divider': (base, 'override_all_divider', ['INHERIT']),
         }
         for label, (node, attr, want) in labels.items():
             got = cmds.attributeQuery(attr, n=node, le=True)
             check(label, got == want, str(got))
         for node, attr, want in ((cog, 'L_tail_override', 'L Tail Inherit'),
-                                 (base, 'L_tail_override', 'Inherit')):
+                                 (base, 'L_tail_override', 'Attrs from')):
             got = cmds.attributeQuery(attr, n=node, nn=True)
             check(f'{node} nice name', got == want, got)
     ok = all(results)

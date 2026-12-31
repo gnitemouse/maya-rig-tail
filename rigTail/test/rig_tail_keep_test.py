@@ -1480,22 +1480,22 @@ def test_losses(force=False):
                     ['IK_L_tail_ik_05_ctrl (keys)']}, found)
     found = ask(NUM_CTRL_IK=5, EFFECTS=dict(effects, curl=False))
     check('Curl off: its dial', found == {
-        'Dials of options that are turned off': ['L_tail_base_ctrl.curlX']}, found)
+        'Attributes of options that are turned off': ['L_tail_base_ctrl.curlX']}, found)
     cmds.setKeyframe(f'{COG}.all_curlX', t=1, v=2)
     found = ask(EFFECTS=dict(effects, curl=False))
     check('Curl off: its ALL TAILS dial too', found == {
-        'Dials of options that are turned off':
+        'Attributes of options that are turned off':
             ['L_tail_base_ctrl.curlX', f'{COG}.all_curlX']}, found)
     found = ask(EFFECTS=effects, MAIN_CONTROLLER=False)
-    check('All Tails off: the dial on the cog', found == {
-        'Dials of options that are turned off': [f'{COG}.all_curlX']}, found)
+    check('Inherit off: the attribute on the cog', found == {
+        'Attributes of options that are turned off': [f'{COG}.all_curlX']}, found)
     check('and nothing with it on', not ask(MAIN_CONTROLLER=True), ask())
     cmds.cutKey(COG, attribute='all_curlX')
     cmds.setAttr(f'{COG}.all_curlX', 0)
     found = ask(EFFECTS=effects, KEEP_KEYS=False)
     check('Keep Keys off', set(found.get('Keep Keys is off', [])) == {
         'IK_L_tail_ik_02_ctrl (pose)', 'IK_L_tail_ik_05_ctrl (keys)',
-        'L_tail_base_ctrl (dials)'} and len(found) == 1, found)
+        'L_tail_base_ctrl (attributes)'} and len(found) == 1, found)
     found = ask(KEEP_KEYS=True, KEEP_CONSTRAINTS=False)
     check('Keep Constraints off', found == {'Keep Constraints is off': [mine]}, found)
     found = ask(KEEP_CONSTRAINTS=True, KEEP_SHAPES=False)

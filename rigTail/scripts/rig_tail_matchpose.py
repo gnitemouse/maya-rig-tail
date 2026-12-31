@@ -743,7 +743,7 @@ def _fit_lengths(rigs, captured, written, skipped):
             if freed:
                 om.MGlobal.displayInfo(
                     f"rigTail match: {', '.join(r.rigname for r in freed)} now "
-                    f"use their own dials (Inherit: Base) to match length in FK")
+                    f"use their own attributes (Inherit: Base) to match length in FK")
                 _fit_lengths(freed, captured, written, skipped)
             continue
         _set(plug, value, written, skipped)

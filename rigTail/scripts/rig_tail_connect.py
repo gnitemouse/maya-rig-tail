@@ -427,7 +427,7 @@ def connect_basectrl(rigname, fk, ik):
 
     rt_maya.parent_to(basectrl_grp, cog_ctrl)
 
-    # Channel box order: ALL TAILS / Inherit (dashboard only), IKFK (the
+    # Channel box order: INHERIT / Attrs from (dashboard only), IKFK (the
     # switch, then Space), STRETCH, TWIST, ANIMATION, JNT SCALE
     # (STRETCH attributes always come before TWIST attributes)
     if rt_ctrlall.active():
@@ -755,13 +755,13 @@ def add_attributes_ikfk_switch(control, fk, ik):
 def add_switch_proxies_to_control(rigname, control):
     '''
     The two proxies every control of a tail has: whose dials are live
-    (Inherit) and which mode it is in (IKFK Switch). Space goes below them,
+    (Attrs from) and which mode it is in (IKFK Switch). Space goes below them,
     on the controls that can switch space.
 
     Separate from the dial proxies, because the up-vector controls take
     only these. The STRETCH and TWIST dials would mean nothing on them.
 
-    Channel box order: ALL TAILS / Inherit, then IKFK with the switch and
+    Channel box order: INHERIT / Attrs from, then IKFK with the switch and
     Space. The flag comes first because it decides whether the dials under
     it are live.
 

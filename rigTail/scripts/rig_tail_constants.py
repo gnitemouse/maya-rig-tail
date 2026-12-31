@@ -391,12 +391,11 @@ SCALE_DIVIDER = ('scale_divider', '----------', 'JNT SCALE')
 # control, like each tail's IKFK switch; each control of a tail has a
 # proxy of its own flag.
 ALL_DIVIDER = ('all_divider', '----------', 'ALL TAILS')
-# INHERIT labels the section of the tails' flags on the cog. On a tail's
-# controls the flag's proxy sits under ALL TAILS, the label of the section
-# it inherits from. The long names are the ones earlier builds made, so a
-# rebuild relabels the existing dividers in place.
+# INHERIT labels the section of the tails' flags on the cog, and the section
+# of the flag's proxy on a tail's controls. The long names are the ones
+# earlier builds made, so a rebuild relabels the existing dividers in place.
 OVERRIDE_DIVIDER = ('override_divider', '----------', 'INHERIT')
-OVERRIDE_ALL_DIVIDER = ('override_all_divider', '----------', 'ALL TAILS')
+OVERRIDE_ALL_DIVIDER = ('override_all_divider', '----------', 'INHERIT')
 # Each tail's Inherit flag on the cog: Cog (0, default) = the tail takes its
 # dials from the ALL TAILS section, Base (1) = from its own base control.
 # The labels can be renamed but not reordered, since the override conditions
@@ -404,7 +403,10 @@ OVERRIDE_ALL_DIVIDER = ('override_all_divider', '----------', 'ALL TAILS')
 # flags. The flag never decides the mode: each tail's own switch does.
 OVERRIDE = '{rigname}_override'
 OVERRIDE_ENUM = 'Cog:Base'
+# The flag's label on the cog, after the tail's name ('L Tail Inherit'), and
+# the label of its proxy on the tail's controls
 INHERIT_NICE = 'Inherit'
+ATTRS_FROM_NICE = 'Attrs from'
 # Prefix of the ALL attributes on the cog ('all_stretch', ...)
 ALL_PREFIX = 'all_'
 # Whether the Main Controller is active is worked out by

@@ -1023,7 +1023,7 @@ def _free_dials(plan, skipped, changes=None):
     if freed:
         om.MGlobal.displayInfo(
             f"rigTail pose: {', '.join(r.rigname for r in freed)} now use "
-            f"their own dials (Inherit: Base)")
+            f"their own attributes (Inherit: Base)")
     return freed
 
 

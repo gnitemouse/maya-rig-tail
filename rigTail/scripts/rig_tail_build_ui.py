@@ -302,8 +302,8 @@ class RigTailUI(QtWidgets.QDialog):
             'A control at every joint for direct rotation, alongside the '
             'sliding FK controls. Requires FK.')
         self.chk_stretchy.setToolTip(
-            'Dials to stretch and squash the tail. In the IK modes, pulling '
-            'the controls apart stretches it too.')
+            'Attributes to stretch and squash the tail. In the IK modes, '
+            'pulling the controls apart stretches it too.')
 
         self.chk_wave = QtWidgets.QCheckBox('Wave')
         self.chk_curl = QtWidgets.QCheckBox('Curl')
@@ -329,11 +329,12 @@ class RigTailUI(QtWidgets.QDialog):
             'Bind the mesh named after each rig part to its BN joints. Off '
             'leaves every mesh as it is, bound or not.')
         self.chk_bind.toggled.connect(self.on_bind_geometry_changed)
-        self.chk_main = QtWidgets.QCheckBox('All Tails (Attrs on Cog)')
+        self.chk_main = QtWidgets.QCheckBox('Inherit (Attrs from)')
         self.chk_main.setEnabled(len(rt_constants.RIGPARTS) > 1)
         self.chk_main.setToolTip(
-            'Drive every tail from one ALL TAILS section on the cog, with a '
-            'per-tail Inherit to opt out. Needs 2+ rig parts.')
+            'Drive every tail from one ALL TAILS section on the cog. Attrs '
+            'from on the controls of a tail lets it opt out. Needs 2+ rig '
+            'parts.')
 
         # What a rebuild keeps. Build Rig and Force Rebuild both follow
         # these. Weights only means something while the build binds, so it is
@@ -349,8 +350,8 @@ class RigTailUI(QtWidgets.QDialog):
             'Off deletes them.')
         self.chk_keep_keys = QtWidgets.QCheckBox('Keys')
         self.chk_keep_keys.setToolTip(
-            'Keep the pose, keys, dials, driven keys, Space and IKFK mode '
-            'of the controls. Off puts the controls back at rest.')
+            'Keep the pose, attribute values, keys, driven keys, Space and '
+            'IKFK mode of the controls. Off puts the controls back at rest.')
         self.chk_keep_shapes = QtWidgets.QCheckBox('Shapes')
         self.chk_keep_shapes.setToolTip(
             'Keep the curves and colors of the controls. Off builds them '
