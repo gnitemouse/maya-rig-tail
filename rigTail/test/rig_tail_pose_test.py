@@ -2,8 +2,9 @@
 # rig_tail_pose_test.py
 author: Daisy Jane @gnitemouse
 
-Tests for posing (rig_tail_pose): select, reset, mirror and key change the
-controls they are given and no others, in one undo step.
+Tests for posing (rig_tail_pose): select, reset, mirror, key, and copying
+poses and keys change the controls they are given and no others, in one undo
+step.
 
 USING IT
 
@@ -30,6 +31,12 @@ Functions:
     test_reset: defaults, proxies and undo
     test_reset_keys: reset keys what was animated
     test_key: keying
+    test_key_switch: the mode switch with the Key calls
+    test_paste_pose: a pose goes onto other tails and other frames
+    test_paste_several: several copied tails find theirs again
+    test_paste_keys: the pasted curves are those copied, with their tangents
+    test_delete_keys: a frame or a range, and nothing outside it
+    test_paste_inherited: copies of dials that a tail takes from the cog
     test_mirror: the joints are mirrored in every mode
     test_flip: both sides are swapped
     test_mirror_mode: the mode is copied with a whole tail
@@ -379,6 +386,358 @@ def test_key(force=False):
                 not dials, str(dials))
         c.check('nor the switch',
                 not cmds.keyframe(rig.mode_plug(), q=True, keyframeCount=True))
+    return c.result()
+
+
+def test_key_switch(force=False):
+    '''switch adds the tail's own mode switch, and it is keyed stepped.'''
+    c = _Checks('KEY WITH THE SWITCH')
+    with rt_fixture.isolated_constants():
+        rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), force=force)
+        left, right = rigs['L_tail'], rigs['R_tail']
+        for frame, mode in ((1, 'SplineIK'), (20, 'FK')):
+            cmds.currentTime(frame)
+            left.set_mode(mode)
+            keyed = rt_pose.key(left.ik_ctrls[0], switch=True)
+        plug = left.mode_plug()
+        c.check('the switch is keyed with one control', plug in keyed)
+        c.check('at both frames', _times(plug) == [1, 20], str(_times(plug)))
+        c.check('the other tail is not', not _times(right.mode_plug()))
+        seen = {round(cmds.getAttr(plug, time=t)) for t in range(1, 21)}
+        c.check('no other mode shows on the way', seen == {
+            left.mode_index('SplineIK'), left.mode_index('FK')}, str(seen))
+    return c.result()
+
+
+# COPY AND PASTE =======================================================
+
+def _times(plug):
+    node, attr = plug.split('.', 1)
+    return cmds.keyframe(node, attribute=attr, q=True, timeChange=True) or []
+
+
+def _curve(plug, frames):
+    '''A channel's curve at some frames, also between them.'''
+    return [cmds.getAttr(plug, time=f) for f in frames]
+
+
+def _pose_values(rig, ctrls):
+    '''{(place, attr): value} for some controls, to compare two tails.'''
+    places = rt_pose._places(rig)
+    return {(places[ctrl], attr): value for ctrl in ctrls
+            for attr, value in rt_pose._read(ctrl).items()}
+
+
+def _apart(a, b):
+    return [k for k in a if abs(a[k] - b[k]) > CTRL_TOL]
+
+
+def test_paste_pose(force=False):
+    '''
+    A copied tail gives another one the same values and mode, and itself its
+    pose back at another frame, in one undo. A copied control changes that
+    control only.
+    '''
+    c = _Checks('PASTE POSE')
+    with rt_fixture.isolated_constants():
+        rigs = rt_fixture.build_fixture(('C_tail', 'L_tail', 'R_tail'), force=force)
+        center, left, right = rigs['C_tail'], rigs['L_tail'], rigs['R_tail']
+        cmds.undoInfo(state=True)
+        left.set_mode('Float')
+        for rig in (center, right):
+            rig.set_mode('IK')
+        for i, rig in enumerate((center, left, right)):
+            pose_tail(rig, 100 + i)
+        want = _pose_values(left, left.controls())
+        ctrls = center.controls() + right.controls()
+        before = _snapshot(ctrls)
+        c.check('the tails start apart',
+                len(_apart(want, _pose_values(right, right.controls()))) > 50)
+
+        pose = rt_pose.copy_pose(left)
+        c.check('a copy changes nothing', not _changed(before, _snapshot(ctrls)))
+        rt_pose.paste_pose(pose, [center, right])
+        for rig in (center, right):
+            off = _apart(want, _pose_values(rig, rig.controls()))
+            c.check(f'{rig.rigname} has the copied values', not off, str(off[:3]))
+            c.check(f'{rig.rigname} has the copied mode',
+                    rig.mode() == rig.mode_index('Float'))
+        cmds.undo()
+        c.check('one undo takes both back', not _changed(before, _snapshot(ctrls))
+                and right.mode() == center.mode() == right.mode_index('IK'))
+
+        # One control: its place on the other tail, and no mode
+        rt_pose.paste_pose(rt_pose.copy_pose(left.ik_ctrls[2]), right)
+        moved = {p.split('.')[0] for p in _changed(before, _snapshot(ctrls))}
+        c.check('one copied control changes one control',
+                moved == {right.ik_ctrls[2]}, str(moved))
+        c.check('and not the mode', right.mode() == right.mode_index('IK'))
+        # The whole tail copied, one control pasted on
+        before = _snapshot(ctrls)
+        rt_pose.paste_pose(pose, right.float_ctrls[1])
+        moved = {p.split('.')[0] for p in _changed(before, _snapshot(ctrls))}
+        c.check('a paste on one control changes one control',
+                moved == {right.float_ctrls[1]}, str(moved))
+        c.check('and not the mode either', right.mode() == right.mode_index('IK'))
+        before = _snapshot(ctrls)
+        out, _err, warnings = _warned(
+            rt_pose.paste_pose, rt_pose.copy_pose(left.ik_ctrls[2]), right.ik_ctrls[3])
+        c.check('a control that was not copied: nothing, with a warning',
+                out == {} and warnings and not _changed(before, _snapshot(ctrls)),
+                str(warnings))
+
+        # On another frame, over keys
+        cmds.currentTime(1)
+        cmds.setKeyframe(left.ik_ctrls)
+        cmds.currentTime(10)
+        rt_pose.reset(left.ik_ctrls, key=True)
+        rt_pose.paste_pose(pose, left)
+        cmds.currentTime(5)
+        cmds.currentTime(10)
+        off = _apart(want, _pose_values(left, left.controls()))
+        c.check('an animated tail holds the paste through a time change', not off,
+                str(off[:3]))
+        c.check('and nothing else got keys',
+                not any(_times(p) for p in rt_pose._channels(left.float_ctrls[0])))
+    return c.result()
+
+
+def test_paste_several(force=False):
+    '''
+    Several copied tails go back onto themselves, or onto the tails of the
+    same names in another reference. One that wasn't copied gets nothing.
+    '''
+    c = _Checks('PASTE SEVERAL TAILS')
+    path = os.path.join(tempfile.mkdtemp(), 'rig_tail_pose_fixture.ma').replace('\\', '/')
+    with rt_fixture.isolated_constants():
+        rt_fixture.build_fixture(('C_tail', 'L_tail', 'R_tail'), force=force)
+        cmds.file(rename=path)
+        cmds.file(save=True, type='mayaAscii', force=True)
+        cmds.file(new=True, force=True)
+        for ns in ('hero', 'crowd'):
+            cmds.file(path, reference=True, namespace=ns)
+        hero, crowd = ({name: rt_meta.find_rig(name, ns) for name in ('C_tail', 'L_tail', 'R_tail')}
+                       for ns in ('hero', 'crowd'))
+        for i, name in enumerate(('L_tail', 'R_tail')):
+            pose_tail(hero[name], 110 + i)
+        pair = [hero['L_tail'], hero['R_tail']]
+        want = [_pose_values(rig, rig.controls()) for rig in pair]
+        pose = rt_pose.copy_pose(pair)
+        rt_pose.reset(pair)
+        for label, tails in (('itself', hero), ('its namesake', crowd)):
+            rt_pose.paste_pose(pose, [tails['R_tail'], tails['L_tail']])
+            off = [k for name, values in zip(('L_tail', 'R_tail'), want)
+                   for k in _apart(values, _pose_values(tails[name], tails[name].controls()))]
+            c.check(f'each goes onto {label}', not off, str(off[:3]))
+        out, _err, warnings = _warned(rt_pose.paste_pose, pose, hero['C_tail'])
+        c.check('a tail that was not copied gets nothing, with a warning',
+                out == {} and 'C_tail' in ' '.join(warnings), str(warnings))
+        cmds.file(new=True, force=True)
+    os.remove(path)
+    os.rmdir(os.path.dirname(path))
+    return c.result()
+
+
+def _key_curves(ctrl):
+    '''
+    Keys with every kind of tangent on a control: automatic, linear, stepped,
+    broken with angles of their own, and with weights. One is between frames.
+    '''
+    for attr, times in (('translateX', (1, 5, 9.5, 14, 20)), ('translateY', (3, 8, 12, 30)),
+                        ('rotateZ', (1, 10, 20))):
+        for i, t in enumerate(times):
+            cmds.setKeyframe(ctrl, attribute=attr, time=t, value=(-1) ** i * (i + 1.5))
+    cmds.keyTangent(ctrl, attribute='translateX', time=(5,), itt='linear', ott='step')
+    cmds.keyTangent(ctrl, attribute='translateX', time=(9.5,), lock=False)
+    cmds.keyTangent(ctrl, attribute='translateX', time=(9.5,), ia=20, oa=-35)
+    cmds.keyTangent(ctrl, attribute='translateX', time=(14,), ia=-15, oa=-15)
+    cmds.keyTangent(ctrl, attribute='rotateZ', edit=True, weightedTangents=True)
+    cmds.keyTangent(ctrl, attribute='rotateZ', time=(10,), lock=False)
+    cmds.keyTangent(ctrl, attribute='rotateZ', time=(10,), ia=10, iw=2.5, oa=40, ow=1.5)
+
+
+def test_paste_keys(force=False):
+    '''
+    Keys copied from one tail give another one the same curves from the
+    current frame on, also between the keys, in place of its keys in that
+    range. Its keys outside the range and on other channels stay. The mode
+    switch goes along when both calls ask for it.
+    '''
+    c = _Checks('PASTE KEYS')
+    with rt_fixture.isolated_constants():
+        left, right = _pair(force)
+        cmds.undoInfo(state=True)
+        src, dst = left.ik_ctrls[2], right.ik_ctrls[2]
+        attrs = ('translateX', 'translateY', 'rotateZ')
+        _key_curves(src)
+        for t, mode in ((1, 'IK'), (12, 'FK')):
+            cmds.setKeyframe(left.mode_plug(), time=t, value=left.mode_index(mode))
+        keys = rt_pose.copy_keys(left, frames=(1, 20), switch=True)
+
+        # The keys at 95 and 125 are outside the range that is pasted over
+        for t in (95, 101, 107, 125):
+            cmds.setKeyframe(dst, attribute=('translateX', 'translateZ'), time=t, value=t)
+        both = [dst, right.cog]
+        before = rt_fixture.key_state(both)
+        cmds.currentTime(101)
+        _set_autokey(True)
+        try:
+            out = rt_pose.paste_keys(keys, right, switch=True)
+        finally:
+            _set_autokey(False)
+        c.check('it returns the channels that got keys', sorted(out) == sorted(
+            [f'{dst}.{a}' for a in attrs] + [right.mode_plug()]), str(out))
+        # Straight after the paste, before a time change
+        c.check('the channel shows its key at once',
+                abs(cmds.getAttr(f'{dst}.translateX') - 1.5) < CTRL_TOL,
+                str(cmds.getAttr(f'{dst}.translateX')))
+        after = rt_fixture.key_state(both)
+        cmds.undo()
+        c.check('one undo takes it back', rt_fixture.key_state(both) == before)
+        cmds.redo()
+        c.check('and redo pastes again', rt_fixture.key_state(both) == after)
+
+        c.check('keys in the range are replaced, the others stay',
+                _times(f'{dst}.translateX') == [95, 101, 105, 109.5, 114, 120, 125],
+                str(_times(f'{dst}.translateX')))
+        c.check('a key past the range is not copied',
+                _times(f'{dst}.translateY') == [103, 108, 112],
+                str(_times(f'{dst}.translateY')))
+        c.check('a channel without copied keys keeps its own',
+                _times(f'{dst}.translateZ') == [95, 101, 107, 125])
+        c.check('the switch goes along', _times(right.mode_plug()) == [101, 112]
+                and round(cmds.getAttr(right.mode_plug(), time=111)) == right.mode_index('IK')
+                and round(cmds.getAttr(right.mode_plug(), time=112)) == right.mode_index('FK'))
+
+        # translateX and Y have automatic tangents at an end, which see other
+        # keys there. In between, and on rotateZ, the curves are the same
+        for attr, first, last in (('translateX', 5, 14), ('rotateZ', 1, 20)):
+            frames_ = [first + i * 0.25 for i in range(int((last - first) * 4) + 1)]
+            a = _curve(f'{src}.{attr}', frames_)
+            b = _curve(f'{dst}.{attr}', [f + 100 for f in frames_])
+            worst = max(abs(x - y) for x, y in zip(a, b))
+            c.check(f'{attr} is the same between the keys', worst < 1e-4, f'{worst:.2e}')
+            c.check(f'and {attr} moves', max(a) - min(a) > 1)
+        src_t, dst_t = (cmds.keyTangent(n, attribute='translateX', q=True, time=span,
+                                        itt=True, ott=True, lock=True)
+                        for n, span in ((src, (1, 20)), (dst, (101, 120))))
+        c.check('the kinds of tangent are kept', src_t == dst_t, f'{src_t} {dst_t}')
+
+        rt_pose.delete_keys(right, frames=(0, 200), switch=True)
+        rt_pose.paste_keys(keys, right)
+        c.check('without switch, the mode keys stay out', not _times(right.mode_plug())
+                and _times(f'{dst}.rotateZ') == [101, 110, 120])
+
+        cmds.currentTime(5)
+        one = rt_pose.copy_keys(src)
+        c.check('without a range, the keys of the current frame', one['length'] == 1
+                and list(one['tails'].values())[0]['controls'][('ikCtrls', 2)].keys()
+                == {'translateX'})
+        cmds.currentTime(7)
+        out, _err, warnings = _warned(rt_pose.copy_keys, src)
+        c.check('a frame without keys: nothing, with a warning', out == {} and
+                'frame 7' in ' '.join(warnings), str(warnings))
+    return c.result()
+
+
+def test_delete_keys(force=False):
+    '''
+    Delete takes the keys of the current frame, or of a range, and leaves
+    the pose where the curve is. A locked channel keeps its keys.
+    '''
+    c = _Checks('DELETE KEYS')
+    with rt_fixture.isolated_constants():
+        rig = rt_fixture.build_fixture(('C_tail',), force=force)['C_tail']
+        cmds.undoInfo(state=True)
+        ctrl, other = rig.ik_ctrls[1], rig.ik_ctrls[2]
+        for node in (ctrl, other):
+            for t in (1, 10, 10.5, 11, 20):
+                cmds.setKeyframe(node, attribute='translateY', time=t, value=t)
+        cmds.setKeyframe(rig.mode_plug(), time=(1, 10, 20))
+        plug = f'{ctrl}.translateY'
+        cmds.currentTime(10)
+        before = rt_fixture.key_state([ctrl, other, rig.cog])
+        rt_pose.delete_keys(ctrl)
+        cmds.undo()
+        c.check('one undo puts them back',
+                rt_fixture.key_state([ctrl, other, rig.cog]) == before)
+        cmds.redo()
+        c.check('the keys of the current frame go', _times(plug) == [1, 11, 20],
+                str(_times(plug)))
+        c.check('another control keeps them', len(_times(f'{other}.translateY')) == 5)
+        c.check('and so does the switch', _times(rig.mode_plug()) == [1, 10, 20])
+        shown = cmds.getAttr(plug)
+        c.check('the channel is on its curve', abs(shown - cmds.getAttr(plug, time=10))
+                < CTRL_TOL and abs(shown - 10) > 1e-4, str(shown))
+
+        rt_pose.delete_keys(ctrl, frames=(10, 19), switch=True)
+        c.check('a range takes the keys in it', _times(plug) == [1, 20], str(_times(plug)))
+        c.check('and those of the switch', _times(rig.mode_plug()) == [1, 20])
+        rt_pose.delete_keys(rig, frames=(1, 20))
+        c.check('a whole tail loses all of them',
+                not _times(plug) and not _times(f'{other}.translateY'))
+        c.check('the channel keeps its value', abs(cmds.getAttr(plug) - shown) < 1.0)
+
+        cmds.createNode('transform', n='last_step')
+        out, _err, warnings = _warned(rt_pose.delete_keys, rig)
+        cmds.undo()
+        c.check('with no keys: a warning and no undo step', out == [] and warnings
+                and not cmds.objExists('last_step'), str(warnings))
+
+        cmds.setKeyframe(ctrl, attribute=('translateY', 'translateX'), time=10, value=2)
+        cmds.setAttr(plug, lock=True)
+        out, _err, warnings = _warned(rt_pose.delete_keys, ctrl)
+        # keyframe finds no keys on a locked channel, so ask the curve
+        curve = cmds.listConnections(plug, s=True, d=False)
+        c.check('a locked channel keeps its key, with a warning',
+                out == [f'{ctrl}.translateX']
+                and cmds.keyframe(curve, q=True, timeChange=True) == [10]
+                and plug in ' '.join(warnings), f'{out} {warnings}')
+        cmds.setAttr(plug, lock=False)
+        copied = rt_pose.copy_keys(ctrl)
+        cmds.setAttr(plug, lock=True)
+        c.check('and can be copied', rt_pose.copy_keys(ctrl) == copied != {})
+    return c.result()
+
+
+def test_paste_inherited(force=False):
+    '''
+    A tail on Cog is copied with the ALL TAILS values and keys it shows. A
+    paste that would change a dial of such a tail switches it to Base first,
+    and leaves the cog and the other tails alone.
+    '''
+    c = _Checks('PASTE INHERITED DIALS')
+    with rt_fixture.isolated_constants():
+        rigs = rt_fixture.build_fixture(('C_tail', 'L_tail', 'R_tail'),
+                                        main_controller=True, force=force)
+        center, left, right = rigs['C_tail'], rigs['L_tail'], rigs['R_tail']
+        shared = f'{left.cog}.all_twist'
+        cmds.setAttr(shared, 30)
+        pose = rt_pose.copy_pose(left)
+        rt_pose.paste_pose(pose, right)
+        c.check('the same dials: the tail stays on Cog', right.inherits())
+        cmds.setAttr(shared, 10)
+        rt_pose.paste_pose(pose, right)
+        c.check('other dials: it goes to Base with the copied ones', not right.inherits()
+                and cmds.getAttr(f'{right.basectrl}.twist') == 30)
+        c.check('the cog and the others are left alone', cmds.getAttr(shared) == 10
+                and left.inherits() and center.inherits())
+
+        for t, v in ((1, 0), (10, 50)):
+            cmds.setKeyframe(shared, time=t, value=v)
+        cmds.currentTime(1)
+        keys = rt_pose.copy_keys(left, frames=(1, 10))
+        rt_pose.paste_keys(keys, center)
+        c.check('the same keys: the tail stays on Cog', center.inherits()
+                and not _times(f'{center.basectrl}.twist'))
+        cmds.currentTime(4)
+        rt_pose.paste_keys(keys, center)
+        c.check('at another frame: Base, with the pasted keys', not center.inherits()
+                and _times(f'{center.basectrl}.twist') == [1, 4, 13],
+                str(_times(f'{center.basectrl}.twist')))
+        c.check('and the cog keeps its own', _times(shared) == [1, 10])
+        rt_pose.delete_keys(left, frames=(1, 10))
+        c.check('Delete leaves the keys on the cog', _times(shared) == [1, 10])
     return c.result()
 
 
@@ -914,6 +1273,12 @@ def run_all(force=False):
         'reset': test_reset(True),
         'reset keys': test_reset_keys(True),
         'key': test_key(True),
+        'key switch': test_key_switch(True),
+        'paste pose': test_paste_pose(True),
+        'paste several': test_paste_several(True),
+        'paste keys': test_paste_keys(True),
+        'delete keys': test_delete_keys(True),
+        'paste inherited': test_paste_inherited(True),
         'mirror': test_mirror(True),
         'flip': test_flip(True),
         'mirror mode': test_mirror_mode(True),

@@ -23,7 +23,8 @@ the code, start with the guide at the top of each module.
 | Change between SplineIK, IK, Float and FK | [Modes](#modes) | **Modes** in Tail Picker, or the IKFK Switch attribute |
 | Change mode and hold the pose | [Matching a pose](#matching-a-pose) | **Match pose when switching** in Tail Picker |
 | Leave a tip in place while the body moves | [Space switching](#space-switching) | **Spaces** in Tail Picker |
-| Reset, mirror, flip or key a pose | [Posing](#posing) | **Pose** in Tail Picker |
+| Reset, mirror, flip or key a pose | [Posing](#posing) | **Pose and Key** in Tail Picker |
+| Copy a pose or keys to another tail or frame | [Posing](#posing) | **Copy** and **Paste** in Tail Picker |
 | Make a tail longer, shorter or thicker | [Stretch and squash](#stretch-and-squash) | Channel box of the tail's base control |
 | Add curl, wave or noise | [Animation effects](#animation-effects) | Channel box of the tail's base control |
 | Pose several tails at once | [Main Controller](#main-controller) | Channel box of the cog, and **Inherit** in Tail Picker |
@@ -309,7 +310,7 @@ animate. It also works on a referenced rig.
 | **Controls** | Has a button for each control of the first picked tail. Click selects, Shift toggles and Ctrl deselects. Click a row's name to select the row. The **Rig** row has the root and cog |
 | **Modes** | Switches the mode, or poses the current mode to match another. See [Modes](#modes) and [Matching a pose](#matching-a-pose) |
 | **Inherit** | Chooses where the tails' dials come from. See [Main Controller](#main-controller) |
-| **Pose** | Has **Reset**, **Mirror**, **Flip** and **Key**. See [Posing](#posing) |
+| **Pose and Key** | Mirrors, flips, copies, pastes and resets poses, and sets, copies, pastes and deletes keys. See [Posing](#posing) |
 | **Spaces** | Has a menu for the base control, and for the tip control of the current mode. See [Space switching](#space-switching) |
 
 **All Controls**, **Base Control** and **Active Mode** keep those controls of
@@ -317,8 +318,8 @@ every picked tail selected, also when you change the mode or pick other tails.
 **Base Control** and **Active Mode** can be on together. Selecting anything else
 turns them off.
 
-The Controls, Modes, Pose and Spaces panels show the first picked tail. A panel
-is hidden when that tail has nothing to show in it.
+The Controls, Modes, Pose and Key, and Spaces panels show the first picked tail.
+A panel is hidden when that tail has nothing to show in it.
 
 **Root** and **Cog** select the controls that the shown tail's character has for
 all its tails. They stay when no tail is picked, and then select those of the
@@ -326,7 +327,7 @@ last tail shown. The other buttons in the window leave these two controls alone.
 
 Every action is one undo step. It sets keys only on channels that are already
 animated. **Key** keys them all, and so does a match or a space switch on a tail
-whose switch has keys.
+whose switch has keys. The buttons of the **Key** row change keys only.
 
 **Limits**
 
@@ -334,8 +335,9 @@ whose switch has keys.
   ignored.
 - **Root** or **Cog** is grayed out if the scene doesn't have that control. Its
   tooltip says why. After you put the control back, click **Refresh**.
-- If only the root or cog is selected, the Pose buttons act on the whole picked
-  tails. Key the root and cog in Maya.
+- If only the root or cog is selected, the Pose and Key buttons act on the whole
+  picked tails. Key the root and cog in Maya.
+- A copied pose or copied keys are gone when the window closes.
 - An action that can't be done shows the reason at the bottom of the window.
 - A rig has to be built or rebuilt with a version that writes a manifest before
   the Picker lists it.
@@ -1317,13 +1319,14 @@ To learn how a switch works or to change it, read the guide at the top of
 
 ### Posing
 
-Selects, resets, mirrors and keys the controls of a tail.
+Selects, resets, mirrors and keys the controls of a tail, and copies poses and
+keys from one tail or frame to another.
 
 **Where to find it**
 
 | Place | What to use |
 |---|---|
-| Tail Picker | The **Controls** and **Pose** panels |
+| Tail Picker | The **Controls** and **Pose and Key** panels |
 | Script | The functions of `rig_tail_pose`, listed below |
 
 **What you can do**
@@ -1333,27 +1336,47 @@ Selects, resets, mirrors and keys the controls of a tail.
 | Put controls back to their default pose | Click **Reset** |
 | Copy a pose to the other side | Select controls of one side and click **Mirror** |
 | Swap the poses of the two sides | Click **Flip** |
+| Put a tail's pose on other tails | Pick the tail and click **Copy** in the **Pose** row. Pick the others and click **Paste** |
+| Put a pose on another frame | Click **Copy**, go to the frame and click **Paste** |
 | Key controls | Click **Key** |
+| Copy keys to another tail or time | Highlight the frames on the time slider with Shift and drag, and click **Copy** in the **Key** row. Pick the tail, go to the first frame and click **Paste** |
+| Delete keys | Highlight the frames and click **Delete** |
+| Leave the mode switch out of the Key row | Untick **Key Mode** |
 
-The Pose buttons act on the selected controls of the picked tails. If none of
-their controls is selected, they act on the whole picked tails.
+The Pose and Key buttons act on the selected controls of the picked tails. If
+none of their controls is selected, they act on the whole picked tails.
+
+Without highlighted frames, **Copy** and **Delete** in the **Key** row take the
+keys of the current frame. A key between two frames belongs to the earlier one.
+
+If you copy one tail, **Paste** puts it on every picked tail. If you copy
+several, each one goes back onto itself, or onto the tail of the same name in
+another reference.
 
 **What is changed**
 
 | Action | Channels |
 |---|---|
-| Reset, Mirror, Flip | Every keyable channel except visibility. Keys are set only where there are keys already |
+| Reset, Mirror, Flip, pose Paste | Every keyable channel except visibility. Keys are set only where there are keys already |
 | Key | The same channels, all keyed |
-| Mirror or Flip on a whole tail | The mode too |
+| Key Paste | The channels that have copied keys. The copied keys replace those in the frames they cover, and the others stay |
+| Key Delete | The same channels as Key. Only keys are deleted |
+| Mirror, Flip or pose Paste on a whole tail | The mode too |
+| The Key row with **Key Mode** on | The mode switch of each tail too, also when only some of its controls are selected |
 
 **Limits**
 
 - Mirror needs a pair, such as `L_tail` and `R_tail`. A tail in the center is
   skipped, with a warning.
-- If a tail takes its dials from the cog, and Reset, Mirror or Flip would change
-  one of them, the tail's **Inherit** is set to Base first. The other tails
+- If a tail takes its dials from the cog, and Reset, Mirror, Flip or a Paste would
+  change one of them, the tail's **Inherit** is set to Base first. The other tails
   don't move.
-- Key leaves out the dials a tail takes from the cog. Key those on the cog.
+- Key and Delete leave out the dials a tail takes from the cog. Key those on the
+  cog.
+- Paste gives a tail the copied values as they are, and doesn't mirror them. Use
+  Mirror for that.
+- A control that the other tail doesn't have is left out of a Paste.
+- A Copy in the Key row that finds no keys keeps the keys copied before.
 - With the Parallel [mirror behavior](#mirror-behavior), a mirrored dial doesn't
   give a mirrored result.
 - A channel that is locked, or driven by anything but ordinary keys, such as a
@@ -1374,7 +1397,12 @@ their controls is selected, they act on the whole picked tails.
 | `select(target=None, mode='all', add=False)` | Selects them. `add` keeps the current selection |
 | `reset(target=None, mode=None, key=None)` | Puts them back to their default pose |
 | `mirror(target=None, mode=None, flip=False, key=None)` | Poses the other side as the mirror image. `flip` swaps the two sides |
-| `key(target=None, mode=None)` | Keys them |
+| `copy_pose(target=None, mode=None)` | Returns their pose, for `paste_pose` |
+| `paste_pose(pose, target=None, mode=None, key=None)` | Puts a copied pose on them |
+| `key(target=None, mode=None, switch=False)` | Keys them |
+| `copy_keys(target=None, mode=None, frames=None, switch=False)` | Returns their keys, for `paste_keys` |
+| `paste_keys(keys, target=None, mode=None, switch=False)` | Puts copied keys on them, from the current frame on |
+| `delete_keys(target=None, mode=None, frames=None, switch=False)` | Deletes their keys |
 
 - `target` is a control, a tail, or a list of them. Without it, the functions
   use the selection. A joint counts as its whole tail. The cog belongs to no
@@ -1384,9 +1412,12 @@ their controls is selected, they act on the whole picked tails.
   a mode.
 - `key=None` keys what is already animated, `True` keys every channel that is
   written, and `False` keys nothing.
+- `frames` is the first and last frame, such as `(1, 20)`. Without it, the
+  functions use the current frame.
+- `switch=True` adds the mode switch of each tail.
 
-To learn how a pose is mirrored or to change it, read the guide at the top of
-[`rig_tail_pose.py`](rigTail/scripts/rig_tail_pose.py).
+To learn how a pose is mirrored or pasted, or to change it, read the guide at
+the top of [`rig_tail_pose.py`](rigTail/scripts/rig_tail_pose.py).
 
 ## Settings
 
@@ -1505,7 +1536,7 @@ Every module is imported under the alias below. The shelf buttons,
 |---|---|---|
 | `rig_tail_meta` | `rt_meta` | Writes and reads the manifest |
 | `rig_tail_matchpose` | `rt_matchpose` | Matches a pose across modes |
-| `rig_tail_pose` | `rt_pose` | Selects, resets, mirrors and keys controls |
+| `rig_tail_pose` | `rt_pose` | Selects, resets, mirrors and keys controls, and copies poses and keys |
 | `rig_tail_space` | `rt_space` | Builds and changes the space switches |
 
 **Shared helpers**

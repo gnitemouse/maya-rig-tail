@@ -38,6 +38,7 @@ Functions:
     test_modes_animated: Match Pose to and Switch Mode to on a tail with keys
     test_stuck: what can't be set is refused, with no undo step
     test_pose: Reset, Mirror, Flip and Key, and warnings in the status line
+    test_copy_paste: Copy, Paste and Delete in the Pose and Key rows
     test_inherit: the Inherit row
     test_spaces: the space menus
     test_jobs: the window's script jobs end with it
@@ -434,8 +435,14 @@ def test_rig_row(force=False):
         # A side tail, because Mirror and Flip refuse one without a partner
         _show(picker, rigs['L_tail'])
         cmds.select(root, cog)
+        # Key Mode keys the mode switch on the cog, and not its channels
         for name, press in (('Reset', picker.reset), ('Mirror', picker.mirror),
-                            ('Flip', picker.flip), ('Key', picker.key)):
+                            ('Flip', picker.flip), ('Key', picker.key),
+                            ('Copy Pose', picker.copy_pose),
+                            ('Paste Pose', picker.paste_pose),
+                            ('Copy Keys', picker.copy_keys),
+                            ('Paste Keys', picker.paste_keys),
+                            ('Delete Keys', picker.delete_keys)):
             press()
             c.check(f'{name} leaves both alone',
                     all(cmds.getAttr(f'{n}.translateX') == 2.0
@@ -833,6 +840,126 @@ def test_pose(force=False):
     return c.result()
 
 
+def test_copy_paste(force=False):
+    '''
+    The buttons of the Pose and Key rows in their order. Copy and Paste put
+    one tail's pose or keys on another, for the selected controls or the
+    whole tail. Key Mode adds the mode switch. The keys are those of the
+    highlighted frames, else of the current one. Each click is one undo.
+    '''
+    import rig_tail_pose_test as rt_pose_test
+    c = _Checks('COPY AND PASTE')
+    with rt_fixture.isolated_constants():
+        picker, rigs = _picker(force)
+        cmds.undoInfo(state=True)
+        left, right = rigs['L_tail'], rigs['R_tail']
+        pose, key = picker._pose_buttons, picker._key_buttons
+        c.check('the Pose row', list(pose) == ['Mirror', 'Flip', 'Copy', 'Paste', 'Reset'])
+        c.check('the Key row', list(key) == ['Key', 'Copy', 'Paste', 'Delete'])
+        c.check('Key Mode is on', picker.chk_key_mode.isChecked())
+        from rig_tail_qt import QtWidgets
+        bare = [w.text() for kind in (QtWidgets.QAbstractButton, QtWidgets.QLabel)
+                for w in picker.pose_box.findChildren(kind) if not w.toolTip()]
+        c.check('everything in the two rows has a tooltip', not bare, str(bare))
+        cmds.select(cl=True)
+        _show(picker, right)
+        for name, button, word in (('Pose', pose['Paste'], 'pose'),
+                                   ('Key', key['Paste'], 'keys')):
+            button.click()
+            c.check(f'{name} Paste before a Copy asks for one',
+                    f'copy {"a " if name == "Pose" else ""}{word} first'
+                    in picker.status.text(), picker.status.text())
+
+        left.set_mode('Float')
+        right.set_mode('IK')
+        rt_pose_test.pose_tail(left, 120)
+        _show(picker, left)
+        pose['Copy'].click()
+        c.check('Copy names the tail', picker.status.text()
+                == 'Copied the pose of L_tail', picker.status.text())
+        _show(picker, right)
+        before = _channels(right.controls())
+        pose['Paste'].click()
+        c.check('Paste puts the pose on the other tail',
+                _channels(right.controls()) == _channels(left.controls()) != before)
+        c.check('and the mode', right.mode() == right.mode_index('Float'))
+        cmds.undo()
+        c.check('in one undo', _channels(right.controls()) == before
+                and right.mode() == right.mode_index('IK'))
+        a, b = right.ik_ctrls[1], right.ik_ctrls[2]
+        cmds.select(a)
+        pose['Paste'].click()
+        c.check('a selected control is the only one pasted on',
+                _channels([a]) == _channels([left.ik_ctrls[1]])
+                and _channels([b]) == [before[right.controls().index(b)]])
+
+        # The keys of the current frame, with and without the switch
+        cmds.select(cl=True)
+        _show(picker, left)
+        switch = [left.mode_plug(), right.mode_plug()]
+        for frame in (1, 10):
+            cmds.currentTime(frame)
+            picker.chk_key_mode.setChecked(frame == 10)
+            key['Key'].click()
+        c.check('Key keys the switch with Key Mode on, not off',
+                _key_times(switch[0]) == [10], str(_key_times(switch[0])))
+        key['Copy'].click()
+        c.check('Key Copy names the frame', 'L_tail, frame 10' in picker.status.text(),
+                picker.status.text())
+        moving, copy = (f'{r.ik_ctrls[2]}.translateY' for r in (left, right))
+        _show(picker, right)
+        cmds.currentTime(30)
+        key['Paste'].click()
+        c.check('Key Paste puts them at the current frame', _key_times(copy) == [30]
+                and _key_times(switch[1]) == [30], str(_key_times(copy)))
+        cmds.undo()
+        c.check('in one undo', not _key_times(copy) and not _key_times(switch[1]))
+
+        # mayapy has no time slider to highlight frames on
+        picker._highlighted = lambda: (1, 10)
+        _show(picker, left)
+        key['Copy'].click()
+        c.check('and the highlighted frames', 'frames 1 to 10' in picker.status.text(),
+                picker.status.text())
+        _show(picker, right)
+        picker.chk_key_mode.setChecked(False)
+        key['Paste'].click()
+        c.check('they start at the current frame', _key_times(copy) == [30, 39],
+                str(_key_times(copy)))
+        c.check('without the switch when Key Mode is off', not _key_times(switch[1]))
+
+        _show(picker, left)
+        cmds.select(left.ik_ctrls[2])
+        key['Delete'].click()
+        c.check('Delete takes the highlighted keys of the selected control',
+                not _key_times(moving) and _key_times(f'{left.ik_ctrls[1]}.translateY')
+                == [1, 10])
+        c.check('and leaves the switch when Key Mode is off',
+                _key_times(switch[0]) == [10])
+        cmds.undo()
+        c.check('in one undo', _key_times(moving) == [1, 10])
+        picker._highlighted = lambda: None
+        cmds.select(cl=True)
+        cmds.currentTime(10)
+        picker.chk_key_mode.setChecked(True)
+        key['Delete'].click()
+        c.check('and those of the current frame without a highlight',
+                _key_times(moving) == [1] and not _key_times(switch[0]))
+        key['Delete'].click()
+        c.check('with none there, it says so', 'nothing changed' in picker.status.text(),
+                picker.status.text())
+        copied = picker._copied_keys
+        key['Copy'].click()
+        c.check('and a Copy without keys keeps the last one',
+                copied and picker._copied_keys == copied)
+        picker.close()
+    return c.result()
+
+
+def _key_times(plug):
+    return cmds.keyframe(plug, q=True, timeChange=True) or []
+
+
 def test_inherit(force=False):
     '''
     The Inherit row shows under the Main Controller only, marks the shown
@@ -1044,6 +1171,7 @@ def run_all(force=False):
         'modes, animated': test_modes_animated(True),
         'stuck': test_stuck(True),
         'pose': test_pose(True),
+        'copy and paste': test_copy_paste(True),
         'inherit': test_inherit(True),
         'spaces': test_spaces(True),
         'jobs': test_jobs(True),

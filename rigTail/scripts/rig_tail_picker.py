@@ -17,7 +17,7 @@ HOW THE WINDOW WORKS
     The window holds no rig logic. It finds the tails through their
     manifests and calls the modules that do the work:
 
-        Selecting, resetting, mirroring, keying   rig_tail_pose
+        Selecting, posing, keying, copying        rig_tail_pose
         Switching and matching modes              rig_tail_matchpose
         Switching spaces                          rig_tail_space
         Finding the root and cog, Inherit         RigPart in rig_tail_meta
@@ -31,9 +31,9 @@ HOW THE WINDOW WORKS
        spaces. Script jobs run it when the time changes and on undo and
        redo. It restyles the buttons only when something changed, because
        playback calls it on every frame.
-    4. An action takes the picked tails from tails(). The Pose buttons use
-       the selected controls of those tails, or the whole tails if none is
-       selected (_pose_target).
+    4. An action takes the picked tails from tails(). The Pose and Key
+       buttons use the selected controls of those tails, or the whole tails
+       if none is selected (_pose_target).
     5. _run makes the call. It shows a refusal in the status line instead
        of raising it, and lists the tails that were switched to Base.
 
@@ -54,13 +54,26 @@ HOW THE WINDOW WORKS
     The Rig row takes the root and cog of the shown tail's character. With
     no tail picked it keeps those of the last tail shown (_rig_row_tail).
     It only selects them. Every tail shares them, so the toggles and the
-    Pose buttons leave them out.
+    Pose and Key buttons leave them out.
+
+    A copied pose and copied keys are kept apart, in the window
+    (_copied_pose, _copied_keys). They stay when another tail is picked or
+    another scene is opened, and are gone when the window closes. Copy and
+    Delete in the Key row take the frames highlighted on the time slider
+    (_highlighted), like Maya's own commands for keys.
+
+    The mode switch is on the cog, so it isn't one of a tail's controls.
+    Key Mode passes switch=True to the Key calls, which adds it.
+
+    The icons come with Maya (POSE_BUTTONS, KEY_BUTTONS). They are in every
+    supported version. Without the Maya window some don't load, and those
+    buttons show their text alone.
 
 ADDING TO IT
 
-    A button for a pose tool: write the tool in rig_tail_pose, so that
-    scripts can use it too, then add the button in _build and a method that
-    calls _pose.
+    A button for a pose or key tool: write the tool in rig_tail_pose, so
+    that scripts can use it too, then add a row to POSE_BUTTONS or
+    KEY_BUTTONS and a method that calls _pose.
 
     A new kind of control: add a row to _control_rows. For a control with a
     space switch, add its label to _space_label.
@@ -93,7 +106,8 @@ Functions:
 from contextlib import contextmanager
 
 import maya.cmds as cmds
-from rig_tail_qt import QtWidgets, QtCore, wrapInstance
+import maya.mel as mel
+from rig_tail_qt import QtWidgets, QtCore, QtGui, wrapInstance
 
 import rig_tail_matchpose as rt_matchpose
 import rig_tail_meta as rt_meta
@@ -116,6 +130,24 @@ TOGGLES = (('All Controls', 'all', 'every control of the picked tails', ''),
             '. Can be on together with Active Mode'),
            ('Active Mode', 'active', "the controls the picked tails' current "
             'mode poses', '. Can be on together with Base Control'))
+# The Pose and Key rows: the text, the TailPicker method, Maya's icon and the
+# tooltip. ROW_TIP, on the name of each row, says which controls they act on
+POSE_BUTTONS = (
+    ('Mirror', 'mirror', 'kinMirrorJoint_S', 'Pose the other side as the mirror image'),
+    ('Flip', 'flip', 'cycle', 'Swap the poses of the two sides'),
+    ('Copy', 'copy_pose', 'polyCopyUV', 'Copy the pose'),
+    ('Paste', 'paste_pose', 'polyPasteUV', 'Paste the copied pose onto the picked tails'),
+    ('Reset', 'reset', 'refresh', 'Put every channel back to its default'))
+KEY_BUTTONS = (
+    ('Key', 'key', 'setKeyframe', 'Key every channel at the current frame'),
+    ('Copy', 'copy_keys', 'polyCopyUV',
+     'Copy the keys at the current frame, or in the highlighted time range'),
+    ('Paste', 'paste_keys', 'polyPasteUV',
+     'Paste the copied keys from the current frame on, replacing the keys there'),
+    ('Delete', 'delete_keys', 'delete',
+     'Delete the keys at the current frame, or in the highlighted time range'))
+ROW_TIP = 'For the selected controls, or the whole picked tails if none is selected'
+ICON_SIZE = 16
 
 ACCENT = '#4A90E2'
 # The Tail Builder's colors: Force Rebuild's burnt orange marks the current
@@ -331,6 +363,8 @@ class TailPicker(QtWidgets.QDialog):
         self._toggle_sel = set()  # the uuids they selected
         self._shown_mode = None # the picked tails' modes the marks show
         self._fk_upvec = False  # the shown tail's up-vector base turns FK's root
+        self._copied_pose = {}  # what rt_pose.copy_pose returned
+        self._copied_keys = {}  # and rt_pose.copy_keys
         self._jobs = []
         self._build()
         self.refresh(pick_first=True)
@@ -472,19 +506,31 @@ class TailPicker(QtWidgets.QDialog):
         self.inherit_box = inherit
         layout.addWidget(inherit)
 
-        pose = _group_box('Pose')
+        pose = _group_box('Pose and Key')
         self.pose_box = pose
-        row = QtWidgets.QHBoxLayout(pose)
-        for text, fn, tip in (
-                ('Reset', self.reset, 'Every channel back to its default'),
-                ('Mirror', self.mirror, "Pose the other side as this side's mirror image"),
-                ('Flip', self.flip, "Swap the two sides' poses"),
-                ('Key', self.key, 'Key every channel at the current frame')):
-            button = _button(text, tip + '; the selected controls of the '
-                             'picked tails, or the picked tails whole when '
-                             'none of theirs is selected')
-            button.clicked.connect(lambda _=False, f=fn: f())
-            row.addWidget(button)
+        # One grid, so that the buttons of the two rows line up
+        grid = QtWidgets.QGridLayout(pose)
+        grid.setSpacing(6)
+        self._pose_buttons, self._key_buttons = {}, {}
+        for i, (name, buttons, found) in enumerate((
+                ('Pose', POSE_BUTTONS, self._pose_buttons),
+                ('Key', KEY_BUTTONS, self._key_buttons))):
+            label = QtWidgets.QLabel(name)
+            label.setStyleSheet('color: #999999;')
+            label.setToolTip(ROW_TIP)
+            grid.addWidget(label, i, 0)
+            for j, (text, method, icon, tip) in enumerate(buttons):
+                button = _button(text, tip)
+                button.setIcon(QtGui.QIcon(f':/{icon}.png'))
+                button.setIconSize(QtCore.QSize(ICON_SIZE, ICON_SIZE))
+                button.clicked.connect(lambda _=False, f=getattr(self, method): f())
+                grid.addWidget(button, i, j + 1)
+                grid.setColumnStretch(j + 1, 1)
+                found[text] = button
+        self.chk_key_mode = QtWidgets.QCheckBox('Key Mode')
+        self.chk_key_mode.setChecked(True)
+        self.chk_key_mode.setToolTip("The Key row includes each tail's mode switch")
+        grid.addWidget(self.chk_key_mode, 1, len(KEY_BUTTONS) + 1)
         layout.addWidget(pose)
 
         spaces = _group_box('Spaces')
@@ -580,6 +626,7 @@ class TailPicker(QtWidgets.QDialog):
             row.setContentsMargins(0, 0, 0, 0)
             label = QtWidgets.QLabel(self._space_label(rig, ctrl))
             label.setMinimumWidth(ROW_LABEL_WIDTH)
+            label.setToolTip(combo.toolTip())
             row.addWidget(label)
             row.addWidget(combo, 1)
             self.spaces_layout.addWidget(line)
@@ -1073,9 +1120,12 @@ class TailPicker(QtWidgets.QDialog):
         return ctrls or tails
 
     def _pose(self, label, fn, **kwargs):
+        '''Run a call of rt_pose on the target; what it returns, or None.'''
         target = self._pose_target(label)
         if target is not None:
-            self._run(label, fn, target, **kwargs)
+            with self._busy():
+                return self._run(label, fn, target, **kwargs)
+        return None
 
     def reset(self):
         self._pose('Reset', rt_pose.reset)
@@ -1086,8 +1136,69 @@ class TailPicker(QtWidgets.QDialog):
     def flip(self):
         self._pose('Flip', rt_pose.mirror, flip=True)
 
+    def copy_pose(self):
+        '''Keep the target's pose for paste_pose.'''
+        pose = self._pose('Copy Pose', rt_pose.copy_pose)
+        if pose:
+            self._copied_pose = pose
+            self._report(f'Copied the pose of {self._names(pose)}')
+
+    def paste_pose(self):
+        if not self._copied_pose:
+            self._report('Paste Pose: copy a pose first', warn=True)
+            return
+        self._pose('Paste Pose', lambda target: rt_pose.paste_pose(
+            self._copied_pose, target))
+
     def key(self):
-        self._pose('Key', rt_pose.key)
+        self._pose('Key', rt_pose.key, switch=self.chk_key_mode.isChecked())
+
+    def copy_keys(self):
+        '''Keep the target's keys for paste_keys. Without any, keep the last copy.'''
+        frames = self._highlighted()
+        keys = self._pose('Copy Keys', rt_pose.copy_keys, frames=frames,
+                          switch=self.chk_key_mode.isChecked())
+        if keys:
+            self._copied_keys = keys
+            self._report(f"Copied the keys of {self._names(keys['tails'])}, "
+                         f'{self._frames_text(frames)}')
+
+    def paste_keys(self):
+        if not self._copied_keys:
+            self._report('Paste Keys: copy keys first', warn=True)
+            return
+        self._pose('Paste Keys', lambda target: rt_pose.paste_keys(
+            self._copied_keys, target, switch=self.chk_key_mode.isChecked()))
+
+    def delete_keys(self):
+        frames = self._highlighted()
+        if self._pose('Delete Keys', rt_pose.delete_keys, frames=frames,
+                      switch=self.chk_key_mode.isChecked()):
+            self._report(f'Deleted the keys, {self._frames_text(frames)}')
+
+    @staticmethod
+    def _highlighted():
+        '''
+        (first, last) frame highlighted on the time slider, or None without a
+        highlight. Maya gives the frame after the last one as its end.
+        '''
+        # The name is empty in mayapy, which has no time slider
+        slider = mel.eval('global string $gPlayBackSlider; '
+                          'string $rtSlider = $gPlayBackSlider;')
+        if not slider or not cmds.timeControl(slider, q=True, rangeVisible=True):
+            return None
+        first, end = cmds.timeControl(slider, q=True, rangeArray=True)
+        return first, end - 1
+
+    @staticmethod
+    def _frames_text(frames):
+        first, last = frames or [cmds.currentTime(q=True)] * 2
+        return f'frame {first:g}' if first == last else f'frames {first:g} to {last:g}'
+
+    @staticmethod
+    def _names(copied):
+        '''The tails in a copy, by name.'''
+        return ', '.join(f'{ns}:{name}' if ns else name for ns, name in copied)
 
     def set_inherit(self, cog):
         '''Take the picked tails' dials from the cog (cog=True) or their own base controls.'''
