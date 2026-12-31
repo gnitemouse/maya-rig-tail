@@ -246,7 +246,7 @@ rig the undo can take a while.
 | **Build** | **IK** | The SplineIK, IK and Float modes. See [Modes](#modes) |
 | **Build** | **Stretchy** | The stretch, squash and thickness attributes. See [Stretch and squash](#stretch-and-squash) |
 | **Rig** | **Bind Geometry** | The skinCluster on each tail's mesh. See [Geometry binding](#geometry-binding) |
-| **Rig** | **All Tails (Attrs on Cog)** | One set of attributes for all tails. See [Main Controller](#main-controller) |
+| **Rig** | **Inherit (Attrs from)** | One set of attributes on the cog for all tails. See [Main Controller](#main-controller) |
 | **Features** | **Wave**, **Curl**, **Noise**, **Loop** | The attributes of that effect. See [Animation effects](#animation-effects) |
 
 FK or IK has to stay ticked.
@@ -499,7 +499,7 @@ The **Keep** options are all on by default.
 These are kept with any option:
 
 - The root and cog: pose, keys, the visibility options, the ALL TAILS
-  attributes and Inherit.
+  attributes and each tail's Inherit.
 - Where you moved the whole rig: the top group, and the **Offset Parent
   Matrix** of the root and cog. The tails are rebuilt where the rig is now.
 - Connections from other nodes into the controls, such as an expression. That
@@ -1019,22 +1019,22 @@ several tails together.
 
 | Place | What to use |
 |---|---|
-| Tail Builder | **All Tails (Attrs on Cog)**. It needs at least two rig parts |
-| Channel box of the cog | The attributes under ALL TAILS, and an Inherit attribute for each tail |
-| Channel box of a tail | **Inherit** |
-| Tail Picker | The **Inherit** panel |
+| Tail Builder | **Inherit (Attrs from)**, in the **Rig** row. It needs at least two rig parts |
+| Channel box of the cog | The attributes under ALL TAILS, and under INHERIT an attribute for each tail, such as **L Tail Inherit** |
+| Channel box of a tail | **Attrs from**, under INHERIT |
+| Tail Picker | **Attrs from**, in the **Inherit** panel |
 
 **What you can do**
 
 | To | Do this |
 |---|---|
 | Move all tails with one attribute | Change it under ALL TAILS on the cog |
-| Give a tail its own attributes | Set its **Inherit** to Base |
-| Put it back with the others | Set its **Inherit** to Cog, which is the default |
+| Give a tail its own attributes | Set its **Attrs from** to Base |
+| Put it back with the others | Set its **Attrs from** to Cog, which is the default |
 
 **Where the values come from**
 
-| **Inherit** | The tail uses |
+| **Attrs from** | The tail uses |
 |---|---|
 | Cog | The ALL TAILS attributes. The same attributes on the tail's own controls have no effect |
 | Base | The attributes on its own base control |
@@ -1042,7 +1042,8 @@ several tails together.
 The Picker's **Base** button copies the ALL TAILS values and keys to the tail
 first, so the tail doesn't move. If a driven key, a connection, an expression or
 an animation layer drives an ALL TAILS attribute, the tail's own attribute follows
-the same driver. Changing **Inherit** in the channel box doesn't copy anything.
+the same driver. Changing **Attrs from** in the channel box doesn't copy
+anything.
 
 **Limits**
 
@@ -1061,7 +1062,7 @@ the same driver. Changing **Inherit** in the channel box doesn't copy anything.
 
 | Setting | Where | Effect |
 |---|---|---|
-| `MAIN_CONTROLLER` | **All Tails (Attrs on Cog)** in Tail Builder | Builds the ALL TAILS attributes and the Inherit attributes |
+| `MAIN_CONTROLLER` | **Inherit (Attrs from)** in Tail Builder | Builds the ALL TAILS attributes and the Inherit attributes |
 
 To add a shared attribute or to change how the values are chosen, read the guide
 at the top of [`rig_tail_ctrlall.py`](rigTail/scripts/rig_tail_ctrlall.py).
@@ -1167,7 +1168,7 @@ to that frame, and keys their old value there.
 
 - Into FK, the match may have to change **Stretch** to get the right length.
   If the tail takes **Stretch** from the cog and other tails need another value,
-  the tail's **Inherit** is set to Base, so that the others don't move.
+  the tail's **Attrs from** is set to Base, so that the others don't move.
 - If the tail's **IKFK Switch** is locked, or driven by anything but ordinary
   keys, such as a driven key or an animation layer, the match says so and changes
   nothing.
@@ -1369,7 +1370,7 @@ another reference.
 - Mirror needs a pair, such as `L_tail` and `R_tail`. A tail in the center is
   skipped, with a warning.
 - If a tail takes its attributes from the cog, and Reset, Mirror, Flip or a Paste
-  would change one of them, the tail's **Inherit** is set to Base first. The other
+  would change one of them, the tail's **Attrs from** is set to Base first. The other
   tails don't move.
 - Key and Delete leave out the attributes a tail takes from the cog. Key those on
   the cog.
@@ -1455,7 +1456,7 @@ in the other. **Save Config** saves what is on screen in both.
 | `BUILD_FK`, `BUILD_IK` | **FK**, **IK** | See [Modes](#modes) |
 | `INDIV_FK` | **Indiv FK** | See [Indiv FK](#indiv-fk) |
 | `EFFECTS` | **Stretchy**, **Wave**, **Curl**, **Noise**, **Loop** | See [Stretch and squash](#stretch-and-squash) and [Animation effects](#animation-effects) |
-| `MAIN_CONTROLLER` | **All Tails (Attrs on Cog)** | See [Main Controller](#main-controller) |
+| `MAIN_CONTROLLER` | **Inherit (Attrs from)** | See [Main Controller](#main-controller) |
 | `BIND_GEOMETRY`, `KEEP_WEIGHTS` | **Bind Geometry**, **Keep Weights** | See [Geometry binding](#geometry-binding) |
 | `KEEP_CONSTRAINTS`, `KEEP_KEYS`, `KEEP_SHAPES` | **Keep Constraints**, **Keep Keys**, **Keep Shapes** | See [Rebuilding a rig](#rebuilding-a-rig) |
 | **Tail Setup** | | |
