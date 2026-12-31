@@ -43,7 +43,6 @@ the code, start with the guide at the top of each module.
 | End joint | An optional last joint named with `ee`, such as `BN_L_tail_ee_jnt`. It marks the end of the chain and isn't rigged |
 | FK chain, IK chain | Copies of the BN chain that the build makes. The controls move these, and the BN chain follows whichever the current mode uses |
 | Root, cog, base control | The control hierarchy. The root and the cog are shared by all tails, and each tail has its own base control |
-| Dial | An attribute in the channel box that the build adds to a control, such as **Curl X** |
 | Light rebuild | A build that keeps the tail's nodes and connects them again. See [Rebuilding a rig](#rebuilding-a-rig) for when it happens |
 | Full teardown | A build that deletes the tail's curves and node networks and makes new ones. It keeps the controls that the new settings still have |
 | Rest pose | The BN chain's pose at the first build, stored on the joints. Later builds and **Remove Rig** put the chain back in it, moved along with the rig if you moved the whole rig |
@@ -245,10 +244,10 @@ rig the undo can take a while.
 | **Build** | **FK** | The FK mode. See [Variable FK](#variable-fk) |
 | **Build** | **Indiv FK** | An extra FK control on every joint. See [Indiv FK](#indiv-fk) |
 | **Build** | **IK** | The SplineIK, IK and Float modes. See [Modes](#modes) |
-| **Build** | **Stretchy** | The stretch, squash and thickness dials. See [Stretch and squash](#stretch-and-squash) |
+| **Build** | **Stretchy** | The stretch, squash and thickness attributes. See [Stretch and squash](#stretch-and-squash) |
 | **Rig** | **Bind Geometry** | The skinCluster on each tail's mesh. See [Geometry binding](#geometry-binding) |
-| **Rig** | **All Tails (Attrs on Cog)** | One set of dials for all tails. See [Main Controller](#main-controller) |
-| **Features** | **Wave**, **Curl**, **Noise**, **Loop** | The dials of that effect. See [Animation effects](#animation-effects) |
+| **Rig** | **All Tails (Attrs on Cog)** | One set of attributes for all tails. See [Main Controller](#main-controller) |
+| **Features** | **Wave**, **Curl**, **Noise**, **Loop** | The attributes of that effect. See [Animation effects](#animation-effects) |
 
 FK or IK has to stay ticked.
 
@@ -264,8 +263,8 @@ alone. The others don't depend on another option. See
 - The build stops if two BN chains have the same rig part name, or if an
   included rig part has no joints.
 - Constraints on the BN joints are deleted. The rig drives those joints.
-- Undo doesn't bring back the old default of a dial if the build changed it. The
-  dial's value does come back. [Posing](#posing)'s **Reset** then uses the new
+- Undo doesn't bring back the old default of an attribute if the build changed
+  it. The attribute's value does come back. [Posing](#posing)'s **Reset** then uses the new
   default.
 
 **Settings**
@@ -310,7 +309,7 @@ animate. It also works on a referenced rig.
 | **Controls** | Has a button for each control of the first picked tail. Click selects, Shift toggles and Ctrl deselects. Click a row's name to select the row. The **Rig** row has the root and cog |
 | **Modes** | Switches the mode, or poses the current mode to match another. See [Modes](#modes) and [Matching a pose](#matching-a-pose) |
 | **Pose and Key** | Copies, pastes, flips, mirrors and resets poses, and copies, pastes, deletes and sets keys. See [Posing](#posing) |
-| **Inherit** | Chooses where the tails' dials come from. See [Main Controller](#main-controller) |
+| **Inherit** | Chooses where the tails' attributes come from. See [Main Controller](#main-controller) |
 | **Spaces** | Has a menu for the base control, and for the tip control of the current mode. See [Space switching](#space-switching) |
 
 **All Controls**, **Base Control** and **Active Mode** keep those controls of
@@ -494,13 +493,13 @@ The **Keep** options are all on by default.
 |---|---|---|
 | **Keep Weights** | Painted skin weights | See [Geometry binding](#geometry-binding) |
 | **Keep Constraints** | The constraints you added to the tail's controls and their groups, with their offsets. Also a target you added to a constraint that the build made on a group, with its offset and weight | They are deleted. The control keeps the pose they gave it if **Keep Keys** is on |
-| **Keep Keys** | On the tail's controls: the pose, the dials, the visibility, their keys, driven keys and animation layers, and the space each control is in. The tail's mode, with its keys | The controls are back at rest, with default dials, space and mode |
+| **Keep Keys** | On the tail's controls: the pose, the values of the build's attributes, the visibility, their keys, driven keys and animation layers, and the space each control is in. The tail's mode, with its keys | The controls are back at rest, with default attribute values, space and mode |
 | **Keep Shapes** | The curves and colors of all controls | Every control gets a new shape, except the types with **Preserve** ticked in **Edit Constants: Control Size** |
 
 These are kept with any option:
 
-- The root and cog: pose, keys, the visibility options, ALL TAILS dials and
-  Inherit.
+- The root and cog: pose, keys, the visibility options, the ALL TAILS
+  attributes and Inherit.
 - Where you moved the whole rig: the top group, and the **Offset Parent
   Matrix** of the root and cog. The tails are rebuilt where the rig is now.
 - Connections from other nodes into the controls, such as an expression. That
@@ -509,7 +508,8 @@ These are kept with any option:
   display layers, rotate order, and what is connected or constrained to it.
 - Driven keys on other rigging in the scene.
 
-Turning a build option off removes its dials and their keys at the next build.
+Turning a build option off removes its attributes and their keys at the next
+build.
 An excluded tail keeps them, because a build doesn't touch it.
 
 Before a build that would delete such work, the window lists it and asks. One
@@ -713,7 +713,7 @@ Maya's own **Mirror Joints** calls Behavior. With it, the aim axis of the
 mirrored side points back up the chain.
 
 The build reads the joints and not the setting. It gives the curl, wave, noise,
-twist, roll and offset dials the signs that make the pair follow the behavior
+twist, roll and offset attributes the signs that make the pair follow the behavior
 you chose.
 
 **Limits**
@@ -887,8 +887,8 @@ the variable FK controls and add to their bend.
 
 **Limits**
 
-- These controls have no dials of their own. Use the ones on the tail's base
-  control.
+- These controls have no stretch, twist or effect attributes of their own. Use
+  the ones on the tail's base control.
 - Without Indiv FK, matching an IK pose in FK is close and not exact. See
   [Matching a pose](#matching-a-pose).
 
@@ -907,11 +907,11 @@ Makes a tail longer or shorter, and thinner or thicker to match.
 | Place | What to use |
 |---|---|
 | Tail Builder | **Stretchy** |
-| Channel box | The dials under STRETCH, on the tail's base control and most of its other controls. The dials under JNT SCALE are on the base control only |
+| Channel box | The attributes under STRETCH, on the tail's base control and most of its other controls. The attributes under JNT SCALE are on the base control only |
 
-**Dials**
+**Attributes**
 
-| Dial | Range | What it does |
+| Attribute | Range | What it does |
 |---|---|---|
 | **Stretch** | -10 to 10 | Changes the length. 10 makes the tail half as long again, and -10 makes it half as long. In the IK modes it moves the controls apart, so the result can differ a little |
 | **Squash** | -10 to 10 | Changes the thickness only. Above 0 is thicker |
@@ -919,7 +919,7 @@ Makes a tail longer or shorter, and thinner or thicker to match.
 | **Jnt Scale YZ** and a number | 0.5 to 10 | Multiplies the thickness at that joint |
 
 In the IK modes the tail also stretches when you pull its controls apart. In FK
-only the dial changes the length.
+only **Stretch** changes the length.
 
 **Limits**
 
@@ -931,7 +931,7 @@ only the dial changes the length.
 
 | Setting | Where | Effect |
 |---|---|---|
-| `EFFECTS['stretchy']` | **Stretchy** in Tail Builder | Builds the dials |
+| `EFFECTS['stretchy']` | **Stretchy** in Tail Builder | Builds these attributes |
 
 To learn how the length and thickness are worked out or to change that, read
 the guide at the top of
@@ -940,17 +940,17 @@ the guide at the top of
 ### Twist, roll and offset
 
 Turns a tail around its own length, or slides it along its length. Every tail
-has these dials.
+has these attributes.
 
 **Where to find it**
 
 | Place | What to use |
 |---|---|
-| Channel box | The dials under TWIST, on the tail's base control, and on the SplineIK, IK and Float controls |
+| Channel box | The attributes under TWIST, on the tail's base control, and on the SplineIK, IK and Float controls |
 
-**Dials**
+**Attributes**
 
-| Dial | What it does |
+| Attribute | What it does |
 |---|---|
 | **Twist** | Turns the tail around its length, more toward the tip |
 | **Roll** | Turns the whole tail around its length |
@@ -972,11 +972,11 @@ Adds a curl, a wave or noise on top of the pose, in any mode.
 | Place | What to use |
 |---|---|
 | Tail Builder | **Wave**, **Curl**, **Noise** and **Loop** |
-| Channel box | The dials under ANIMATION, on the tail's base control |
+| Channel box | The attributes under ANIMATION, on the tail's base control |
 
-**Dials**
+**Attributes**
 
-| Dial | What it does |
+| Attribute | What it does |
 |---|---|
 | **Curl X**, **Curl Y**, **Curl Z** | Rolls the tail up around that axis. The value sets the total bend, whatever the number of joints |
 | **Curl Falloff** | Where the bend goes. Higher moves it toward the tip |
@@ -1002,7 +1002,7 @@ Adds a curl, a wave or noise on top of the pose, in any mode.
 
 | Setting | Where | Effect |
 |---|---|---|
-| `EFFECTS` | **Wave**, **Curl**, **Noise** and **Loop** in Tail Builder | Which dials are built |
+| `EFFECTS` | **Wave**, **Curl**, **Noise** and **Loop** in Tail Builder | Which attributes are built |
 
 On a mirrored pair, the same value on both sides gives a mirrored result. See
 [Mirror behavior](#mirror-behavior).
@@ -1012,7 +1012,7 @@ To learn how an effect is built or to add one, read the guide at the top of
 
 ### Main Controller
 
-Puts one set of dials on the cog that can drive every tail. Use it to animate
+Puts one set of attributes on the cog that can drive every tail. Use it to animate
 several tails together.
 
 **Where to find it**
@@ -1020,7 +1020,7 @@ several tails together.
 | Place | What to use |
 |---|---|
 | Tail Builder | **All Tails (Attrs on Cog)**. It needs at least two rig parts |
-| Channel box of the cog | The dials under ALL TAILS, and an Inherit attribute for each tail |
+| Channel box of the cog | The attributes under ALL TAILS, and an Inherit attribute for each tail |
 | Channel box of a tail | **Inherit** |
 | Tail Picker | The **Inherit** panel |
 
@@ -1028,43 +1028,43 @@ several tails together.
 
 | To | Do this |
 |---|---|
-| Move all tails with one dial | Change it under ALL TAILS on the cog |
-| Give a tail its own dials | Set its **Inherit** to Base |
+| Move all tails with one attribute | Change it under ALL TAILS on the cog |
+| Give a tail its own attributes | Set its **Inherit** to Base |
 | Put it back with the others | Set its **Inherit** to Cog, which is the default |
 
 **Where the values come from**
 
 | **Inherit** | The tail uses |
 |---|---|
-| Cog | The ALL TAILS dials. The same dials on the tail's own controls have no effect |
-| Base | The dials on its own base control |
+| Cog | The ALL TAILS attributes. The same attributes on the tail's own controls have no effect |
+| Base | The attributes on its own base control |
 
 The Picker's **Base** button copies the ALL TAILS values and keys to the tail
 first, so the tail doesn't move. If a driven key, a connection, an expression or
-an animation layer drives an ALL TAILS dial, the tail's own dial follows the same
-driver. Changing **Inherit** in the channel box doesn't copy anything.
+an animation layer drives an ALL TAILS attribute, the tail's own attribute follows
+the same driver. Changing **Inherit** in the channel box doesn't copy anything.
 
 **Limits**
 
 - The mode is never shared. Each tail has its own switch.
-- The thickness dials under JNT SCALE are never shared.
+- The thickness attributes under JNT SCALE are never shared.
 - A build and Remove Rig delete only the attributes Rig Tail makes on the cog.
   Your own stay, with their keys, even with a similar name such as `all_fingers`
   or `hand_override`. The same goes for condition nodes, such as a
   `hand_override_condition`.
-- **Base** is refused if one of the tail's own dials is locked, or driven by
-  anything but ordinary keys, because the copy would overwrite it. The message
-  says which dial and what drives it. Unlock the dial or break the connection
-  first.
+- **Base** is refused if one of the tail's own attributes is locked, or driven
+  by anything but ordinary keys, because the copy would overwrite it. The
+  message says which attribute and what drives it. Unlock the attribute or break
+  the connection first.
 
 **Settings**
 
 | Setting | Where | Effect |
 |---|---|---|
-| `MAIN_CONTROLLER` | **All Tails (Attrs on Cog)** in Tail Builder | Builds the ALL TAILS dials and the Inherit attributes |
+| `MAIN_CONTROLLER` | **All Tails (Attrs on Cog)** in Tail Builder | Builds the ALL TAILS attributes and the Inherit attributes |
 
-To add a shared dial or to change how the values are chosen, read the guide at
-the top of [`rig_tail_ctrlall.py`](rigTail/scripts/rig_tail_ctrlall.py).
+To add a shared attribute or to change how the values are chosen, read the guide
+at the top of [`rig_tail_ctrlall.py`](rigTail/scripts/rig_tail_ctrlall.py).
 
 ### Geometry binding
 
@@ -1165,8 +1165,8 @@ to that frame, and keys their old value there.
 
 **Limits**
 
-- Into FK, the match may have to change the stretch dial to get the right
-  length. If the dial comes from the cog and other tails need another value,
+- Into FK, the match may have to change **Stretch** to get the right length.
+  If the tail takes **Stretch** from the cog and other tails need another value,
   the tail's **Inherit** is set to Base, so that the others don't move.
 - If the tail's **IKFK Switch** is locked, or driven by anything but ordinary
   keys, such as a driven key or an animation layer, the match says so and changes
@@ -1269,7 +1269,7 @@ default is Base. Objects from `SPACES_EXTRA` come after World in every list.
 
 - The last Float control keeps its position but turns with the new space,
   because its rotation is locked.
-- The stretch dial still moves a tip control that is in World.
+- **Stretch** still moves a tip control that is in World.
 - [Matching a pose](#matching-a-pose) can move a control that is in World. The
   control stays in that space.
 - A control stays in its space, with a warning, if its **Space**, translate or
@@ -1368,19 +1368,19 @@ another reference.
 
 - Mirror needs a pair, such as `L_tail` and `R_tail`. A tail in the center is
   skipped, with a warning.
-- If a tail takes its dials from the cog, and Reset, Mirror, Flip or a Paste would
-  change one of them, the tail's **Inherit** is set to Base first. The other tails
-  don't move.
-- Key and Delete leave out the dials a tail takes from the cog. Key those on the
-  cog.
+- If a tail takes its attributes from the cog, and Reset, Mirror, Flip or a Paste
+  would change one of them, the tail's **Inherit** is set to Base first. The other
+  tails don't move.
+- Key and Delete leave out the attributes a tail takes from the cog. Key those on
+  the cog.
 - The Key row doesn't key **Inherit**. Tail Picker can't change an Inherit that
   has keys.
 - Paste gives a tail the copied values as they are, and doesn't mirror them. Use
   Mirror for that.
 - A control that the other tail doesn't have is left out of a Paste.
 - A Copy in the Key row that finds no keys keeps the keys copied before.
-- With the Parallel [mirror behavior](#mirror-behavior), a mirrored dial doesn't
-  give a mirrored result.
+- With the Parallel [mirror behavior](#mirror-behavior), a mirrored attribute
+  doesn't give a mirrored result.
 - A channel that is locked, or driven by anything but ordinary keys, such as a
   driven key or an animation layer, is left alone, with a warning. The other
   channels are still changed.
@@ -1527,8 +1527,8 @@ Every module is imported under the alias below. The shelf buttons,
 | `rig_tail_stretch` | `rt_stretch` | Stretch and squash |
 | `rig_tail_anim` | `rt_anim` | Curl, wave, noise and loop |
 | `rig_tail_matrix` | `rt_matrix` | Drives the BN joints from the FK and IK chains |
-| `rig_tail_ctrlall` | `rt_ctrlall` | The Main Controller's dials on the cog |
-| `rig_tail_connect` | `rt_connect` | Adds the dials and mode switches, and connects the parts |
+| `rig_tail_ctrlall` | `rt_ctrlall` | The Main Controller's attributes on the cog |
+| `rig_tail_connect` | `rt_connect` | Adds the attributes and mode switches, and connects the parts |
 | `rig_tail_layout` | `rt_layout` | Keeps the channel box in order |
 | `rig_tail_keep` | `rt_keep` | Sets work on the controls aside during a rebuild, and puts it back |
 
@@ -1621,8 +1621,8 @@ rig part before the next one starts.
 | Cleanup | Each tail gets a light rebuild or a full teardown | `rig_tail_cleanup`, `rig_tail_cache` |
 | Setup | The groups, root and cog are made or reused | `rig_tail_cleanup.setup_rig` |
 | Build | The rest pose is stored. Then each tail gets its curves, clusters, controls and stretch nodes | `rig_tail.build_rig_tail` |
-| Connect | The dials, mode switches, spaces, effects and BN joints are connected. The geometry is bound, and the manifest is written | `rig_tail_connect.connect_rig_tail` |
-| Layout | Dials of options that are off are deleted, and the channel box is put in order | `rig_tail_layout` |
+| Connect | The attributes, mode switches, spaces, effects and BN joints are connected. The geometry is bound, and the manifest is written | `rig_tail_connect.connect_rig_tail` |
+| Layout | Attributes of options that are off are deleted, and the channel box is put in order | `rig_tail_layout` |
 | Put back | What was set aside goes back on the controls | `rig_tail_keep` |
 
 The Setup phase of a build isn't Tail Setup, which never runs during a build.
@@ -1689,7 +1689,7 @@ rigTail\test\run_suite.ps1 -Version 2027 -Tests compile,picker -Out $env:TEMP\ri
 | `rig_tail_setup_test` | Tail Setup | `run_math()` needs none. `run_scene()` needs a skeleton |
 | `rig_tail_build_test` | A built rig | Needs a built rig |
 | `rig_tail_ui_sync_test` | Tail Builder and Tail Setup show the same settings, and the question before a build | Makes its own |
-| `rig_tail_layout_test` | The order of dials and tails across rebuilds | Makes its own |
+| `rig_tail_layout_test` | The order of attributes and tails across rebuilds | Makes its own |
 | `rig_tail_removal_test` | Removing a rig, and what a build leaves alone | Makes its own |
 | `rig_tail_keep_test` | What a rebuild keeps on the controls, with each **Keep** option on and off | Makes its own |
 | `rig_tail_undo_test` | One undo of each window's button | Makes its own |
@@ -1879,10 +1879,10 @@ A `RigPart` gives you:
 
 | Function | What it does |
 |---|---|
-| `resolved_plug(rigname, attr)` | Returns the plug to read for a dial. It follows Inherit. Read a shared dial through it, never from the base control. See [Main Controller](#main-controller) |
+| `resolved_plug(rigname, attr)` | Returns the plug to read for an attribute. It follows Inherit. Read a shared attribute through it, never from the base control. See [Main Controller](#main-controller) |
 | `ikfk_driver(rigname)` | Returns the plug to read for the mode |
 | `active()` | Returns whether the Main Controller is built with the current settings |
-| `routed_attr_specs(fk, ik, effects=None)` | Returns the dials that the cog can share, for the effects that are on, or for the `effects` given |
+| `routed_attr_specs(fk, ik, effects=None)` | Returns the attributes that the cog can share, for the effects that are on, or for the `effects` given |
 
 #### rig_tail_layout.py
 
@@ -1890,7 +1890,7 @@ A `RigPart` gives you:
 |---|---|
 | `recording()` | Goes around a build, to record the attributes it makes |
 | `declare(node, attr)` | Records one attribute. `rt_maya.add_attribute_enum` and `rt_maya.ensure_attr` call it |
-| `sweep(skip=())` | Deletes the dials of options that are off |
+| `sweep(skip=())` | Deletes the attributes of options that are off |
 | `relay()` | Puts attributes back in order, with their values, keys and connections |
 
 #### logger_config.py

@@ -114,8 +114,8 @@ your tails in **Edit Rig Parts**, choose the options, then click **Build Rig**.
 
 - A tail can have spline controls, IK controls, FK controls that slide along it,
   or all of them, with a switch for each tail.
-- Stretch, twist, curl, wave and noise are dials in the channel box. One set on
-  the cog can drive every tail.
+- Stretch, twist, curl, wave and noise are attributes in the channel box. One
+  set on the cog can drive every tail.
 - A rebuild keeps painted weights, keys, constraints and control shapes, so you
   can rebuild an animated rig. Each has a **Keep** option that you can turn off.
 - A tail that you untick in **Edit Rig Parts** is left alone.
