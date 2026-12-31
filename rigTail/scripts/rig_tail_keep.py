@@ -55,9 +55,9 @@ WHAT EACH OPTION COVERS
     anything else, such as an expression or an attribute of another object,
     is always kept.
 
-    The ALL TAILS dials and the Inherit flags on the cog are always kept,
-    and so is the pose of the root and the cog. Tails that aren't being
-    built use them too. Where the whole rig was moved is kept as well: the
+    The ALL TAILS dials and the keys of the Inherit flags on the cog are
+    always kept, and so is the pose of the root and the cog. Tails that
+    aren't being built use them too. Where the whole rig was moved is kept as well: the
     top group, and the offsetParentMatrix of the root and cog. The build
     runs with them at rest, as when the rig was first built.
 

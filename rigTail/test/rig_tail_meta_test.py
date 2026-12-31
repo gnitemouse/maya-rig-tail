@@ -181,7 +181,11 @@ def test_dashboard_routing(force=False):
         left, right = rigs['L_tail'], rigs['R_tail']
         flag = f'{left.cog}.L_tail_override'
         c.check('the Inherit flag', left.inherit_plug() == flag, str(left.inherit_plug()))
-        c.check('Cog by default', left.inherits() and right.inherits())
+        c.check('Base by default', not left.inherits() and not right.inherits())
+        c.check('Base: the tail switch decides',
+                left.mode_plug() == 'cog_ctrl.L_tail_ikfk', str(left.mode_plug()))
+        c.check('to Cog', left.set_inherit(True) and right.set_inherit(True)
+                and left.inherits() and right.inherits())
         c.check('Cog: the tail switch decides',
                 left.mode_plug() == 'cog_ctrl.L_tail_ikfk', str(left.mode_plug()))
         right.set_mode('IK')
@@ -308,7 +312,7 @@ def test_stuck_dials(force=False):
     c = _Checks('STUCK DIALS')
     with rt_fixture.isolated_constants():
         for name, drive in rt_matchpose_test.STUCK.items():
-            left = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
+            left = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True, on_cog=True,
                                             force=True)['L_tail']
             cmds.undoInfo(state=True)
             dials = left.inherited_dials()
@@ -329,7 +333,7 @@ def test_stuck_dials(force=False):
             c.check(f'{name}: still on Cog, every dial as it was', left.inherits()
                     and values == [cmds.getAttr(p) for p in dials]
                     and _source(own) == source)
-        left = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
+        left = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True, on_cog=True,
                                         force=True)['L_tail']
         own = f'{left.basectrl}.twist'
         cmds.setKeyframe(own, v=5)
@@ -361,7 +365,7 @@ def test_driven_dials(force=False):
     c = _Checks('DRIVEN DIALS')
     with rt_fixture.isolated_constants():
         for name, drive in DRIVEN.items():
-            left = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
+            left = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True, on_cog=True,
                                             force=True)['L_tail']
             own = f'{left.basectrl}.twist'
             shared = left.inherited_dials()[own]
@@ -399,7 +403,7 @@ def test_driven_dials_referenced(force=False):
     path = os.path.join(tempfile.gettempdir(), 'rig_tail_driven_fixture.ma')
     for where in ('in the rig file', 'in the scene'):
         with rt_fixture.isolated_constants():
-            rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
+            rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True, on_cog=True,
                                             force=True)
             if where == 'in the rig file':
                 rt_matchpose_test._drive_key(f"{rigs['L_tail'].cog}.all_twist")

@@ -59,7 +59,9 @@ HOW MODES AND DIALS ARE READ
     the tail's own dials and then switches the flag, so nothing moves.
     set_inherit(True) only switches the flag. A keyed, driven or locked
     flag raises ValueError, and so does a dial of the tail's own that the
-    copy would overwrite while it is locked or driven.
+    copy would overwrite while it is locked or driven. Animators' tools
+    call rig_tail_matchpose.switch_inherit instead, which sets keys when
+    the flag has them.
 
 WHAT COUNTS AS DRIVEN
 
@@ -918,18 +920,30 @@ class RigPart(object):
                              f'Controller is off)')
         if self.inherits() == bool(cog):
             return False
-        if cmds.getAttr(flag, lock=True) or _source_plug(flag):
-            raise ValueError(f'{self.rigname}: its Inherit flag is keyed, '
-                             f'driven or locked; set it in the channel box')
+        why = blocked_by(flag) or ('keyed' if animated(flag)[0] else None)
+        if why:
+            raise ValueError(f'{self.rigname}: cannot switch its Inherit flag '
+                             f'{flag}, which is {why}')
         if not cog:
-            dials = {own: shared for own, shared in self.inherited_dials().items()
-                     if not _same_drive(own, shared)}
-            for own in dials:
-                why = blocked_by(own)
-                if why:
-                    raise ValueError(f'{self.rigname}: cannot take over {own}, '
-                                     f'which is {why}')
-            for own, shared in dials.items():
+            for own, shared in self.dials_to_take().items():
                 copy_channel(shared, own)
         cmds.setAttr(flag, 0 if cog else 1)
         return True
+
+    def dials_to_take(self):
+        '''
+        The inherited_dials a switch to Base has to copy: all but those that
+        already have the ALL TAILS dial's driver.
+
+        Raises
+            ValueError: a dial of the tail's own is locked, or driven by
+                anything but keys
+        '''
+        dials = {own: shared for own, shared in self.inherited_dials().items()
+                 if not _same_drive(own, shared)}
+        for own in dials:
+            why = blocked_by(own)
+            if why:
+                raise ValueError(f'{self.rigname}: cannot take over {own}, '
+                                 f'which is {why}')
+        return dials

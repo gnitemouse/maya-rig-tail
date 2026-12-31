@@ -332,9 +332,10 @@ class RigTailUI(QtWidgets.QDialog):
         self.chk_main = QtWidgets.QCheckBox('Inherit (Attrs from)')
         self.chk_main.setEnabled(len(rt_constants.RIGPARTS) > 1)
         self.chk_main.setToolTip(
-            'Drive every tail from one ALL TAILS section on the cog. Attrs '
-            'from on the controls of a tail lets it opt out. Needs 2+ rig '
-            'parts.')
+            'Add an ALL TAILS section to the cog that can drive every tail. '
+            'A tail uses its own base control until its Attrs from is set to '
+            'Cog. A build sets it back to Base, and nothing moves. Needs 2+ '
+            'rig parts.')
 
         # What a rebuild keeps. Build Rig and Force Rebuild both follow
         # these. Weights only means something while the build binds, so it is

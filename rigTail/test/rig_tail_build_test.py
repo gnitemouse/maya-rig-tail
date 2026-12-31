@@ -550,7 +550,9 @@ def test_cog_layout(force=False):
     keys and connections. A Force Rebuild then changes nothing.
 
     The controls start with the labels of older builds, ALL TAILS and
-    Inherit, and get the new ones on the light rebuild.
+    Inherit, and get the new ones on the light rebuild. The flags start with
+    the default of older builds, Cog. Every rebuild puts a tail on Cog on
+    Base with its motion kept, unless its flag has keys.
 
     Arguments
         force (bool): Discard unsaved changes in the open scene
@@ -558,6 +560,7 @@ def test_cog_layout(force=False):
     Return
         bool: True when every check passed
     '''
+    import rig_tail_maya as rt_maya
     import rig_tail_test_fixture as rt_fixture
     print('\n=== COG LAYOUT ===\n')
     results = []
@@ -572,11 +575,19 @@ def test_cog_layout(force=False):
         cog = rigs['L_tail'].cog
 
         # State that making the attributes again has to keep
-        cmds.setAttr(f'{cog}.L_tail_override', 1)
+        check('a new tail is on Base', all(
+            cmds.getAttr(f'{cog}.{p}_override') == 1 for p in rigs))
+        for part, value in (('L_tail', 1), ('R_tail', 0)):
+            rt_maya.edit_attribute(f'{cog}.{part}_override', dv=0)
+            cmds.setAttr(f'{cog}.{part}_override', value)
         for t, v in ((1, 0.0), (10, 5.0)):
             cmds.setKeyframe(cog, attribute='all_stretch', t=t, v=v)
         for t, v in ((1, 0), (10, 3)):
             cmds.setKeyframe(cog, attribute='R_tail_ikfk', t=t, v=v, ott='step')
+        cmds.setAttr(f'{cog}.all_twist', 40)
+        cmds.setAttr('IK_R_tail_ik_03_ctrl.translateY', 1)
+        frames = (1, 5, 10)
+        shown = rt_fixture.motion(rigs['R_tail'], frames)
 
         controls = [c for rig in rigs.values() for c in rig.controls()
                     if cmds.attributeQuery('override_all_divider', n=c, exists=True)]
@@ -609,6 +620,9 @@ def test_cog_layout(force=False):
         rigs = rt_fixture.build_fixture(parts, main_controller=True, new_scene=False)
         wanted = rt_ctrlall.cog_layout(True, True)
 
+        def flags():
+            return [cmds.getAttr(f'{cog}.{p}_override') for p in parts]
+
         def layout():
             return [a for a in cmds.listAttr(cog, ud=1) or [] if a in wanted]
 
@@ -619,8 +633,18 @@ def test_cog_layout(force=False):
               control_labels() == {'INHERIT', 'Attrs from'}, str(control_labels()))
         check('on the attributes they had, with none added',
               all(sorted(cmds.listAttr(c, ud=True)) == attrs[c] for c in controls))
-        check('an Inherit choice survives',
-              cmds.getAttr(f'{cog}.L_tail_override') == 1)
+        check('every tail is on Base', flags() == [1, 1, 1], str(flags()))
+        check('and has it as the default', all(
+            cmds.addAttr(f'{cog}.{p}_override', q=True, dv=True) == 1 for p in parts))
+        base = rigs['R_tail'].basectrl
+        check('the tail that was on Cog has the ALL TAILS values and keys',
+              cmds.getAttr(f'{base}.twist') == 40
+              and cmds.keyframe(f'{base}.stretch', q=True) == [1, 10],
+              str(cmds.keyframe(f'{base}.stretch', q=True)))
+        drift = rt_fixture.motion_drift(shown, rt_fixture.motion(rigs['R_tail'], frames))
+        check('and moves as it did', drift[0] < 1e-3, str(drift))
+        cmds.setAttr(f'{cog}.R_tail_override', 0)
+        cmds.setKeyframe(cog, attribute='L_tail_override', time=1, value=0)
         check('ALL TAILS keys survive',
               abs(cmds.getAttr(f'{cog}.all_stretch', time=10) - 5.0) < 1e-6,
               str(cmds.getAttr(f'{cog}.all_stretch', time=10)))
@@ -631,6 +655,10 @@ def test_cog_layout(force=False):
                                         new_scene=False, force_rebuild=True)
         check('a Force Rebuild keeps it in order', layout() == wanted,
               ', '.join(layout()))
+        check('and puts a tail set to Cog since then on Base', flags()[1:] == [1, 1],
+              str(flags()))
+        check('a flag with keys keeps them', flags()[0] == 0 and cmds.keyframe(
+            f'{cog}.L_tail_override', q=True) == [1], str(flags()))
         cond = rt_ctrlall.condition_node('L_tail', 'stretch')
         check('the conditions read the flags again',
               cmds.isConnected(f'{cog}.L_tail_override', f'{cond}.firstTerm'))

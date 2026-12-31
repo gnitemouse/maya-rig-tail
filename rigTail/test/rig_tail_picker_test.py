@@ -38,7 +38,7 @@ Functions:
     test_modes_animated: Match Pose to and Switch Mode to on a tail with keys
     test_stuck: what can't be set is refused, with no undo step
     test_pose: Reset, Mirror, Flip and Key, and warnings in the status line
-    test_copy_paste: Copy, Paste and Delete in the Pose and Key rows
+    test_copy_paste: the Pose row's Copy and Paste, and the Key row
     test_inherit: the Inherit row
     test_spaces: the space menus
     test_jobs: the window's script jobs end with it
@@ -442,6 +442,7 @@ def test_rig_row(force=False):
                             ('Paste Pose', picker.paste_pose),
                             ('Copy Keys', picker.copy_keys),
                             ('Paste Keys', picker.paste_keys),
+                            ('Offset Keys', picker.offset_keys),
                             ('Delete Keys', picker.delete_keys)):
             press()
             c.check(f'{name} leaves both alone',
@@ -734,7 +735,7 @@ def test_stuck(force=False):
     c = _Checks('STUCK')
     with rt_fixture.isolated_constants():
         for name, drive in rt_matchpose_test.STUCK.items():
-            picker, rigs = _picker(True, main_controller=True)
+            picker, rigs = _picker(True, main_controller=True, on_cog=True)
             cmds.undoInfo(state=True)
             left, right = rigs['L_tail'], rigs['R_tail']
             for i, rig in enumerate((left, right)):
@@ -855,16 +856,22 @@ def test_copy_paste(force=False):
         left, right = rigs['L_tail'], rigs['R_tail']
         pose, key = picker._pose_buttons, picker._key_buttons
         c.check('the Pose row', list(pose) == ['Copy', 'Paste', 'Flip', 'Mirror', 'Reset'])
-        c.check('the Key row', list(key) == ['Copy', 'Paste', 'Delete', 'Key'])
-        c.check('Key Mode is on', picker.chk_key_mode.isChecked())
+        c.check('the Key row', list(key) == ['Copy', 'Paste', 'Delete', 'Key', 'Offset'])
+        c.check('Key Mode is on, in the Modes panel', picker.chk_key_mode.isChecked()
+                and picker.modes_box.isAncestorOf(picker.chk_key_mode))
+        c.check('Key Inherit is off, in the Inherit panel',
+                not picker.chk_key_inherit.isChecked()
+                and picker.inherit_box.isAncestorOf(picker.chk_key_inherit))
         boxes = [picker.layout().indexOf(box) for box in (
             picker.modes_box, picker.pose_box, picker.inherit_box, picker.spaces_box)]
         c.check('the panels are Modes, Pose and Key, Inherit, Spaces',
                 boxes == sorted(boxes), str(boxes))
         from rig_tail_qt import QtWidgets
         bare = [w.text() for kind in (QtWidgets.QAbstractButton, QtWidgets.QLabel)
-                for w in picker.pose_box.findChildren(kind) if not w.toolTip()]
-        c.check('everything in the two rows has a tooltip', not bare, str(bare))
+                for box in (picker.modes_box, picker.pose_box, picker.inherit_box)
+                for w in box.findChildren(kind) if not w.toolTip()]
+        c.check('everything in the three panels has a tooltip', not bare
+                and picker.offset_frames.toolTip(), str(bare))
         cmds.select(cl=True)
         _show(picker, right)
         for name, button, word in (('Pose', pose['Paste'], 'pose'),
@@ -942,6 +949,13 @@ def test_copy_paste(force=False):
                 _key_times(switch[0]) == [10])
         cmds.undo()
         c.check('in one undo', _key_times(moving) == [1, 10])
+        picker.offset_frames.setValue(3)
+        key['Offset'].click()
+        c.check('Offset moves the third control by twice the frames in the box',
+                _key_times(moving) == [7, 16], str(_key_times(moving)))
+        c.check('and says so', '+3 frames' in picker.status.text(), picker.status.text())
+        cmds.undo()
+        c.check('in one undo', _key_times(moving) == [1, 10])
         picker._highlighted = lambda: None
         cmds.select(cl=True)
         cmds.currentTime(10)
@@ -979,7 +993,7 @@ def test_inherit(force=False):
         c.check('hidden without the Main Controller', picker.inherit_box.isHidden())
         picker.close()
 
-        picker, rigs = _picker(True, main_controller=True)
+        picker, rigs = _picker(True, main_controller=True, on_cog=True)
         center, left, right = rigs['C_tail'], rigs['L_tail'], rigs['R_tail']
         _show(picker, left, right)
         cog, base = picker._inherit[True], picker._inherit[False]
@@ -1003,6 +1017,25 @@ def test_inherit(force=False):
                 not left.inherits() and right.inherits() and center.inherits())
         c.check('and the status says so', 'L_tail now Inherit: Base'
                 in picker.status.text(), picker.status.text())
+
+        # Key Inherit, and Cog and Base once the flag has keys
+        flag = right.inherit_plug()
+        _show(picker, right)
+        cmds.currentTime(1)
+        picker._key_buttons['Key'].click()
+        c.check('Key leaves Inherit out', not _key_times(flag))
+        picker.chk_key_inherit.setChecked(True)
+        picker._key_buttons['Key'].click()
+        c.check('and keys it with Key Inherit on', _key_times(flag) == [1])
+        picker.chk_key_inherit.setChecked(False)
+        cmds.currentTime(10)
+        base.click()
+        c.check('Base sets a key at the current frame then',
+                not right.inherits() and _key_times(flag) == [1, 9, 10]
+                and cmds.getAttr(flag, time=9) == 0, str(_key_times(flag)))
+        c.check('and marks Base', base.styleSheet() == rt_picker.INHERIT_ACTIVE_STYLE)
+        cmds.undo()
+        c.check('in one undo', _key_times(flag) == [1] and right.inherits())
 
         for rig in (center, left, right):
             rig.set_mode('Float')

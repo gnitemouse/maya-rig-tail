@@ -62,7 +62,8 @@ WHAT ELSE IS TESTED
     (test_motion_before_reference). If the switch is keyed to another mode
     later on, the tail holds the match up to there and is as it was from
     there on (test_next_mode). A match also leaves the frames of an earlier
-    match alone (test_later_match).
+    match alone (test_later_match). Switching Inherit, once it has keys,
+    leaves the frames before it alone in the same way (test_switch_inherit).
 
     The modes don't agree exactly at rest. test_rest_agreement checks that
     the difference stays small (REST_POS, REST_ROT).
@@ -1203,7 +1204,7 @@ def test_shared_switch(seed=3):
     and leaves the other in its mode, unmoved.
     '''
     matcher = _matcher()
-    rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
+    rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True, on_cog=True,
                                     force=True)
     left, right = rigs['L_tail'], rigs['R_tail']
     own = left.mode_plug() != right.mode_plug()
@@ -1500,7 +1501,7 @@ def test_shared_length(seed=5):
     poses either way.
     '''
     matcher = _matcher()
-    rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
+    rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True, on_cog=True,
                                     force=True)
     left, right = rigs['L_tail'], rigs['R_tail']
     plug = matcher._stretch_plug(left)
@@ -1565,7 +1566,7 @@ def test_stuck_length(seed=5):
     switches the tail. The dial, its driver and Inherit stay as they were.
     '''
     matcher = _matcher()
-    rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
+    rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True, on_cog=True,
                                     force=True)
     left, right = rigs['L_tail'], rigs['R_tail']
     for rig in (left, right):
@@ -1591,6 +1592,82 @@ def test_stuck_length(seed=5):
          cmds.listConnections(own, s=True, d=False) == source, ''),
         ('the tail stays on Cog', left.inherits(), ''),
     ])
+
+
+def test_switch_inherit():
+    '''
+    Switching Inherit once the flag has keys: Base from 1, Cog from 10, then
+    to Base at 20. The pose at 20 and every earlier frame stay, with Auto Key
+    off and on, and one undo takes it back. A flag without keys still
+    switches for the whole shot and sets none.
+    '''
+    matcher = _matcher()
+    checks = []
+    for auto in (False, True):
+        left = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
+                                        on_cog=True, force=True)['L_tail']
+        label = f"Auto Key {'on' if auto else 'off'}"
+        flag, own = left.inherit_plug(), f'{left.basectrl}.twist'
+        shared = f'{left.cog}.all_twist'
+        cmds.undoInfo(state=True)
+        cmds.setAttr(shared, 30)
+        matcher.switch_inherit(left, False)
+        checks.append((f'{label}: no keys on the flag, none set', not left.inherits()
+                       and not cmds.keyframe(flag, q=True)
+                       and not cmds.keyframe(own, q=True), ''))
+        cmds.setAttr(own, 5)
+        for t, v in ((1, 1), (10, 0)):
+            cmds.setKeyframe(flag, time=t, value=v, outTangentType='step')
+        frames = (1, 5, 9, 10, 15, 19, 20)
+        before = {t: rt_fixture.bn_matrices_at(left, t) for t in frames}
+        moves = rt_fixture.compare_matrices(before[5], before[15])
+        checks.append((f'{label}: Cog and Base are different poses',
+                       moves['rot'] > 1, _fmt(moves)))
+        nodes = [left.cog, left.basectrl]
+        cmds.currentTime(20)
+        keys = rt_fixture.key_state(nodes)
+        cmds.autoKeyframe(state=auto)
+        try:
+            changed = matcher.switch_inherit(left, False)
+            again = matcher.switch_inherit(left, False)
+            state = left.inherits(), rt_fixture.key_state(nodes)
+            cmds.undo()
+            undone = rt_fixture.key_state(nodes) == keys and left.inherits()
+            cmds.redo()
+        finally:
+            cmds.autoKeyframe(state=False)
+        checks += [
+            (f'{label}: to Base', changed and not state[0], ''),
+            (f'{label}: to Base again changes nothing', again is False, ''),
+            (f'{label}: one undo takes it back', undone, ''),
+            (f'{label}: the flag is keyed at 20 and held at 19',
+             state[1][flag][0] == [1, 10, 19, 20], str(state[1][flag][0])),
+            # The base control's proxy of the flag shows its keys too
+            (f'{label}: only the dial that changes gets keys',
+             [p for p in state[1] if p.startswith(left.basectrl)
+              and not p.endswith('_override')] == [own], str(list(state[1]))),
+        ]
+        for t in frames:
+            err = rt_fixture.compare_matrices(before[t], rt_fixture.bn_matrices_at(left, t))
+            checks.append((f'{label}: frame {t} stays', _within(err), _fmt(err)))
+        cmds.currentTime(30)
+        cmds.setAttr(shared, 45)
+        matcher.switch_inherit(left, True)
+        checks.append((f'{label}: to Cog from 30 on, Base before it', left.inherits()
+                       and cmds.getAttr(flag, time=29) == 1
+                       and cmds.getAttr(own, time=29) == 30, ''))
+
+    cmds.currentTime(40)
+    cmds.setAttr(own, lock=True)
+    keys = rt_fixture.key_state([left.cog])
+    said = _refusal(matcher.switch_inherit, left, False)
+    checks.append(('a locked dial of its own is refused, with no keys set',
+                   own in str(said) and rt_fixture.key_state([left.cog]) == keys, str(said)))
+    cmds.setAttr(own, lock=False)
+    matcher.switch_inherit(left, False, key=False)
+    checks.append(('key=False sets no keys', not left.inherits()
+                   and rt_fixture.key_state([left.cog]) == keys, ''))
+    return _report('SWITCH INHERIT', checks)
 
 
 def run_all(force=False, global_scales=(1.0, 2.0)):
@@ -1640,6 +1717,7 @@ def run_all(force=False, global_scales=(1.0, 2.0)):
             results['driven channels'] = test_driven_channels()
             results['shared length'] = test_shared_length()
             results['stuck length'] = test_stuck_length()
+            results['switch inherit'] = test_switch_inherit()
             results['variable fk'] = test_variable_fk()
             results['long tail'] = test_long_tail()
     print('\n=== rig_tail_matchpose_test ===')

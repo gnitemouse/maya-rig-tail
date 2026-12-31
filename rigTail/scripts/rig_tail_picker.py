@@ -18,9 +18,9 @@ HOW THE WINDOW WORKS
     manifests and calls the modules that do the work:
 
         Selecting, posing, keying, copying        rig_tail_pose
-        Switching and matching modes              rig_tail_matchpose
+        Switching and matching modes, Inherit     rig_tail_matchpose
         Switching spaces                          rig_tail_space
-        Finding the root and cog, Inherit         RigPart in rig_tail_meta
+        Finding the root and cog                  RigPart in rig_tail_meta
 
     1. _build makes the panels once. refresh lists the tails.
     2. _fill rebuilds the buttons for the first picked tail, self.rig, and
@@ -60,10 +60,13 @@ HOW THE WINDOW WORKS
     (_copied_pose, _copied_keys). They stay when another tail is picked or
     another scene is opened, and are gone when the window closes. Copy and
     Delete in the Key row take the frames highlighted on the time slider
-    (_highlighted), like Maya's own commands for keys.
+    (_highlighted), like Maya's own commands for keys. Offset always moves
+    whole curves, so that no key runs into one outside the range.
 
-    The mode switch is on the cog, so it isn't one of a tail's controls.
-    Key Mode passes switch=True to the Key calls, which adds it.
+    The mode switch and the Inherit flag are on the cog, so they aren't
+    channels of a tail's controls. Key Mode and Key Inherit add them to the
+    Key calls (_key_flags). Each checkbox sits in the panel of its setting,
+    and is hidden with it on a tail that doesn't have one.
 
     The icons come with Maya (POSE_BUTTONS, KEY_BUTTONS). They are in every
     supported version. Without the Maya window some don't load, and those
@@ -145,7 +148,10 @@ KEY_BUTTONS = (
      'Paste the copied keys from the current frame on, replacing the keys there'),
     ('Delete', 'delete_keys', 'delete',
      'Delete the keys at the current frame, or in the highlighted time range'),
-    ('Key', 'key', 'setKeyframe', 'Key every channel, spaces included, at the current frame'))
+    ('Key', 'key', 'setKeyframe', 'Key every channel, spaces included, at the current frame'),
+    ('Offset', 'offset_keys', 'crvOffset',
+     'Move all keys later from base to tip, each control by this many frames '
+     'more than the one before'))
 ROW_TIP = 'For the selected controls, or the whole picked tails if none is selected'
 ICON_SIZE = 16
 
@@ -480,7 +486,14 @@ class TailPicker(QtWidgets.QDialog):
             "On: Switch Mode to poses the new mode's controls to hold the "
             'pose, then switches. Off: the raw switch, as the channel box '
             'does it')
-        box.addWidget(self.chk_match)
+        self.chk_key_mode = QtWidgets.QCheckBox('Key Mode')
+        self.chk_key_mode.setChecked(True)
+        self.chk_key_mode.setToolTip("The Key row includes each tail's mode switch")
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(self.chk_match)
+        row.addStretch(1)
+        row.addWidget(self.chk_key_mode)
+        box.addLayout(row)
         self.modes_box = modes
         layout.addWidget(modes)
 
@@ -505,10 +518,17 @@ class TailPicker(QtWidgets.QDialog):
                 grid.addWidget(button, i, j + 1)
                 grid.setColumnStretch(j + 1, 1)
                 found[text] = button
-        self.chk_key_mode = QtWidgets.QCheckBox('Key Mode')
-        self.chk_key_mode.setChecked(True)
-        self.chk_key_mode.setToolTip("The Key row includes each tail's mode switch")
-        grid.addWidget(self.chk_key_mode, 1, len(KEY_BUTTONS) + 1)
+        self.offset_frames = QtWidgets.QSpinBox()
+        self.offset_frames.setRange(-99, 99)
+        self.offset_frames.setValue(2)
+        self.offset_frames.setToolTip('Frames from one control to the next for '
+                                      'Offset. Negative: the tip moves first')
+        # Beside its button, in the same cell of the grid
+        cell = QtWidgets.QHBoxLayout()
+        cell.setSpacing(3)
+        cell.addWidget(self._key_buttons['Offset'], 1)
+        cell.addWidget(self.offset_frames)
+        grid.addLayout(cell, 1, len(KEY_BUTTONS))
         layout.addWidget(pose)
 
         inherit = _group_box('Inherit')
@@ -530,6 +550,19 @@ class TailPicker(QtWidgets.QDialog):
             button.clicked.connect(lambda _=False, c=cog: self.set_inherit(c))
             row.addWidget(button)
             self._inherit[cog] = button
+        self.chk_key_inherit = QtWidgets.QCheckBox('Key Inherit')
+        # Off: once the flag has keys, Cog and Base change part of the shot
+        # instead of all of it
+        self.chk_key_inherit.setChecked(False)
+        self.chk_key_inherit.setToolTip(
+            "The Key row includes each tail's Inherit setting. Once it has "
+            'keys, Cog and Base set a key at the current frame')
+        row.addWidget(self.chk_key_inherit)
+        # One width, so that the two checkboxes line up on the right
+        keyed = (self.chk_key_mode, self.chk_key_inherit)
+        width = max(box.sizeHint().width() for box in keyed)
+        for box in keyed:
+            box.setFixedWidth(width)
         self.inherit_box = inherit
         layout.addWidget(inherit)
 
@@ -1150,14 +1183,24 @@ class TailPicker(QtWidgets.QDialog):
         self._pose('Paste Pose', lambda target: rt_pose.paste_pose(
             self._copied_pose, target))
 
+    def _key_flags(self):
+        '''What the Key calls include besides the channels of the controls.'''
+        return {'switch': self.chk_key_mode.isChecked(),
+                'inherit': self.chk_key_inherit.isChecked()}
+
     def key(self):
-        self._pose('Key', rt_pose.key, switch=self.chk_key_mode.isChecked())
+        self._pose('Key', rt_pose.key, **self._key_flags())
+
+    def offset_keys(self):
+        step = self.offset_frames.value()
+        if self._pose('Offset Keys', rt_pose.offset_keys, step=step):
+            self._report(f'Offset the keys, {step:+d} frames from one control to the next')
 
     def copy_keys(self):
         '''Keep the target's keys for paste_keys. Without any, keep the last copy.'''
         frames = self._highlighted()
         keys = self._pose('Copy Keys', rt_pose.copy_keys, frames=frames,
-                          switch=self.chk_key_mode.isChecked())
+                          **self._key_flags())
         if keys:
             self._copied_keys = keys
             self._report(f"Copied the keys of {self._names(keys['tails'])}, "
@@ -1168,12 +1211,12 @@ class TailPicker(QtWidgets.QDialog):
             self._report('Paste Keys: copy keys first', warn=True)
             return
         self._pose('Paste Keys', lambda target: rt_pose.paste_keys(
-            self._copied_keys, target, switch=self.chk_key_mode.isChecked()))
+            self._copied_keys, target, **self._key_flags()))
 
     def delete_keys(self):
         frames = self._highlighted()
         if self._pose('Delete Keys', rt_pose.delete_keys, frames=frames,
-                      switch=self.chk_key_mode.isChecked()):
+                      **self._key_flags()):
             self._report(f'Deleted the keys, {self._frames_text(frames)}')
 
     @staticmethod
@@ -1208,7 +1251,7 @@ class TailPicker(QtWidgets.QDialog):
         with rt_matchpose.undo_chunk('rigTail picker inherit'):
             for rig in tails:
                 try:
-                    if rig.set_inherit(cog):
+                    if rt_matchpose.switch_inherit(rig, cog):
                         done.append(rt_meta.rig_label(rig))
                 except ValueError as exc:
                     refused.append(str(exc))

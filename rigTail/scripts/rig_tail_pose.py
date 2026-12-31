@@ -40,7 +40,8 @@ USING IT
     Each call that writes is one undo step. reset, mirror and paste_pose take
     a key argument: None keys only the channels that already have animation,
     True keys every channel written, and False keys nothing. The calls for
-    keys take a switch argument, which adds each tail's mode switch.
+    keys take a switch argument, which adds each tail's mode switch, and an
+    inherit argument, which adds its Inherit flag.
 
 HOW THE CONTROLS ARE CHOSEN
 
@@ -69,14 +70,22 @@ HOW THE CHANNELS ARE CHOSEN
         reset, mirror,  _free_dials switches a tail to Base first if the
         the pastes      write would change a dial it inherits. The ALL TAILS
                         values are copied to its own dials, so nothing else
-                        moves. A tail that set_inherit refuses to switch
-                        keeps its dials, with a warning. So does a dial
-                        that is driven on the cog, since the copy would be
-                        driven too.
+                        moves. If the tail's Inherit flag has keys, it is
+                        switched with a key at the current frame
+                        (rt_matchpose.switch_inherit). A tail that can't be
+                        switched keeps its dials, with a warning. So does a
+                        dial that is driven on the cog, since the copy would
+                        be driven too.
         mirror,         read an inheriting tail's dials from ALL TAILS.
         the copies
         key,            leave inherited dials out. They are the cog's.
         delete_keys
+
+    Once the Inherit flag has keys, a tail can be on Cog at one frame and on
+    Base at another. delete_keys then takes the keys of its own dials too,
+    and copy_keys with inherit=True copies those instead of ALL TAILS',
+    since the flag that says when they show goes along. A paste that brings
+    keys for the flag doesn't switch the tail first.
 
 HOW A MIRROR WORKS
 
@@ -117,6 +126,22 @@ HOW A COPY IS PASTED
        it covers are replaced. The other channels keep theirs.
     5. A key keeps its tangent types. Only a fixed tangent has an angle and
        a weight of its own, so those are the only ones stored.
+
+HOW KEYS ARE OFFSET
+
+    offset_keys moves all keys of a control by its place along the tail times
+    a number of frames, so the motion runs from base to tip. The first
+    control of each list and the base control stay. The place doesn't depend
+    on what else is selected, so doing half of a tail and then the other half
+    is the same as doing all of it.
+
+    _along gives the places. Two controls don't follow the order of their
+    list: the one that turns the middle of the spline goes with the middle
+    control, and the up-vector end control goes with the last control of the
+    current IK mode.
+
+    The mode switch and the Inherit flag stay where they are, since they are
+    one key for the whole tail.
 
 ADDING TO IT
 
@@ -161,6 +186,7 @@ Functions:
     copy_keys: read their keys in a range of frames, to paste them
     paste_keys: put copied keys on them, from the current frame on
     delete_keys: delete their keys in a range of frames
+    offset_keys: move their keys in time, further for each control
 '''
 
 from contextlib import contextmanager
@@ -168,6 +194,7 @@ from contextlib import contextmanager
 import maya.cmds as cmds
 import maya.api.OpenMaya as om
 
+import rig_tail_matchpose as rt_matchpose
 import rig_tail_meta as rt_meta
 
 TRANSLATE = ('translateX', 'translateY', 'translateZ')
@@ -315,7 +342,7 @@ def reset(target=None, mode=None, key=None):
     written, skipped = {}, []
     with _undo_chunk('rigTail reset'):
         plan = {plug: _default(plug) for ctrl in ctrls for plug in _channels(ctrl)}
-        _free_dials(plan, skipped)
+        _free_dials(plan, skipped, key=key)
         for plug, value in plan.items():
             _set(plug, value, written, skipped)
         _key(written, key)
@@ -404,7 +431,7 @@ def mirror(target=None, mode=None, flip=False, key=None):
                 plug = f'{dst}.{attr}'
                 if plug in channels:
                     plan[plug] = value
-        _free_dials(plan, skipped)
+        _free_dials(plan, skipped, key=key)
         for plug, value in plan.items():
             _set(plug, value, written, skipped)
         for rig, partner in switched:
@@ -626,7 +653,7 @@ def paste_pose(pose, target=None, mode=None, key=None):
         return {}
     written, skipped = {}, []
     with _undo_chunk('rigTail paste pose'):
-        _free_dials(plan, skipped)
+        _free_dials(plan, skipped, key=key)
         for plug, value in plan.items():
             _set(plug, value, written, skipped)
         for rig, index in modes:
@@ -671,7 +698,7 @@ def _tail_key(rig):
 
 # KEYS =================================================================
 
-def key(target=None, mode=None, switch=False):
+def key(target=None, mode=None, switch=False, inherit=False):
     '''
     Key every channel of the controls in a target, at the current frame
     and value.
@@ -680,13 +707,14 @@ def key(target=None, mode=None, switch=False):
         target: as controls(); None for the selected controls
         mode: as controls()
         switch (bool): Key the mode switch of each tail in target too
+        inherit (bool): Key their Inherit flags too
 
     Return
         list: the plugs keyed
     '''
     plugs, skipped = [], []
     with _undo_chunk('rigTail key'):
-        for plug in _own_channels(target, mode, switch):
+        for plug in _own_channels(target, mode, switch, inherit):
             if rt_meta.blocked_by(plug):
                 skipped.append(plug)
                 continue
@@ -697,7 +725,7 @@ def key(target=None, mode=None, switch=False):
     return plugs
 
 
-def copy_keys(target=None, mode=None, frames=None, switch=False):
+def copy_keys(target=None, mode=None, frames=None, switch=False, inherit=False):
     '''
     Read the keys that the controls in a target have in a range of frames,
     for paste_keys. Nothing in the scene changes.
@@ -708,11 +736,13 @@ def copy_keys(target=None, mode=None, frames=None, switch=False):
         frames (tuple): First and last frame, both included; None for the
             current frame
         switch (bool): Copy the keys of each tail's mode switch too
+        inherit (bool): Copy the keys of its Inherit flag too
 
     Return
         dict: {'length': frames in the range, 'tails': {(namespace, rig
-            name): {'controls': {place: {attr: keys}}, 'switch': keys}}},
-            the keys as _read_keys returns them. Empty when there are none
+            name): {'controls': {place: {attr: keys}}, 'switch': keys,
+            'inherit': keys}}}, the keys as _read_keys returns them. Empty
+            when there are none
     '''
     first, last = _frame_range(frames)
     tails, skipped = {}, []
@@ -726,21 +756,25 @@ def copy_keys(target=None, mode=None, frames=None, switch=False):
     for rig, picked, _whole in _targets(target, mode):
         shown = {ctrl: _channels(ctrl) for ctrl in picked}
         shared = {own: plug for own, (_rig, plug) in _inheriting(
-            [plug for plugs in shown.values() for plug in plugs]).items()}
+            [plug for plugs in shown.values() for plug in plugs],
+            always=inherit).items()}
         ctrls, places = {}, _places(rig)
         for ctrl, plugs in shown.items():
             keys = {plug.split('.', 1)[1]: read(shared.get(plug, plug)) for plug in plugs}
             ctrls[places[ctrl]] = {a: k for a, k in keys.items() if k}
-        plug = rig.mode_plug() if switch else None
-        tails[_tail_key(rig)] = {'controls': ctrls, 'switch': read(plug) if plug else None}
+        flags = _flags(rig, switch, inherit)
+        tails[_tail_key(rig)] = {'controls': ctrls, **{
+            name: read(flags[name]) if name in flags else None
+            for name in ('switch', 'inherit')}}
     _warn_skipped(skipped)
-    if not any(t['switch'] or any(t['controls'].values()) for t in tails.values()):
+    if not any(t['switch'] or t['inherit'] or any(t['controls'].values())
+               for t in tails.values()):
         cmds.warning(f'rigTail copy: no keys {_said(first, last)}')
         return {}
     return {'length': last - first + 1, 'tails': tails}
 
 
-def paste_keys(keys, target=None, mode=None, switch=False):
+def paste_keys(keys, target=None, mode=None, switch=False, inherit=False):
     '''
     Put copied keys on the controls in a target. The first copied frame
     goes to the current frame. The header says which copied tail goes onto
@@ -751,6 +785,7 @@ def paste_keys(keys, target=None, mode=None, switch=False):
         target: as controls(); None for the selected controls
         mode: as controls()
         switch (bool): Paste the copied keys of the mode switch too
+        inherit (bool): Paste the copied keys of the Inherit flag too
 
     Return
         list: the plugs that got keys
@@ -766,8 +801,9 @@ def paste_keys(keys, target=None, mode=None, switch=False):
                 attr = plug.split('.', 1)[1]
                 if attr in curves:
                     plan[plug] = curves[attr]
-        if switch and source['switch'] and rig.mode_plug():
-            plan[rig.mode_plug()] = source['switch']
+        for name, plug in _flags(rig, switch, inherit).items():
+            if source[name]:
+                plan[plug] = source[name]
     if not plan:
         if pairs:
             cmds.warning('rigTail paste: there are no copied keys for these controls')
@@ -790,7 +826,7 @@ def paste_keys(keys, target=None, mode=None, switch=False):
     return plugs
 
 
-def delete_keys(target=None, mode=None, frames=None, switch=False):
+def delete_keys(target=None, mode=None, frames=None, switch=False, inherit=False):
     '''
     Delete the keys that the controls in a target have in a range of frames.
 
@@ -799,13 +835,14 @@ def delete_keys(target=None, mode=None, frames=None, switch=False):
         mode: as controls()
         frames (tuple): as copy_keys()
         switch (bool): Delete the keys of each tail's mode switch too
+        inherit (bool): Delete the keys of its Inherit flag too
 
     Return
         list: the plugs that lost keys
     '''
     first, last = _frame_range(frames)
     plugs, skipped = [], []
-    for plug in _own_channels(target, mode, switch):
+    for plug in _own_channels(target, mode, switch, inherit, always=True):
         if any(_in_range(t, first, last) for t in _key_times(plug)):
             (skipped if rt_meta.blocked_by(plug) else plugs).append(plug)
     _warn_skipped(skipped)
@@ -821,19 +858,85 @@ def delete_keys(target=None, mode=None, frames=None, switch=False):
     return plugs
 
 
-def _own_channels(target, mode, switch):
+def offset_keys(target=None, mode=None, step=1):
+    '''
+    Move all keys of the controls in a target in time, each control's step
+    frames further than those of the control before it, from base to tip.
+
+    Arguments
+        target: as controls(); None for the selected controls
+        mode: as controls()
+        step (float): Frames from one control to the next. With a negative
+            step the tip moves first
+
+    Return
+        list: the plugs whose keys were moved
+    '''
+    moves, skipped = {}, []
+    for rig, picked, _whole in _targets(target, mode):
+        along = _along(rig)
+        for ctrl in picked:
+            shift = along[ctrl] * step
+            for plug in _channels(ctrl) if shift else ():
+                if not _key_times(plug):
+                    continue
+                if rt_meta.blocked_by(plug):
+                    skipped.append(plug)
+                else:
+                    moves[plug] = shift
+    _warn_skipped(skipped)
+    if not moves:
+        cmds.warning('rigTail offset keys: no keys to move. The first control '
+                     'of a tail stays where it is')
+        return []
+    with _undo_chunk('rigTail offset keys'), _autokey_off():
+        for plug, shift in moves.items():
+            node, attr = plug.split('.', 1)
+            cmds.keyframe(node, attribute=attr, edit=True, relative=True,
+                          timeChange=shift)
+            _follow_curve(plug)
+    return list(moves)
+
+
+def _along(rig):
+    '''{control: its place along the tail, 0 at the base}. See the header.'''
+    out = {rig.basectrl: 0}
+    for attr in CONTROL_LISTS:
+        out.update({ctrl: i for i, ctrl in enumerate(rig.nodes(attr))})
+    # The first five spline controls run from base to tip, and the sixth
+    # turns the middle one
+    if len(rig.spline_ctrls) > 5:
+        out[rig.spline_ctrls[5]] = out[rig.spline_ctrls[2]]
+    if len(rig.upvec_ctrls) > 1:
+        kind = rig.mode_kinds[rig.mode()]
+        last = {'spline': rig.spline_ctrls[:5], 'float': rig.float_ctrls}.get(
+            kind, rig.ik_ctrls)
+        out[rig.upvec_ctrls[1]] = len(last) - 1
+    return out
+
+
+def _own_channels(target, mode, switch, inherit, always=False):
     '''
     The channels of the controls in a target, without the dials a tail takes
-    from the cog: nothing reads the tail's own. With switch, also the mode
-    switch of each tail.
+    from the cog: nothing reads the tail's own. With switch and inherit, also
+    those flags of each tail. always is as in _inheriting.
     '''
     channels = [plug for ctrl in controls(target, mode) for plug in _channels(ctrl)]
-    unread = _inheriting(channels)
+    unread = _inheriting(channels, always)
     out = [plug for plug in channels if plug not in unread]
-    if switch:
-        plugs = [rig.mode_plug() for rig, _picked, _whole in _targets(target, mode)]
-        out.extend(plug for plug in plugs if plug)
+    for rig, _picked, _whole in _targets(target, mode):
+        out.extend(_flags(rig, switch, inherit).values())
     return out
+
+
+def _flags(rig, switch, inherit):
+    '''
+    The plugs on the cog that a call for keys includes for a tail: its mode
+    switch as 'switch' and its Inherit flag as 'inherit', where it has them.
+    '''
+    plugs = {'switch': rig.mode_plug() if switch else None,
+             'inherit': rig.inherit_plug() if inherit else None}
+    return {name: plug for name, plug in plugs.items() if plug}
 
 
 def _frame_range(frames):
@@ -950,10 +1053,12 @@ def _follow_curve(plug):
 
 # INHERITED DIALS ======================================================
 
-def _inheriting(plugs):
+def _inheriting(plugs, always=False):
     '''
     {plug: (RigPart, shared plug)} for those of plugs that are base control
-    dials their tail takes from the cog's ALL TAILS right now.
+    dials their tail takes from the cog's ALL TAILS right now. With always,
+    a tail whose Inherit flag has keys is left out, since it may be on Base
+    at another frame.
     '''
     plugs = set(plugs)
     out, seen = {}, set()
@@ -964,6 +1069,8 @@ def _inheriting(plugs):
         seen.add(node)
         rig = rt_meta.rig_from_node(node)
         if rig is None or not _same(node, rig.basectrl) or not rig.inherits():
+            continue
+        if always and rt_meta.animated(rig.inherit_plug())[1]:
             continue
         for own, shared in rig.inherited_dials().items():
             if own in plugs:
@@ -979,27 +1086,33 @@ def _read_inherited(values):
         values[ctrl][attr] = cmds.getAttr(shared)
 
 
-def _free_dials(plan, skipped, changes=None):
+def _free_dials(plan, skipped, changes=None, key=None):
     '''
     Ready a {plug: value} write for the tails that inherit some of its
     dials. Each tail whose inherited dials it would change is switched to
     Base. These inherited dials are taken out of plan:
     - one that anything but keys drives on the cog, which goes to skipped
     - every one of a tail left on Cog, because the write changes none of
-      its dials or set_inherit refused to switch it
+      its dials or its Inherit flag can't be switched
+
+    A tail that gets keys on its Inherit flag from the same plan isn't
+    switched, and keeps all of its dials in plan.
 
     Arguments
         plan (dict): {plug: value}, edited in place
         skipped (list): Gets the plugs left out because they are driven
         changes (callable): Given an ALL TAILS plug and the value in plan,
             whether writing it changes the dial; None compares the two
+        key (bool or None): as rt_matchpose.switch_inherit()
+
     Return
         list: the RigParts switched to Base
     '''
     if changes is None:
         def changes(shared, value):
             return abs(cmds.getAttr(shared) - value) > 1e-9
-    dials = _inheriting(plan)
+    dials = {own: (rig, shared) for own, (rig, shared) in _inheriting(plan).items()
+             if rig.inherit_plug() not in plan or rt_meta.blocked_by(rig.inherit_plug())}
     changing = []
     for own, (rig, shared) in dials.items():
         if not changes(shared, plan[own]):
@@ -1013,7 +1126,7 @@ def _free_dials(plan, skipped, changes=None):
     freed = []
     for rig in changing:
         try:
-            rig.set_inherit(False)
+            rt_matchpose.switch_inherit(rig, False, key)
             freed.append(rig)
         except ValueError as exc:
             cmds.warning(f'rigTail pose: {exc}')

@@ -115,7 +115,7 @@ def _make_chain(rigname, n):
 
 
 def build_fixture(parts=('C_tail',), joints=12, indiv_fk=True,
-                  num_ctrl_ik=5, num_ctrl_fk=3, main_controller=False,
+                  num_ctrl_ik=5, num_ctrl_fk=3, main_controller=False, on_cog=False,
                   effects=('stretchy',), spaces_extra=(), force=False,
                   new_scene=True, force_rebuild=False, bind_geometry=False):
     '''
@@ -132,6 +132,8 @@ def build_fixture(parts=('C_tail',), joints=12, indiv_fk=True,
         num_ctrl_ik (int): NUM_CTRL_IK
         num_ctrl_fk (int): NUM_CTRL_FK
         main_controller (bool): MAIN_CONTROLLER (needs two or more parts)
+        on_cog (bool): With main_controller, set every tail's Inherit flag
+            to Cog after the build. New ones are on Base
         effects (tuple): EFFECTS to switch on; the rest are switched off
         spaces_extra (tuple): SPACES_EXTRA, nodes the caller has made
         force (bool): Discard unsaved changes in the open scene
@@ -165,7 +167,11 @@ def build_fixture(parts=('C_tail',), joints=12, indiv_fk=True,
         rt_constants.EFFECTS[key] = key in effects
 
     rt.rig_tail_multiple(root=FIXTURE_ROOT, fk=True, ik=True)
-    return {p: rt_meta.find_rig(p, '') for p in parts}
+    rigs = {p: rt_meta.find_rig(p, '') for p in parts}
+    if on_cog:
+        for rig in rigs.values():
+            cmds.setAttr(rig.inherit_plug(), 0)
+    return rigs
 
 
 # EVALUATION AND MEASUREMENT ===========================================

@@ -43,11 +43,15 @@ HOW IT IS BUILT
 
     cleanup_ctrlall runs at the start of every build. It removes what the
     settings no longer need, and everything when the Main Controller is
-    off. The ALL TAILS values and Inherit choices stay across rebuilds, and
-    so does whatever a tail outside the build still reads. It goes by whole
+    off. The ALL TAILS values stay across rebuilds, and so does whatever a
+    tail outside the build still reads. It goes by whole
     names (all_dial_names, all_condition_nodes, _flagged_parts), because
     other rigging can keep an 'all_fingers' or a 'hand_override' on the same
     cog, or have a 'hand_override_condition' in the scene.
+
+    Every build puts its tails on Base (switch_to_base). The ALL TAILS values
+    and keys are copied to the dials of a tail that was on Cog, so it doesn't
+    move.
 
     cog_layout gives the order of the sections, with the tails in RIGPARTS
     order. Maya can't move an attribute, so rig_tail_layout makes them
@@ -71,6 +75,7 @@ Functions:
     all_dial_names: every ALL TAILS name a build can put on the cog
     all_condition_nodes: every condition node a build has made for some
         parts
+    switch_to_base: put the tails of a build on Base
     add_dashboard_to_cog: add the ALL TAILS and INHERIT sections to the cog
     inherit_nice_name: the label of a tail's Inherit flag on the cog
     cog_layout: the cog's Rig Tail attributes, in channel-box order
@@ -214,6 +219,35 @@ def inherit_nice_name(rigname):
     return f'{words} {rt_constants.INHERIT_NICE}'
 
 
+def switch_to_base():
+    '''
+    Switch the tails of this build that are on Cog to Base. The ALL TAILS
+    values and keys are copied to their own dials first
+    (RigPart.set_inherit), so nothing moves.
+
+    A flag with keys is animation, and keeps them. A tail that can't be
+    switched stays on Cog, with a warning.
+
+    Runs before rig_tail_keep sets the dials aside, while they still have
+    their values and the condition nodes are there to read.
+    '''
+    import rig_tail_cache as rt_cache
+    import rig_tail_meta as rt_meta
+
+    if not active():
+        return
+    for rigname in rt_cache.active_parts():
+        rig = rt_meta.find_rig(rigname, '')
+        if rig is None or not rig.inherits() \
+                or rt_meta.animated(rig.inherit_plug())[1]:
+            continue
+        try:
+            rig.set_inherit(False)
+            logger.info(f'{rigname}: Inherit switched from Cog to Base')
+        except ValueError as error:
+            logger.warning(f'{error}. It stays on Cog')
+
+
 def add_dashboard_to_cog(cog_ctrl, fk, ik):
     '''
     Add the ALL TAILS and INHERIT sections to the cog control. Runs in the
@@ -236,15 +270,16 @@ def add_dashboard_to_cog(cog_ctrl, fk, ik):
     for attr, kwargs in routed_attr_specs(fk, ik):
         rt_maya.ensure_attr(cog_ctrl, all_attr(attr), k=1, **kwargs)
 
-    # INHERIT section: one flag per tail. Cog, the default, takes the ALL
-    # TAILS values; Base takes the tail's own base control values
+    # INHERIT section: one flag per tail. Base, the default, takes the
+    # tail's own base control values; Cog takes the ALL TAILS values
     rt_maya.add_attribute_enum(cog_ctrl, rt_constants.OVERRIDE_DIVIDER[0],
                               rt_constants.OVERRIDE_DIVIDER[1],
                               rt_constants.OVERRIDE_DIVIDER[2])
     for rigname in rt_constants.RIGPARTS:
         ln = rt_naming.fstr(rigname, rt_constants.OVERRIDE)
         rt_maya.add_attribute_enum(cog_ctrl, ln, inherit_nice_name(rigname),
-                                  rt_constants.OVERRIDE_ENUM, 0)
+                                  rt_constants.OVERRIDE_ENUM,
+                                  rt_constants.OVERRIDE_DEFAULT)
 
 def cog_layout(fk, ik):
     '''The cog's Rig Tail attributes, in the order the channel box should list them.'''
@@ -408,7 +443,7 @@ def cleanup_ctrlall(fk, ik):
     parts in RIGPARTS), every attribute and condition node it made goes.
     With it on, only the pieces nothing uses go: those of parts no longer
     built, and of dials whose settings are off. The rest is kept, so the
-    ALL TAILS values and each tail's Inherit choice survive the rebuild,
+    ALL TAILS values and the keys of each Inherit flag survive the rebuild,
     and the connect phase adds and rewires only what is missing.
 
     A part this build leaves standing (rt_cache.standing_parts) reads its

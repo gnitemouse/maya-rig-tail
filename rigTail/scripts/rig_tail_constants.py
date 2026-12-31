@@ -396,13 +396,15 @@ ALL_DIVIDER = ('all_divider', '----------', 'ALL TAILS')
 # earlier builds made, so a rebuild relabels the existing dividers in place.
 OVERRIDE_DIVIDER = ('override_divider', '----------', 'INHERIT')
 OVERRIDE_ALL_DIVIDER = ('override_all_divider', '----------', 'INHERIT')
-# Each tail's Inherit flag on the cog: Cog (0, default) = the tail takes its
-# dials from the ALL TAILS section, Base (1) = from its own base control.
+# Each tail's Inherit flag on the cog: Cog (0) = the tail takes its dials from
+# the ALL TAILS section, Base (1, default) = from its own base control. Every
+# build puts its tails on Base (rig_tail_ctrlall.switch_to_base).
 # The labels can be renamed but not reordered, since the override conditions
 # test == 1. The long name stays '_override' so that older scenes keep their
 # flags. The flag never decides the mode: each tail's own switch does.
 OVERRIDE = '{rigname}_override'
 OVERRIDE_ENUM = 'Cog:Base'
+OVERRIDE_DEFAULT = 1
 # The flag's label on the cog, after the tail's name ('L Tail Inherit'), and
 # the label of its proxy on the tail's controls
 INHERIT_NICE = 'Inherit'

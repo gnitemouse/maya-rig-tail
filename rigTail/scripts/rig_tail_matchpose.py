@@ -157,6 +157,18 @@ HOW EACH DIRECTION IS SOLVED
         they all need the same value. Otherwise each tail that needs
         another length is switched to Base and gets it on its own dial.
 
+HOW INHERIT IS SWITCHED
+
+    switch_inherit sets a tail's Inherit flag. While the flag has no keys,
+    RigPart.set_inherit does it for the whole shot, and to Base it copies
+    the ALL TAILS keys too.
+
+    Once the flag has keys, other frames may be on Base already and use the
+    tail's own dials. So the switch works like a match: the flag gets a key
+    on the current frame, and to Base, the tail's own dials get one at the
+    values the tail shows there. All of them are held on the frame before
+    (_key).
+
 ADDING TO IT
 
     A new mode in the IK family: add its kind to IK_FAMILY, and the list of
@@ -206,6 +218,7 @@ Functions:
     match_selected: match_and_switch for the tails of the selection
     can_match: whether a direction is supported, and whether it is exact
     check_match: raise what a match would raise, and change nothing
+    switch_inherit: set a tail's Inherit flag, with keys if it has them
     Used by rig_tail_space too:
         set_world: put a control at a world matrix through its free channels
         write_switch: write an enum switch, keyed if it is animated
@@ -343,7 +356,7 @@ def match_and_switch(rig, mode, key=None, fit_layout=False):
     with undo_chunk('rigTail match and switch'), auto_key_off(), cached():
         captured = {r: _capture(r, source[r]) for r in moving}
         _fit_lengths([r for r in moving if r.mode_kinds[target] == 'fk'],
-                     captured, written, skipped)
+                     captured, written, skipped, key)
         for r in moving:
             dst = r.mode_kinds[target]
             if dst == 'fk':
@@ -386,6 +399,44 @@ def check_match(rig, mode, source=None):
         source: The mode the tail will be in by then; None for the current
     '''
     _plan(rig, mode, source)
+
+
+def switch_inherit(rig, cog, key=None):
+    '''
+    Set where a tail's dials come from: the cog's ALL TAILS (cog=True) or
+    its own base control. The header says what is keyed. One undo step.
+
+    Arguments
+        rig (RigPart): The tail
+        cog (bool): True for Cog, False for Base
+        key (bool or None): None sets keys if the flag has any, False sets
+            none
+
+    Return
+        bool: whether the flag changed
+
+    Raises
+        ValueError: as RigPart.set_inherit, except that a keyed flag is
+            switched. Nothing is changed then
+    '''
+    flag = rig.inherit_plug()
+    if flag is None or rt_meta.blocked_by(flag) or not rt_meta.animated(flag)[1]:
+        with undo_chunk('rigTail inherit'):
+            return rig.set_inherit(cog)
+    if rig.inherits() == bool(cog):
+        return False
+    dials = {} if cog else rig.dials_to_take()
+    written = {}
+    with undo_chunk('rigTail inherit'), auto_key_off():
+        for own, shared in dials.items():
+            was, value = cmds.getAttr(own), cmds.getAttr(shared)
+            # A dial without keys that has the value already needs none
+            if was != value or rt_meta.animated(own)[1]:
+                cmds.setAttr(own, value)
+                written[own] = (was, value)
+        write_switch(flag, 0 if cog else 1, key)
+        key_written(written, key is not False)
+    return True
 
 
 def _plan(rig, mode, source=None):
@@ -688,7 +739,7 @@ def _up_axes(rig):
 
 # FK LENGTH ============================================================
 
-def _fit_lengths(rigs, captured, written, skipped):
+def _fit_lengths(rigs, captured, written, skipped, key):
     '''
     Give each tail going into FK the length of its pose, through the
     stretch dial. FK length follows the dial linearly up to the stretch
@@ -698,8 +749,8 @@ def _fit_lengths(rigs, captured, written, skipped):
     only when those tails agree on a value, since a compromise would move
     tails already holding their pose. Otherwise each tail that needs
     another length is switched to Base and gets it on its own dial.
-    set_inherit copies the ALL TAILS values first, so nothing moves. A tail
-    whose Inherit flag is keyed or locked is left, with a warning.
+    switch_inherit copies the ALL TAILS values first, so nothing moves. A
+    tail whose Inherit flag is locked or driven is left, with a warning.
     '''
     groups = {}
     for r in rigs:
@@ -733,7 +784,7 @@ def _fit_lengths(rigs, captured, written, skipped):
             freed = []
             for r in needed:
                 try:
-                    if r.set_inherit(False):
+                    if switch_inherit(r, False, key):
                         freed.append(r)
                 except ValueError as exc:
                     cmds.warning(
@@ -744,7 +795,7 @@ def _fit_lengths(rigs, captured, written, skipped):
                 om.MGlobal.displayInfo(
                     f"rigTail match: {', '.join(r.rigname for r in freed)} now "
                     f"use their own attributes (Inherit: Base) to match length in FK")
-                _fit_lengths(freed, captured, written, skipped)
+                _fit_lengths(freed, captured, written, skipped, key)
             continue
         _set(plug, value, written, skipped)
 

@@ -107,6 +107,7 @@ import rig_tail_naming as rt_naming
 import rig_tail_cache as rt_cache
 import rig_tail_maya as rt_maya
 import rig_tail_control as rt_control
+import rig_tail_ctrlall as rt_ctrlall
 import rig_tail_curve as rt_curve
 import rig_tail_fk as rt_fk
 import rig_tail_stretch as rt_stretch
@@ -318,6 +319,7 @@ def prepare_rebuild(kept, fk, ik):
     # A rest pose stored before the body frame was is anchored from the base
     # control groups, while they are where the last build put them
     rt_rest.anchor_rest_pose(rt_cache.active_parts())
+    rt_ctrlall.switch_to_base()
     with rt_maya.timed('cleanup.set_aside'):
         kept.set_aside(fk, ik)
     restore_bn_for_build()

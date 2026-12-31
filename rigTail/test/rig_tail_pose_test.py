@@ -36,6 +36,8 @@ Functions:
     test_paste_several: several copied tails find theirs again
     test_paste_keys: the pasted curves are those copied, with their tangents
     test_delete_keys: a frame or a range, and nothing outside it
+    test_offset_keys: the keys move later from base to tip, in one undo
+    test_keyed_inherit: Key, Copy, Paste, Delete and Reset with keys on Inherit
     test_paste_inherited: copies of dials that a tail takes from the cog
     test_mirror: the joints are mirrored in every mode
     test_flip: both sides are swapped
@@ -65,6 +67,7 @@ import tempfile
 import maya.cmds as cmds
 import maya.api.OpenMaya as om
 
+import rig_tail_matchpose as rt_matchpose
 import rig_tail_matchpose_test as rt_matchpose_test
 import rig_tail_meta as rt_meta
 import rig_tail_pose as rt_pose
@@ -700,6 +703,140 @@ def test_delete_keys(force=False):
     return c.result()
 
 
+def test_offset_keys(force=False):
+    '''
+    Every control's keys move by its place along the tail times the step, with
+    the curves unchanged. The base control, the mode switch and the first
+    control of each list stay. Half a tail at a time gives the same as all of
+    it, and the opposite step takes it back.
+    '''
+    c = _Checks('OFFSET KEYS')
+    with rt_fixture.isolated_constants():
+        rig = rt_fixture.build_fixture(('C_tail',), force=force)['C_tail']
+        cmds.undoInfo(state=True)
+        rig.set_mode('IK')
+        ctrls = rig.controls()
+        # Float controls only translate
+        plugs = {n: f'{n}.translateX' if n in rig.float_ctrls else f'{n}.rotateZ'
+                 for n in ctrls}
+        for t in (1, 10):
+            for plug in plugs.values():
+                cmds.setKeyframe(plug, time=t, value=t * 2)
+            cmds.setKeyframe(rig.mode_plug(), time=t)
+        nodes = ctrls + [rig.cog]
+        before = rt_fixture.key_state(nodes)
+        cmds.currentTime(5)
+        _set_autokey(True)
+        try:
+            rt_pose.offset_keys(rig, step=3)
+        finally:
+            _set_autokey(False)
+        want = {rig.basectrl: 0, rig.upvec_ctrls[0]: 0,
+                rig.upvec_ctrls[1]: len(rig.ik_ctrls) - 1, rig.spline_ctrls[5]: 2}
+        for nodes_ in (rig.spline_ctrls[:5], rig.ik_ctrls, rig.float_ctrls,
+                       rig.varfk_ctrls, rig.indivfk_ctrls):
+            want.update({n: i for i, n in enumerate(nodes_)})
+        wrong = [(n, _times(plugs[n])) for n, i in want.items()
+                 if _times(plugs[n]) != [1 + 3 * i, 10 + 3 * i]]
+        c.check('each control 3 frames after the one before', not wrong
+                and set(want) == set(ctrls), str(wrong[:4]))
+        c.check('the mode switch stays', _times(rig.mode_plug()) == [1, 10])
+        third = f'{rig.ik_ctrls[2]}.rotateZ'
+        c.check('the channel shows its curve at once',
+                abs(cmds.getAttr(third) - cmds.getAttr(third, time=5)) < CTRL_TOL)
+        after = rt_fixture.key_state(nodes)
+        c.check('values and tangents stay', all(
+            after[p][1:] == before[p][1:] for p in before) and set(after) == set(before))
+        cmds.undo()
+        c.check('one undo takes it back', rt_fixture.key_state(nodes) == before)
+
+        rt_pose.offset_keys(rig.ik_ctrls[:3], step=3)
+        rt_pose.offset_keys([n for n in ctrls if n not in rig.ik_ctrls[:3]], step=3)
+        c.check('in two halves: the same', rt_fixture.key_state(nodes) == after)
+        rt_pose.offset_keys(rig, step=-3)
+        c.check('the opposite step takes it back', rt_fixture.key_state(nodes) == before)
+
+        cmds.createNode('transform', n='last_step')
+        out, _err, warnings = _warned(rt_pose.offset_keys, rig.ik_ctrls[0], step=3)
+        cmds.undo()
+        c.check('the first control alone: a warning and no undo step', out == []
+                and warnings and not cmds.objExists('last_step'), str(warnings))
+    return c.result()
+
+
+def test_keyed_inherit(force=False):
+    '''
+    With inherit, the calls for keys include the Inherit flag. A tail that is
+    on Base for part of the shot keeps the keys of its own dials there: Copy
+    and Delete take them whichever frame is current, and a paste brings the
+    flag along. A Reset switches such a tail with a key.
+    '''
+    c = _Checks('KEYED INHERIT')
+    with rt_fixture.isolated_constants():
+        rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
+                                        on_cog=True, force=force)
+        left, right = rigs['L_tail'], rigs['R_tail']
+        cmds.undoInfo(state=True)
+        flag, own = left.inherit_plug(), f'{left.basectrl}.twist'
+        cmds.setAttr(f'{left.cog}.all_twist', 30)
+
+        # Cog from 1, and Base from 10 with the tail's own twist
+        cmds.currentTime(1)
+        c.check('Key with inherit keys the flag',
+                flag in rt_pose.key(left, inherit=True) and _times(flag) == [1])
+        cmds.currentTime(10)
+        rt_matchpose.switch_inherit(left, False)
+        for t, v in ((10, 30), (20, 50)):
+            cmds.setKeyframe(own, time=t, value=v)
+
+        def shown(*times):
+            out = []
+            for t in times:
+                cmds.currentTime(t)
+                out.append(frames(left))
+            return out
+
+        before = shown(5, 10, 15, 20)
+
+        copies = []
+        for now in (1, 15):
+            cmds.currentTime(now)
+            copies.append(rt_pose.copy_keys(left, frames=(1, 20), inherit=True))
+        c.check('a copy is the same from a Cog frame and a Base frame',
+                copies[0] == copies[1])
+        cmds.currentTime(1)
+        out = rt_pose.paste_keys(copies[0], right, inherit=True)
+        c.check('the flag is pasted', right.inherit_plug() in out
+                and _times(right.inherit_plug()) == _times(flag), str(_times(flag)))
+        c.check('with the dials of the Base frames',
+                _times(f'{right.basectrl}.twist') == _times(own), str(_times(own)))
+        c.check('Cog and Base at the same frames', all(
+            round(cmds.getAttr(right.inherit_plug(), time=t)) == round(cmds.getAttr(flag, time=t))
+            for t in range(1, 21)))
+
+        cmds.currentTime(1)
+        c.check('without inherit, the flag gets no pasted keys',
+                right.inherit_plug() not in rt_pose.paste_keys(copies[0], right))
+
+        cmds.currentTime(1)
+        rt_pose.delete_keys(left, frames=(15, 20), inherit=True)
+        c.check('Delete from a Cog frame takes the keys of a Base frame',
+                20 not in _times(own) and 10 in _times(own), str(_times(own)))
+        cmds.undo()
+        c.check('and one undo puts them back',
+                all(_same_frames(a, b) for a, b in zip(before, shown(5, 10, 15, 20))))
+
+        held = shown(1, 2, 3, 4)
+        cmds.currentTime(5)
+        rt_pose.reset(left, mode='base')
+        c.check('a Reset that changes a dial switches the tail with a key',
+                not left.inherits() and 5 in _times(flag), str(_times(flag)))
+        c.check('and resets its own', cmds.getAttr(own) == 0)
+        c.check('the frames before stay as they were', all(
+            _same_frames(a, b) for a, b in zip(held, shown(1, 2, 3, 4))))
+    return c.result()
+
+
 def test_paste_inherited(force=False):
     '''
     A tail on Cog is copied with the ALL TAILS values and keys it shows. A
@@ -709,7 +846,7 @@ def test_paste_inherited(force=False):
     c = _Checks('PASTE INHERITED DIALS')
     with rt_fixture.isolated_constants():
         rigs = rt_fixture.build_fixture(('C_tail', 'L_tail', 'R_tail'),
-                                        main_controller=True, force=force)
+                                        main_controller=True, on_cog=True, force=force)
         center, left, right = rigs['C_tail'], rigs['L_tail'], rigs['R_tail']
         shared = f'{left.cog}.all_twist'
         cmds.setAttr(shared, 30)
@@ -855,7 +992,7 @@ def test_inherited_dials(force=False):
     c = _Checks('INHERITED DIALS')
     with rt_fixture.isolated_constants():
         rigs = rt_fixture.build_fixture(('C_tail', 'L_tail', 'R_tail'),
-                                        main_controller=True, force=force)
+                                        main_controller=True, on_cog=True, force=force)
         center, left, right = rigs['C_tail'], rigs['L_tail'], rigs['R_tail']
         cog = left.cog
         for rig in (center, left, right):
@@ -872,7 +1009,7 @@ def test_inherited_dials(force=False):
         keyed = rt_pose.key(left, switch=True)
         c.check('key keys the space of every control that has one',
                 all(f'{ctrl}.space' in keyed for ctrl in left.space_ctrls))
-        c.check('and not Inherit, which could not be switched then',
+        c.check('and not Inherit without inherit=True',
                 not cmds.keyframe(left.inherit_plug(), q=True, keyframeCount=True))
         c.check('key leaves the unread copy',
                 not cmds.keyframe(f'{left.basectrl}.twist', q=True, keyframeCount=True))
@@ -1027,7 +1164,7 @@ def test_driven_dials(force=False):
     with rt_fixture.isolated_constants():
         for where in ('its own dial', 'the ALL TAILS dial'):
             left = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
-                                            force=True)['L_tail']
+                                            on_cog=True, force=True)['L_tail']
             own, shared = f'{left.basectrl}.twist', f'{left.cog}.all_twist'
             cmds.setAttr(shared, 30)
             driven = own if where == 'its own dial' else shared
@@ -1243,10 +1380,11 @@ def test_referenced(force=False):
 def test_reader_containment():
     '''
     rig_tail_pose runs in an animator's session: it imports Maya, the
-    standard library and the manifest reader, nothing from the build.
+    standard library, the manifest reader and the match, nothing from the
+    build.
     '''
     c = _Checks('READER CONTAINMENT')
-    allowed = {'maya', 'rig_tail_meta'}
+    allowed = {'maya', 'rig_tail_meta', 'rig_tail_matchpose'}
     for node in ast.walk(ast.parse(inspect.getsource(rt_pose))):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             names = [a.name for a in node.names] if isinstance(node, ast.Import) \
@@ -1282,6 +1420,8 @@ def run_all(force=False):
         'paste several': test_paste_several(True),
         'paste keys': test_paste_keys(True),
         'delete keys': test_delete_keys(True),
+        'offset keys': test_offset_keys(True),
+        'keyed inherit': test_keyed_inherit(True),
         'paste inherited': test_paste_inherited(True),
         'mirror': test_mirror(True),
         'flip': test_flip(True),
