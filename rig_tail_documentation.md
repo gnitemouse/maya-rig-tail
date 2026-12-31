@@ -309,8 +309,8 @@ animate. It also works on a referenced rig.
 | **Tails** | Lists every tail in the scene. Everything in the window acts on the tails you pick here. **Get from Selected** picks the tails of the selected controls |
 | **Controls** | Has a button for each control of the first picked tail. Click selects, Shift toggles and Ctrl deselects. Click a row's name to select the row. The **Rig** row has the root and cog |
 | **Modes** | Switches the mode, or poses the current mode to match another. See [Modes](#modes) and [Matching a pose](#matching-a-pose) |
-| **Inherit** | Chooses where the tails' dials come from. See [Main Controller](#main-controller) |
 | **Pose and Key** | Copies, pastes, flips, mirrors and resets poses, and copies, pastes, deletes and sets keys. See [Posing](#posing) |
+| **Inherit** | Chooses where the tails' dials come from. See [Main Controller](#main-controller) |
 | **Spaces** | Has a menu for the base control, and for the tip control of the current mode. See [Space switching](#space-switching) |
 
 **All Controls**, **Base Control** and **Active Mode** keep those controls of
@@ -1358,7 +1358,7 @@ another reference.
 | Action | Channels |
 |---|---|
 | Reset, Mirror, Flip, pose Paste | Every keyable channel except visibility. Keys are set only where there are keys already |
-| Key | The same channels, all keyed |
+| Key | The same channels, all keyed. They include the space of a control |
 | Key Paste | The channels that have copied keys. The copied keys replace those in the frames they cover, and the others stay |
 | Key Delete | The same channels as Key. Only keys are deleted |
 | Mirror, Flip or pose Paste on a whole tail | The mode too |
@@ -1373,6 +1373,8 @@ another reference.
   don't move.
 - Key and Delete leave out the dials a tail takes from the cog. Key those on the
   cog.
+- The Key row doesn't key **Inherit**. Tail Picker can't change an Inherit that
+  has keys.
 - Paste gives a tail the copied values as they are, and doesn't mirror them. Use
   Mirror for that.
 - A control that the other tail doesn't have is left out of a Paste.

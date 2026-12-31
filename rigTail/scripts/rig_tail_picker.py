@@ -145,7 +145,7 @@ KEY_BUTTONS = (
      'Paste the copied keys from the current frame on, replacing the keys there'),
     ('Delete', 'delete_keys', 'delete',
      'Delete the keys at the current frame, or in the highlighted time range'),
-    ('Key', 'key', 'setKeyframe', 'Key every channel at the current frame'))
+    ('Key', 'key', 'setKeyframe', 'Key every channel, spaces included, at the current frame'))
 ROW_TIP = 'For the selected controls, or the whole picked tails if none is selected'
 ICON_SIZE = 16
 
@@ -484,28 +484,6 @@ class TailPicker(QtWidgets.QDialog):
         self.modes_box = modes
         layout.addWidget(modes)
 
-        inherit = _group_box('Inherit')
-        row = QtWidgets.QHBoxLayout(inherit)
-        label = QtWidgets.QLabel('Dials from')
-        label.setStyleSheet('color: #999999;')
-        label.setToolTip('Where the stretch, twist and animation dials of the '
-                         'picked tails come from')
-        label.setFixedWidth(ROW_LABEL_WIDTH)
-        row.addWidget(label)
-        self._inherit = {}
-        for text, cog, tip in (
-                ('Cog', True, "Take the dials from the cog's ALL TAILS, shared "
-                 'with every tail on Cog; a tail moves where its own values '
-                 'differ'),
-                ('Base', False, "Use each tail's own base control dials, "
-                 'starting from the ALL TAILS values and keys, so nothing moves')):
-            button = _button(text, tip)
-            button.clicked.connect(lambda _=False, c=cog: self.set_inherit(c))
-            row.addWidget(button)
-            self._inherit[cog] = button
-        self.inherit_box = inherit
-        layout.addWidget(inherit)
-
         pose = _group_box('Pose and Key')
         self.pose_box = pose
         # One grid, so that the buttons of the two rows line up
@@ -532,6 +510,28 @@ class TailPicker(QtWidgets.QDialog):
         self.chk_key_mode.setToolTip("The Key row includes each tail's mode switch")
         grid.addWidget(self.chk_key_mode, 1, len(KEY_BUTTONS) + 1)
         layout.addWidget(pose)
+
+        inherit = _group_box('Inherit')
+        row = QtWidgets.QHBoxLayout(inherit)
+        label = QtWidgets.QLabel('Dials from')
+        label.setStyleSheet('color: #999999;')
+        label.setToolTip('Where the stretch, twist and animation dials of the '
+                         'picked tails come from')
+        label.setFixedWidth(ROW_LABEL_WIDTH)
+        row.addWidget(label)
+        self._inherit = {}
+        for text, cog, tip in (
+                ('Cog', True, "Take the dials from the cog's ALL TAILS, shared "
+                 'with every tail on Cog; a tail moves where its own values '
+                 'differ'),
+                ('Base', False, "Use each tail's own base control dials, "
+                 'starting from the ALL TAILS values and keys, so nothing moves')):
+            button = _button(text, tip)
+            button.clicked.connect(lambda _=False, c=cog: self.set_inherit(c))
+            row.addWidget(button)
+            self._inherit[cog] = button
+        self.inherit_box = inherit
+        layout.addWidget(inherit)
 
         spaces = _group_box('Spaces')
         self.spaces_layout = QtWidgets.QVBoxLayout(spaces)

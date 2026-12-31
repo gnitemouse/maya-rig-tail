@@ -869,7 +869,11 @@ def test_inherited_dials(force=False):
         cmds.setAttr(f'{left.basectrl}.twist', 5)
         before = {r: frames(r) for r in (center, right)}
         held = frames(left)
-        rt_pose.key(left, mode='base')
+        keyed = rt_pose.key(left, switch=True)
+        c.check('key keys the space of every control that has one',
+                all(f'{ctrl}.space' in keyed for ctrl in left.space_ctrls))
+        c.check('and not Inherit, which could not be switched then',
+                not cmds.keyframe(left.inherit_plug(), q=True, keyframeCount=True))
         c.check('key leaves the unread copy',
                 not cmds.keyframe(f'{left.basectrl}.twist', q=True, keyframeCount=True))
         c.check('and does not key the cog',

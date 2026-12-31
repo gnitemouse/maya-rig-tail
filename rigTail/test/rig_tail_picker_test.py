@@ -857,6 +857,10 @@ def test_copy_paste(force=False):
         c.check('the Pose row', list(pose) == ['Copy', 'Paste', 'Flip', 'Mirror', 'Reset'])
         c.check('the Key row', list(key) == ['Copy', 'Paste', 'Delete', 'Key'])
         c.check('Key Mode is on', picker.chk_key_mode.isChecked())
+        boxes = [picker.layout().indexOf(box) for box in (
+            picker.modes_box, picker.pose_box, picker.inherit_box, picker.spaces_box)]
+        c.check('the panels are Modes, Pose and Key, Inherit, Spaces',
+                boxes == sorted(boxes), str(boxes))
         from rig_tail_qt import QtWidgets
         bare = [w.text() for kind in (QtWidgets.QAbstractButton, QtWidgets.QLabel)
                 for w in picker.pose_box.findChildren(kind) if not w.toolTip()]
