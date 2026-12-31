@@ -87,7 +87,7 @@ import os
 
 import maya.OpenMayaUI as omui
 import maya.cmds as cmds
-from rig_tail_qt import QtWidgets, QtCore, QtGui, wrapInstance
+from rig_tail_qt import QtWidgets, QtCore, QtGui, wrapInstance, ask
 import rig_tail_cache as rt_cache
 import rig_tail_constants as rt_constants
 import rig_tail_naming as rt_naming
@@ -1025,13 +1025,11 @@ class RigTailUI(QtWidgets.QDialog):
                 lines.append(f'  ... and {len(items) - 8} more')
             lines.append('')
         detail = '\n'.join(lines)
-        answer = QtWidgets.QMessageBox.warning(
+        answer = ask(
             self, 'This Build Deletes Work',
             f'This build would delete work on the controls:\n\n{detail}\n'
-            'Build anyway? One undo brings it back.',
-            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel,
-            QtWidgets.QMessageBox.Cancel)
-        return answer == QtWidgets.QMessageBox.Yes
+            'Build anyway? One undo brings it back.')
+        return answer == 'Yes'
 
     def confirm_unpainted_influences(self, parts):
         '''
@@ -1086,7 +1084,7 @@ class RigTailUI(QtWidgets.QDialog):
         if len(affected) > 8:
             detail += f'\n  ... and {len(affected) - 8} more mesh(es)'
 
-        answer = QtWidgets.QMessageBox.warning(
+        answer = ask(
             self, 'Skinned Geometry Has Fewer Joints',
             f'{len(affected)} already-skinned mesh(es) are missing rig '
             f'joints as influences:\n\n{detail}\n\n'
@@ -1096,10 +1094,8 @@ class RigTailUI(QtWidgets.QDialog):
             'nothing - the rig will look built and deform as though the '
             'chain had not changed.\n\n'
             'Build anyway (then paint the new joints in), or Cancel and '
-            'turn Keep Weights off to rebind these meshes from scratch.',
-            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel,
-            QtWidgets.QMessageBox.Cancel)
-        return answer == QtWidgets.QMessageBox.Yes
+            'turn Keep Weights off to rebind these meshes from scratch.')
+        return answer == 'Yes'
 
     def remove_rig(self):
         '''
@@ -1148,16 +1144,14 @@ class RigTailUI(QtWidgets.QDialog):
                       f"unless other rigging lives in it. Then it stays, "
                       f"with that rigging, the root and the cog.\n\n")
 
-        answer = QtWidgets.QMessageBox.warning(
+        answer = ask(
             self, 'Remove Rig',
             scope +
             'Controls, curves, clusters, FX networks and the FK/IK joint '
             'chains are deleted, along with any animation on them.\n\n'
             'The BN skeleton is kept at its rest pose and the geometry '
-            'stays bound to it.\n\nOne undo brings the rig back.',
-            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel,
-            QtWidgets.QMessageBox.Cancel)
-        if answer != QtWidgets.QMessageBox.Yes:
+            'stays bound to it.\n\nOne undo brings the rig back.')
+        if answer != 'Yes':
             return
 
         try:
@@ -1507,10 +1501,8 @@ class RigPartsEditor(QtWidgets.QDialog):
             import rig_tail_cleanup as rt_cleanup
             _, kept = rt_cleanup.removal_scope(built)
             one = len(built) == 1
-            box = QtWidgets.QMessageBox(self)
-            box.setIcon(QtWidgets.QMessageBox.Warning)
-            box.setWindowTitle('Remove Built Rig Part')
-            box.setText(
+            answer = ask(
+                self, 'Remove Built Rig Part',
                 f'{", ".join(built)} {"is" if one else "are"} built in the '
                 f'scene.\n\nRemove deletes {"its rig" if one else "their rigs"} '
                 'now: controls and the animation on them, curves, FX and '
@@ -1524,18 +1516,11 @@ class RigPartsEditor(QtWidgets.QDialog):
                    'list: add them again.')
                 + '\n\nExclude keeps '
                 f'{"it as it is, in its" if one else "them as they are, in their"} '
-                'place.')
-            btn_exclude = box.addButton('Exclude', QtWidgets.QMessageBox.AcceptRole)
-            btn_remove = box.addButton('Remove', QtWidgets.QMessageBox.DestructiveRole)
-            box.addButton(QtWidgets.QMessageBox.Cancel)
-            box.setDefaultButton(btn_exclude)
-            # PySide2 (Maya 2024) calls it exec_
-            (box.exec if hasattr(box, 'exec') else box.exec_)()
-            clicked = box.clickedButton()
-            if clicked is btn_exclude:
+                'place.', ('Exclude', 'Remove'), default='Exclude')
+            if answer == 'Exclude':
                 self.set_included(built, False)
                 return
-            if clicked is not btn_remove:
+            if answer != 'Remove':
                 return
             try:
                 # One undo chunk, as for Remove Rig

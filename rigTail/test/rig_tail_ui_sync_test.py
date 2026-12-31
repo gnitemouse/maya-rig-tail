@@ -37,6 +37,7 @@ Functions:
     test_keep_row: the Keep boxes fill, save and gray out as they should
     test_confirm_losses: a build asks before it deletes work, and Cancel
         leaves the scene alone
+    test_question_order: Cancel is left of the other buttons
 '''
 
 import os
@@ -522,13 +523,13 @@ def test_confirm_losses(verbose=True):
         s.c.ROOT = rt_fixture.FIXTURE_ROOT
         ctrl = 'IK_C_tail_ik_02_ctrl'
         asked = []
-        reply = [s.qt.QMessageBox.Cancel]
+        reply = ['Cancel']
 
-        def warning(parent, title, text, *args):
+        def ask(parent, title, text, *args):
             asked.append((title, text))
             return reply[0]
 
-        s.qt.QMessageBox.warning = staticmethod(warning)
+        real, rt_build_ui.ask = rt_build_ui.ask, ask
 
         def press(button, **boxes):
             del asked[:]
@@ -552,11 +553,57 @@ def test_confirm_losses(verbose=True):
                     len(asked) == 1 and ctrl in asked[0][1], str(asked))
             t.check(f'{button}: Cancel builds nothing and leaves the window open',
                     open_still and cmds.getAttr(f'{ctrl}.rotateX') == 20)
-        reply[0] = s.qt.QMessageBox.Yes
+        reply[0] = 'Yes'
         press('btn_build', chk_keep_keys=False)
         t.check('Yes builds, with the control at rest', cmds.getAttr(f'{ctrl}.rotateX') == 0)
         press('btn_build', chk_keep_keys=False)
         t.check('no question when nothing is left to lose', not asked, str(asked))
+        rt_build_ui.ask = real
+    return t.result()
+
+
+def test_question_order(verbose=True):
+    '''
+    A question has Cancel on the left and its actions right of it, in the
+    order they are given. Enter presses the default, and closing cancels.
+    '''
+    t = _Checks('BUTTONS OF A QUESTION')
+    from rig_tail_qt import QtWidgets, ask
+    box = QtWidgets.QMessageBox
+    run = 'exec' if hasattr(box, 'exec') else 'exec_'  # PySide2: exec_
+    real = getattr(box, run)
+    seen, press = {}, ['']
+
+    def exec_(self):
+        # Laid out but not shown: a shown message box crashes a Maya 2024
+        # without its window
+        self.ensurePolished()
+        for owner in (self, self.findChild(QtWidgets.QDialogButtonBox)):
+            owner.layout().activate()
+        self.adjustSize()
+        buttons = sorted(self.buttons(), key=lambda b: b.x())
+        seen['order'] = [b.text().replace('&', '') for b in buttons]
+        seen['x'] = [b.x() for b in buttons]
+        seen['default'] = self.defaultButton().text().replace('&', '')
+        if press[0]:
+            buttons[seen['order'].index(press[0])].click()
+        return 0
+
+    setattr(box, run, exec_)
+    try:
+        for actions, default in ((('Yes',), 'Cancel'), (('Rename',), 'Rename'),
+                                 (('Exclude', 'Remove'), 'Exclude')):
+            order = ['Cancel'] + list(actions)
+            for press[0] in order + ['']:
+                answer = ask(None, 'Title', 'Question?', actions, default)
+                t.check(f"{press[0] or 'closed'}: the answer",
+                        answer == (press[0] or 'Cancel'), answer)
+            t.check(f"{', '.join(order)} from left to right",
+                    seen['order'] == order, f"{seen['order']} at x {seen['x']}")
+            t.check(f'Enter presses {default}', seen['default'] == default,
+                    seen['default'])
+    finally:
+        setattr(box, run, real)
     return t.result()
 
 
@@ -580,7 +627,8 @@ def run_all(verbose=True, force=False):
         test_relaunch,
         test_hidden_relaunch,
         test_keep_row,
-        test_confirm_losses)]
+        test_confirm_losses,
+        test_question_order)]
     print('\nUI SYNC:', 'ALL PASS' if all(results) else 'FAILURES')
     return all(results)
 

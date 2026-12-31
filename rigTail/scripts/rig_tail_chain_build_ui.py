@@ -45,7 +45,7 @@ Functions:
 
 import maya.OpenMayaUI as omui
 import maya.cmds as cmds
-from rig_tail_qt import QtWidgets, QtCore, wrapInstance
+from rig_tail_qt import QtWidgets, QtCore, wrapInstance, ask
 
 import rig_tail_constants as rt_constants
 import rig_tail_naming as rt_naming
@@ -855,18 +855,16 @@ class JointChainBuilderUI(QtWidgets.QDialog):
         def name(rig, index):
             return rt_naming.fstr(rig, rt_constants.JOINT,
                                   rt_constants.TYPE_BN, index)
-        answer = cmds.confirmDialog(
-            title='Rename Chain',
-            message=(f'The joints {first} to {last} have names of their own, '
-                     'outside the naming template, so they have no rig part '
-                     'name to change.\n\n'
-                     f'Rename gives every joint a template name: {first} to '
-                     f'{last} become {name(rigname, 0)} to '
-                     f'{name(rigname, len(chain) - 1)}. The skin and every '
-                     'connection stay on the joints.\n\n'
-                     'Cancel changes nothing.'),
-            button=['Rename', 'Cancel'], defaultButton='Rename',
-            cancelButton='Cancel', dismissString='Cancel')
+        answer = ask(
+            self, 'Rename Chain',
+            f'The joints {first} to {last} have names of their own, '
+            'outside the naming template, so they have no rig part '
+            'name to change.\n\n'
+            f'Rename gives every joint a template name: {first} to '
+            f'{last} become {name(rigname, 0)} to '
+            f'{name(rigname, len(chain) - 1)}. The skin and every '
+            'connection stay on the joints.\n\n'
+            'Cancel changes nothing.', ('Rename',), default='Rename')
         return answer == 'Rename'
 
     def run_build(self):
