@@ -359,24 +359,22 @@ class RigTailUI(QtWidgets.QDialog):
             'only count for new controls. Off builds them again, except the '
             'types ticked Preserve in Edit Constants: Control Size.')
 
-        # Build and Rig share two columns, and Keep and Features share four.
-        # The boxes of each pair of rows line up because they are all as wide
-        # as the longest label among them. Bind Geometry comes first, right
-        # above the box that it grays out, Weights.
-        for boxes in ((self.chk_fk, self.chk_ik, self.chk_bind),
-                      (self.chk_keep, self.chk_keep_constraints,
-                       self.chk_keep_keys, self.chk_keep_shapes,
-                       self.chk_wave, self.chk_curl, self.chk_noise,
-                       self.chk_loop)):
-            for box in boxes:
-                self.style_checkbox(box)
-            width = max(box.sizeHint().width() for box in boxes)
-            for box in boxes:
-                box.setMinimumWidth(width)
-        self.style_checkbox(self.chk_main)
+        # Keep and Features share four columns: their boxes line up because
+        # they are all as wide as the longest label among them. FK and IK
+        # share a width for the same reason. Bind Geometry comes first in its
+        # row, right above the box that it grays out, Weights.
+        columns = (self.chk_keep, self.chk_keep_constraints,
+                   self.chk_keep_keys, self.chk_keep_shapes,
+                   self.chk_wave, self.chk_curl, self.chk_noise, self.chk_loop)
+        for box in (self.chk_fk, self.chk_ik, self.chk_bind, self.chk_main) + columns:
+            self.style_checkbox(box)
         self.style_checkbox(self.chk_indiv_fk, sub=True)
         self.style_checkbox(self.chk_stretchy, sub=True)
-
+        width = max(box.sizeHint().width() for box in columns)
+        for box in columns:
+            box.setMinimumWidth(width)
+        self.chk_fk.setMinimumWidth(52)
+        self.chk_ik.setMinimumWidth(52)
         def option_row(text, *widgets):
             row = QtWidgets.QHBoxLayout()
             row.setSpacing(8)
