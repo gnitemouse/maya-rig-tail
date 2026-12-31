@@ -854,8 +854,8 @@ def test_copy_paste(force=False):
         cmds.undoInfo(state=True)
         left, right = rigs['L_tail'], rigs['R_tail']
         pose, key = picker._pose_buttons, picker._key_buttons
-        c.check('the Pose row', list(pose) == ['Mirror', 'Flip', 'Copy', 'Paste', 'Reset'])
-        c.check('the Key row', list(key) == ['Key', 'Copy', 'Paste', 'Delete'])
+        c.check('the Pose row', list(pose) == ['Copy', 'Paste', 'Flip', 'Mirror', 'Reset'])
+        c.check('the Key row', list(key) == ['Copy', 'Paste', 'Delete', 'Key'])
         c.check('Key Mode is on', picker.chk_key_mode.isChecked())
         from rig_tail_qt import QtWidgets
         bare = [w.text() for kind in (QtWidgets.QAbstractButton, QtWidgets.QLabel)

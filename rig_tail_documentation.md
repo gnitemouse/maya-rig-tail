@@ -310,7 +310,7 @@ animate. It also works on a referenced rig.
 | **Controls** | Has a button for each control of the first picked tail. Click selects, Shift toggles and Ctrl deselects. Click a row's name to select the row. The **Rig** row has the root and cog |
 | **Modes** | Switches the mode, or poses the current mode to match another. See [Modes](#modes) and [Matching a pose](#matching-a-pose) |
 | **Inherit** | Chooses where the tails' dials come from. See [Main Controller](#main-controller) |
-| **Pose and Key** | Mirrors, flips, copies, pastes and resets poses, and sets, copies, pastes and deletes keys. See [Posing](#posing) |
+| **Pose and Key** | Copies, pastes, flips, mirrors and resets poses, and copies, pastes, deletes and sets keys. See [Posing](#posing) |
 | **Spaces** | Has a menu for the base control, and for the tip control of the current mode. See [Space switching](#space-switching) |
 
 **All Controls**, **Base Control** and **Active Mode** keep those controls of

@@ -133,19 +133,19 @@ TOGGLES = (('All Controls', 'all', 'every control of the picked tails', ''),
 # The Pose and Key rows: the text, the TailPicker method, Maya's icon and the
 # tooltip. ROW_TIP, on the name of each row, says which controls they act on
 POSE_BUTTONS = (
-    ('Mirror', 'mirror', 'kinMirrorJoint_S', 'Pose the other side as the mirror image'),
-    ('Flip', 'flip', 'cycle', 'Swap the poses of the two sides'),
     ('Copy', 'copy_pose', 'polyCopyUV', 'Copy the pose'),
     ('Paste', 'paste_pose', 'polyPasteUV', 'Paste the copied pose onto the picked tails'),
+    ('Flip', 'flip', 'polyFlip', 'Swap the poses of the two sides'),
+    ('Mirror', 'mirror', 'kinMirrorJoint_S', 'Pose the other side as the mirror image'),
     ('Reset', 'reset', 'refresh', 'Put every channel back to its default'))
 KEY_BUTTONS = (
-    ('Key', 'key', 'setKeyframe', 'Key every channel at the current frame'),
     ('Copy', 'copy_keys', 'polyCopyUV',
      'Copy the keys at the current frame, or in the highlighted time range'),
     ('Paste', 'paste_keys', 'polyPasteUV',
      'Paste the copied keys from the current frame on, replacing the keys there'),
     ('Delete', 'delete_keys', 'delete',
-     'Delete the keys at the current frame, or in the highlighted time range'))
+     'Delete the keys at the current frame, or in the highlighted time range'),
+    ('Key', 'key', 'setKeyframe', 'Key every channel at the current frame'))
 ROW_TIP = 'For the selected controls, or the whole picked tails if none is selected'
 ICON_SIZE = 16
 
