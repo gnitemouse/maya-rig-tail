@@ -228,14 +228,16 @@ def switch_to_base():
     A flag with keys is animation, and keeps them. A tail that can't be
     switched stays on Cog, with a warning.
 
+    It also runs in a build that turns the Main Controller off, which
+    deletes the flags and ALL TAILS. A tail on Cog then keeps the values it
+    shows, as in any other build.
+
     Runs before rig_tail_keep sets the attributes aside, while they still have
     their values and the condition nodes are there to read.
     '''
     import rig_tail_cache as rt_cache
     import rig_tail_meta as rt_meta
 
-    if not active():
-        return
     for rigname in rt_cache.active_parts():
         rig = rt_meta.find_rig(rigname, '')
         if rig is None or not rig.inherits() \

@@ -22,6 +22,7 @@ Functions:
     test_rebuild_refresh: the manifest after a rebuild
     test_remove_rig: Remove Rig deletes the manifest
     test_dashboard_routing: each tail's own switch, and its Inherit flag
+    test_rebuild_to_base: a rebuild puts a tail on Base, and nothing moves
     test_stuck_switch: a mode switch that can't be set is refused
     test_stuck_dials: so is Base, when a tail's own attribute can't be set
     test_driven_dials: on Base a tail keeps following what drives ALL TAILS
@@ -227,6 +228,45 @@ def test_dashboard_routing(force=False):
         c.check('mirror partners', (left.mirror_partner, right.mirror_partner)
                 == (right, left))
         c.check('sides', (left.side, right.side) == ('L', 'R'))
+    return c.result()
+
+
+def test_rebuild_to_base(force=False):
+    '''
+    A rebuild puts a tail on Cog on Base, with the ALL TAILS values and keys
+    on its own attributes, so nothing moves. So does a rebuild that turns the
+    Main Controller off and deletes ALL TAILS.
+    '''
+    c = _Checks('REBUILD TO BASE')
+    with rt_fixture.isolated_constants():
+        parts = ('L_tail', 'R_tail')
+        left = rt_fixture.build_fixture(parts, main_controller=True, on_cog=True,
+                                        force=force)['L_tail']
+        cmds.setKeyframe(left.cog, attribute='all_stretch', t=1, v=0)
+        cmds.setKeyframe(left.cog, attribute='all_stretch', t=10, v=4)
+        before = {t: rt_fixture.bn_matrices_at(left, t) for t in (1, 5, 10)}
+
+        def held(label):
+            rig = rt_meta.find_rig('L_tail', '')
+            after = {t: rt_fixture.bn_matrices_at(rig, t) for t in before}
+            moved = max(rt_fixture.compare_matrices(before[t], after[t])['pos']
+                        for t in before)
+            c.check(f'{label}: on Base', not rig.inherits())
+            c.check(f'{label}: nothing moves at any frame', moved < 1e-4,
+                    f'{moved:.5f}')
+            c.check(f'{label}: the keys are on its own stretch',
+                    cmds.getAttr(f'{rig.basectrl}.stretch', time=10) == 4)
+
+        rt_fixture.build_fixture(parts, main_controller=True, new_scene=False)
+        held('a rebuild')
+        # Back on Cog, with other keys of its own that it doesn't show
+        rig = rt_meta.find_rig('L_tail', '')
+        rig.set_inherit(True)
+        cmds.setKeyframe(rig.basectrl, attribute='stretch', t=10, v=-2)
+        rt_fixture.build_fixture(parts, main_controller=False, new_scene=False)
+        c.check('Main Controller off: no flag left',
+                rt_meta.find_rig('L_tail', '').inherit_plug() is None)
+        held('Main Controller off')
     return c.result()
 
 
@@ -583,6 +623,7 @@ def run_all(force=False):
         'rebuild': test_rebuild_refresh(True),
         'remove': test_remove_rig(True),
         'dashboard': test_dashboard_routing(True),
+        'rebuild to base': test_rebuild_to_base(True),
         'stuck switch': test_stuck_switch(True),
         'stuck dials': test_stuck_dials(True),
         'driven dials': test_driven_dials(True),
