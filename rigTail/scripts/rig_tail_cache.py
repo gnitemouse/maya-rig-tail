@@ -35,10 +35,13 @@ WHETHER THE RIG CAN BE USED AGAIN
         the joints of the part aren't known yet, as in a new session
         a joint is missing, or there are more or fewer than before
         a joint moved further than JOINT_POS_TOLERANCE
+        the tail in the scene isn't the one that the last build left, as
+        after opening another scene
         the control counts, INDIV_FK, or the choice of FK and IK changed
 
-    The first three are checked for each part (validate_cache_joints), the
-    last for the whole rig (validate_cache_structure). What the last build
+    The first three are checked for each part (validate_cache_joints), and
+    so is the fourth (is_last_build). The last is checked for the whole rig
+    (validate_cache_structure). What the last build
     had is kept in rt_constants.LAST_BUILD.
 
 THINGS TO WATCH FOR
@@ -68,6 +71,8 @@ Functions:
         validate_cache: catch up with changes to RIGPARTS and ROOT
         validate_cache_structure: whether the rig's structure changed
         validate_cache_joints: whether the joints of a part changed
+        remember_build: note which rig the build made
+        is_last_build: whether the rig in the scene is that one
 """
 
 import maya.cmds as cmds
@@ -355,6 +360,31 @@ def validate_cache_structure(fk=None, ik=None):
                     f'{prev_ik} -> {rt_constants.NUM_CTRL_IK}, INDIV_FK '
                     f'{prev_indiv} -> {rt_constants.INDIV_FK}. Full rebuild.')
     return changed or mode_changed
+
+
+def _curve_ids(rigname):
+    """UUIDs of a part's FK and IK curve. A full teardown makes new ones."""
+    import rig_tail_naming as rt_naming
+    return cmds.ls([rt_naming.fstr(rigname, rt_constants.CURVE, typ) for typ in
+                    (rt_constants.TYPE_FK, rt_constants.TYPE_IK)], uuid=True)
+
+
+def remember_build(rigname):
+    """Note which rig the build made, at its end (is_last_build)."""
+    rt_constants.LAST_BUILD.setdefault('curves', {})[rigname] = _curve_ids(rigname)
+
+
+def is_last_build(rigname):
+    """
+    Whether the rig in the scene is the one that the last build left.
+
+    Opening a scene doesn't clear what the session remembers. A scene with
+    the same tails would then pass for the last build, and an older version
+    can have measured its nodes in another way. On such a rig a light
+    rebuild moves the tails.
+    """
+    curves = rt_constants.LAST_BUILD.get('curves', {}).get(rigname)
+    return bool(curves) and curves == _curve_ids(rigname)
 
 
 def validate_cache_joints(rigname, tol=None):

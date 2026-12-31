@@ -225,6 +225,7 @@ def connect_rig_tail(fk, ik):
         for rigname in parts:
             if rigname in rt_constants.JOINTS_BN:
                 rt_meta.write_manifest(rigname, fk, ik)
+                rt_cache.remember_build(rigname)
 
     logger.debug('DONE Connected Rig Components')
     logger.debug('-----------------------------------------------------')

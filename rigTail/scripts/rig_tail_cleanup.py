@@ -388,7 +388,8 @@ def cleanup_rig(fk, ik):
             with rt_maya.timed('cleanup.unbind'):
                 rt_maya.unbind_geometry(rigname)
 
-            if rt_constants.FORCE_REBUILD or joints_changed or structure_changed:
+            if (rt_constants.FORCE_REBUILD or joints_changed or structure_changed
+                    or not rt_cache.is_last_build(rigname)):
                 with rt_maya.timed('cleanup.teardown_full'):
                     cleanup_rigname(rigname, fk=True, ik=True,
                                     utility_nodes=utility_nodes,
@@ -755,6 +756,7 @@ def remove_rig(parts=None):
         for jdict in (rt_constants.JOINTS_FK, rt_constants.JOINTS_IK, rt_constants.JOINTS_FX):
             jdict.pop(rigname, None)
         (rt_constants.LAST_BUILD.get('joints_pos') or {}).pop(rigname, None)
+        rt_constants.LAST_BUILD.get('curves', {}).pop(rigname, None)
     for rigname in leaving:
         rt_constants.JOINTS_BN.pop(rigname, None)
     rt_constants.RIGPARTS = [p for p in rt_constants.RIGPARTS
@@ -773,6 +775,7 @@ def remove_rig(parts=None):
             'rigparts': [],
             'root': '',
             'joints_pos': {},
+            'curves': {},
             'num_ctrl_fk': None,
             'num_ctrl_ik': None,
             'indiv_fk': None,
@@ -2515,9 +2518,9 @@ def _migrate_rigpart_state(old, new, old_token):
             jdict[new] = [old_token.sub(new, j) for j in jdict.pop(old)]
     lb = rt_constants.LAST_BUILD
     lb['rigparts'] = [new if p == old else p for p in lb.get('rigparts', [])]
-    jp = lb.get('joints_pos') or {}
-    if old in jp:
-        jp[new] = jp.pop(old)
+    for by_part in (lb.get('joints_pos') or {}, lb.get('curves', {})):
+        if old in by_part:
+            by_part[new] = by_part.pop(old)
     if rt_constants.ROOT == old:
         rt_constants.ROOT = new
         lb['root'] = new

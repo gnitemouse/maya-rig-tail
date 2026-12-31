@@ -70,6 +70,8 @@ LAST_BUILD = {
     'rigparts': [],
     'root': '',
     'joints_pos': {},  # {rigname: [[x, y, z] per joint] from last build}
+    'curves': {},      # {rigname: UUIDs of the curves it made}; others mean
+                       # that another scene was opened
     'num_ctrl_fk': None,  # control counts of the last build; a change
     'num_ctrl_ik': None,  # forces the full teardown on a rebuild
     'indiv_fk': None,     # Indiv FK option; a change forces a full rebuild

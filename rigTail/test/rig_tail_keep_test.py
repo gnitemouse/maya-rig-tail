@@ -40,6 +40,7 @@ Functions:
     test_single_names: the same with a mesh named like the tail
     test_single_roster: the rig parts and names after a build of one tail
     test_new_session: a first build after a reload
+    test_reopened: a build after another scene was opened
     test_undo: one undo takes back a rebuild
     test_failed_build: a build that stops gives everything back
     test_losses: the list of what a build would delete
@@ -1241,7 +1242,7 @@ def _forget():
     for name in ('JOINTS_BN', 'JOINTS_FK', 'JOINTS_IK', 'JOINTS_FX'):
         getattr(rt_constants, name).clear()
     rt_constants.LAST_BUILD = dict(
-        rigparts=[], root='', joints_pos={}, num_ctrl_fk=None, num_ctrl_ik=None,
+        rigparts=[], root='', joints_pos={}, curves={}, num_ctrl_fk=None, num_ctrl_ik=None,
         indiv_fk=None, build_mode=None)
 
 
@@ -1263,6 +1264,39 @@ def test_new_session(force=False):
     check('the motion is the same', drift[0] < 1e-3, drift)
     check('nothing was moved out', cmds.listRelatives(kid, p=True) == ['FK_L_tail_09_ctrl']
           and not any('moved out' in line for line in log.lines), log.lines[:3])
+    return check.ok()
+
+
+def test_reopened(force=False):
+    '''
+    After opening a scene, a rig that the last build didn't make gets a full
+    rebuild, however much it looks like it. One it did make gets a light one.
+    '''
+    check = Checks('ANOTHER SCENE OPENED')
+    folder = tempfile.mkdtemp()
+    first, last = (os.path.join(folder, f'{n}.ma').replace('\\', '/')
+                   for n in ('first', 'last'))
+
+    def save(path):
+        cmds.file(rename=path)
+        cmds.file(save=True, type='mayaAscii')
+
+    _new()
+    save(first)
+    _build(force_rebuild=True)
+    save(last)
+    for path, full in ((last, False), (first, True), (last, True)):
+        cmds.file(path, open=True, force=True)
+        name = f"{os.path.basename(path)}, {'another' if full else 'the last'} build"
+        curve, before = _uuid('IK_L_tail_crv'), _motion(PAIR)
+        _build()
+        check(f"{name}: {'full' if full else 'light'}", _light(curve) != full)
+        drift = _drift(before, _motion(PAIR))
+        check(f'{name}: the same motion', drift[0] < 1e-3, drift)
+    cmds.file(new=True, force=True)
+    for path in (first, last):
+        os.remove(path)
+    os.rmdir(folder)
     return check.ok()
 
 
@@ -1412,7 +1446,7 @@ TESTS = (test_like_new, test_controls_stay, test_children, test_mesh_history,
          test_keys, test_links, test_linked_controls, test_changed_counts,
          test_constraints, test_added_targets, test_shapes,
          test_root_toggles, test_posed_body, test_moved_rig, test_top_group, test_selected, test_single,
-         test_single_names, test_single_roster, test_new_session, test_undo, test_failed_build, test_losses, test_config)
+         test_single_names, test_single_roster, test_new_session, test_reopened, test_undo, test_failed_build, test_losses, test_config)
 
 
 def run_all(force=False, names=None):

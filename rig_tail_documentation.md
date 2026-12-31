@@ -465,6 +465,8 @@ is true, and a light rebuild otherwise:
   last build.
 - The tail wasn't built since Maya started or since you clicked **TailReload**,
   so there is nothing to compare it with.
+- You opened another scene, or another version of the same one, since the last
+  build.
 
 **Force Rebuild** makes a full teardown of every included tail. Both kinds keep
 the same work, and both follow the **Keep** options.
