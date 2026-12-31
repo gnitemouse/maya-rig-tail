@@ -307,7 +307,8 @@ animate. It also works on a referenced rig.
 
 **All Controls**, **Base Control** and **Active Mode** keep those controls of
 every picked tail selected, also when you change the mode or pick other tails.
-Selecting anything else turns them off.
+**Base Control** and **Active Mode** can be on together. Selecting anything else
+turns them off.
 
 The Controls, Modes, Pose and Spaces panels show the first picked tail. A panel
 is hidden when that tail has nothing to show in it.

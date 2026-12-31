@@ -30,6 +30,7 @@ Functions:
     test_tails: the list of tails and what the panels show
     test_picking_tails: Select All, None and Get from Selected
     test_pick: the control buttons, and the selection they show
+    test_toggles: Base Control and Active Mode on together
     test_rig_row: the Root and Cog buttons, also with one of them missing
     test_rig_row_references: each character's own root and cog
     test_modes: Match Pose to, Switch Mode to, and the marked mode
@@ -305,6 +306,73 @@ def test_pick(force=False):
         c.check("FK's controls include the up-vector base that turns its root",
                 rig.upvec_ctrls[0] in rig.mode_controls('fk')
                 and rig.upvec_ctrls[1] not in rig.mode_controls('fk'))
+        picker.close()
+    return c.result()
+
+
+def test_toggles(force=False):
+    '''
+    Base Control and Active Mode on together: what each click leaves on and
+    selected, and that the pair stays through a switch, a match and another
+    tail.
+    '''
+    c = _Checks('BASE CONTROL AND ACTIVE MODE')
+    with rt_fixture.isolated_constants():
+        picker, rigs = _picker(force)
+        rig, left = picker.rig, rigs['L_tail']
+        toggles = picker._toggles
+
+        def shows(label, *on, **kwargs):
+            tails = kwargs.get('tails', [rig])
+            want = [ctrl for r in tails for ctrl in
+                    (r.controls() if 'all' in on else
+                     ([r.basectrl] if 'base' in on else [])
+                     + (r.mode_controls(r.mode()) if 'active' in on else []))]
+            got = [name for name, button in toggles.items() if button.isChecked()]
+            c.check(label, set(got) == set(on) and _same(cmds.ls(sl=True), want),
+                    f'{got} on, {len(cmds.ls(sl=True))} selected of {len(want)}')
+
+        for first, second in (('base', 'active'), ('active', 'base')):
+            cmds.select(cl=True)
+            picker.sync_selection()
+            toggles[first].click()
+            shows(f'{first} on its own', first)
+            toggles[second].click()
+            shows(f'{second} joins it', 'base', 'active')
+            toggles[first].click()
+            shows(f'{first} goes off, and only its controls', second)
+            toggles[second].click()
+            shows(f'{second} goes off too')
+        toggles['base'].click()
+        toggles['active'].click()
+        toggles['all'].click()
+        shows('All turns both off', 'all')
+        toggles['active'].click()
+        shows('Active turns All off', 'active')
+        toggles['all'].click()
+        toggles['base'].click()
+        shows('and so does Base', 'base')
+
+        toggles['active'].click()
+        for mode in ('Float', 'FK', 'IK'):
+            picker.switch_mode(mode, match=mode != 'FK')
+            c.check(f'the mode is {mode}', rig.modes[rig.mode()] == mode)
+            shows(f'both stay through a switch to {mode}', 'base', 'active')
+        cmds.setAttr(f'{rig.float_ctrls[1]}.translateX', 2)
+        picker.match_pose('Float')
+        shows('and through Match Pose', 'base', 'active')
+        # As a click does it, in one change. _show clears the list first,
+        # and with no tail picked the toggles go off
+        items = {i.text(): i for i in map(picker.tail_list.item,
+                                          range(picker.tail_list.count()))}
+        picker.tail_list.setCurrentItem(items['L_tail'])
+        shows('and on another tail', 'base', 'active', tails=[left])
+        items[rig.rigname].setSelected(True)
+        shows('and on two', 'base', 'active', tails=[rig, left])
+        picker.pick([rig.basectrl])
+        c.check('selecting something else turns both off',
+                not any(b.isChecked() for b in toggles.values())
+                and cmds.ls(sl=True) == [rig.basectrl])
         picker.close()
     return c.result()
 
@@ -968,6 +1036,7 @@ def run_all(force=False):
         'tails': test_tails(True),
         'picking tails': test_picking_tails(True),
         'pick': test_pick(True),
+        'toggles': test_toggles(True),
         'rig row': test_rig_row(True),
         'rig row references': test_rig_row_references(True),
         'modes': test_modes(True),
