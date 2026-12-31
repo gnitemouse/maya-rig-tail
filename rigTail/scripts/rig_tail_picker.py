@@ -557,6 +557,7 @@ class TailPicker(QtWidgets.QDialog):
         self.chk_key_inherit.setToolTip(
             "The Key row includes each tail's Inherit setting. Once it has "
             'keys, Cog and Base set a key at the current frame')
+        row.addSpacing(8)
         row.addWidget(self.chk_key_inherit)
         # One width, so that the two checkboxes line up on the right
         keyed = (self.chk_key_mode, self.chk_key_inherit)
