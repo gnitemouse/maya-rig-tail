@@ -4,7 +4,8 @@
 #   rigTail\test\run_suite.ps1 -Version 2024 -Tests compile,picker -Out <folder>
 #
 # Writes <test>.log for each test and summary.txt to -Out, and prints PASS or
-# FAIL per test. Read the log of a failure: the exit code says only that
+# FAIL per test. The tests' temp files go to -Out\tmp, so that several versions
+# can run at once. Read the log of a failure: the exit code says only that
 # something failed, not which check.
 param(
     [Parameter(Mandatory)][ValidateSet('2024', '2025', '2027')][string]$Version,
@@ -18,7 +19,15 @@ if (-not (Test-Path $mayapy)) { throw "No mayapy at $mayapy" }
 # This file sits in <repo>\rigTail\test
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 New-Item -ItemType Directory -Force $Out | Out-Null
+$Out = (Resolve-Path $Out).Path
 $Tests = $Tests | ForEach-Object { $_ -split ',' } | Where-Object { $_ }
+# The tests write files with fixed names to the temp folder. Each run gets a
+# folder of its own, emptied first, so that the versions can run side by side
+$tmp = Join-Path $Out 'tmp'
+if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+New-Item -ItemType Directory $tmp | Out-Null
+$oldTemp = $env:TEMP, $env:TMP
+$env:TEMP = $env:TMP = $tmp
 
 $pre = "import sys; sys.path[:0] = ['rigTail/scripts', 'rigTail/test']; "
 $std = $pre + "import maya.standalone; maya.standalone.initialize(); "
@@ -56,4 +65,5 @@ try {
     $summary
 } finally {
     Pop-Location
+    $env:TEMP, $env:TMP = $oldTemp
 }
