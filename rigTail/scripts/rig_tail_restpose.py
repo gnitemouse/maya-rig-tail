@@ -62,6 +62,7 @@ Functions:
     base_turn: the turn of a base control group on its joint
     rest_matrix: the stored pose of one joint, where the rig is now
     rest_matrices: the same for a rig part's BN chain
+    frame_shift: how far the body frame moved since the pose was stored
     curve_source_positions: the positions to build the IK curve from
     rest_positions: the stored positions of a chain, or None
     clear_rest_pose: remove the stored rest pose
@@ -267,6 +268,21 @@ def rest_matrix(jnt, now=None):
     if frame is None:
         return list(rest)
     return list(rest * frame.inverse() * (body_frame() if now is None else now))
+
+
+def frame_shift(jnt):
+    '''
+    How the body frame moved since a joint's rest pose was stored. What was
+    modeled around that pose has to move by this to fit the joints now.
+
+    Arguments
+        jnt (str): A BN joint
+
+    Return
+        MMatrix: identity when nothing is stored
+    '''
+    frame = _read(jnt, FRAME_ATTR)
+    return om.MMatrix() if frame is None else frame.inverse() * body_frame()
 
 
 def rest_matrices(rigname, joints=None):

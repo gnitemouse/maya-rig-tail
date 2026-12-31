@@ -61,7 +61,8 @@ WHAT ELSE IS TESTED
     (test_motion_before), and so does one on a referenced rig
     (test_motion_before_reference). If the switch is keyed to another mode
     later on, the tail holds the match up to there and is as it was from
-    there on (test_next_mode).
+    there on (test_next_mode). A match also leaves the frames of an earlier
+    match alone (test_later_match).
 
     The modes don't agree exactly at rest. test_rest_agreement checks that
     the difference stays small (REST_POS, REST_ROT).
@@ -1012,16 +1013,14 @@ def test_next_mode(seed=4):
     without a later mode the curve goes on to its next key.
 
     The base and the end up-vector control get other values, and both follow
-    the same rule: with both keyed, and with only one of them. The one without
-    keys has one value for the whole shot unless key is True, so there only
-    the keyed one and the frames in between are checked.
+    the same rule: with both keyed, and with only one of them.
     '''
     rig = rt_fixture.build_fixture(('C_tail',), force=True)['C_tail']
     nodes = rig.controls() + [rig.mode_plug().split('.')[0]]
     checks = []
 
-    def check(label, got, parts=('before', 'held', 'after', 'curves', 'controls')):
-        for part in parts:
+    def check(label, got):
+        for part in ('before', 'held', 'after', 'curves', 'controls'):
             checks.append((f'{label}: {part}', got[part][0] <= POS_TOL,
                            'off {:.4f} at frame {}'.format(*got[part])))
 
@@ -1039,10 +1038,7 @@ def test_next_mode(seed=4):
     for name, keyed in (('base', (0,)), ('end', (1,))):
         for source, mode in (('fk', 'ik'), ('float', 'ik'), ('ik', 'spline'), ('float', 'fk')):
             check(f'only the {name} keyed, {source} to {mode}',
-                  _between_modes(rig, source, mode, seed, keyed=keyed),
-                  ('held', 'curves', 'controls'))
-            check(f'only the {name} keyed, {source} to {mode}, key=True',
-                  _between_modes(rig, source, mode, seed, key=True, keyed=keyed))
+                  _between_modes(rig, source, mode, seed, keyed=keyed))
     check('key=True', _between_modes(rig, 'float', 'ik', seed, key=True))
 
     # The animator's own up-vector keys between the match and the change
@@ -1077,6 +1073,56 @@ def test_next_mode(seed=4):
     checks.append(('key=False sets no key', rt_fixture.key_state(nodes) == keys, ''))
     cmds.cutKey(nodes, clear=True)
     return _report('NEXT MODE', checks)
+
+
+def test_later_match(seed=4):
+    '''
+    Matches one after another along a shot. The controls of the later modes
+    and the end up-vector control have no keys at first, and every match
+    leaves the frames before it as they were: also a match into a mode the
+    tail was in before, which writes the same controls again. With a switch
+    that has no keys, only the channels that have keys get one.
+    '''
+    rig = rt_fixture.build_fixture(('C_tail',), force=True)['C_tail']
+    nodes = rig.controls() + [rig.mode_plug().split('.')[0]]
+    checks = []
+
+    def fk_shot():
+        cmds.cutKey(nodes, clear=True)
+        rt_fixture.reset_pose(rig)
+        rig.set_mode('fk')
+        for frame, turn in ((1, 4), (60, 12)):
+            for ctrl in rig.varfk_ctrls + rig.upvec_ctrls[:1]:
+                for i, attr in enumerate(('rotateX', 'rotateY', 'rotateZ')):
+                    cmds.setKeyframe(ctrl, at=attr, t=frame, v=turn * (i + 1) / 2)
+
+    fk_shot()
+    cmds.setKeyframe(rig.mode_plug(), time=(1, 60))
+    # Tilted by hand and never keyed
+    cmds.setAttr(f'{rig.upvec_ctrls[1]}.rotateX', 20)
+    for now, mode in ((20, 'ik'), (30, 'float'), (35, 'ik'), (40, 'spline'),
+                      (45, 'float'), (50, 'fk'), (55, 'ik')):
+        earlier = [1, 10, 19] + [f + d for f in range(20, now, 5) for d in (0, 0.5, 4)
+                                 if f + d < now]
+        was = rt_fixture.motion(rig, earlier + [now])
+        source = rig.modes[rig.mode()]
+        _matcher().match_and_switch(rig, mode)
+        # Into and out of FK the match is a fit
+        if 'fk' not in (rig.mode_kinds[rig.mode_index(source)], mode):
+            at = rt_fixture.compare_matrices(was[now], rt_fixture.bn_matrices(rig))['pos']
+            checks.append((f'{source} to {mode} at {now}: it holds', at <= POS_TOL, f'{at:.4f}'))
+        off, frame = rt_fixture.motion_drift(was, rt_fixture.motion(rig, earlier))
+        checks.append((f'{source} to {mode} at {now}: the frames before', off <= POS_TOL,
+                       f'off {off:.4f} at frame {frame}'))
+
+    fk_shot()
+    cmds.currentTime(20)
+    keyed = set(rt_fixture.key_state(nodes))
+    _matcher().match_and_switch(rig, 'ik')
+    checks.append(('a switch without keys: no other channel is keyed',
+                   set(rt_fixture.key_state(nodes)) == keyed, ''))
+    cmds.cutKey(nodes, clear=True)
+    return _report('LATER MATCH', checks)
 
 
 def test_motion_before_reference(seed=5):
@@ -1586,6 +1632,7 @@ def run_all(force=False, global_scales=(1.0, 2.0)):
             results['fit reason'] = test_fit_reason()
             results['motion before'] = test_motion_before()
             results['next mode'] = test_next_mode()
+            results['later match'] = test_later_match()
             results['motion before, referenced'] = test_motion_before_reference()
             results['shared switch'] = test_shared_switch()
             results['repeated names'] = test_repeated_names()

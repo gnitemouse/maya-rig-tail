@@ -47,8 +47,9 @@ HOW THE WINDOW WORKS
     because a refusal after the switch would leave an undo step.
 
     All Controls, Base Control and Active Mode stay on until something else
-    is selected. The window remembers what it selected (_toggle_sel) and
-    turns the button off when the scene's selection is different.
+    is selected. Base Control and Active Mode can be on together (_on). The
+    window remembers what it selected (_toggle_sel) and turns the buttons off
+    when the scene's selection is different.
 
     The Rig row takes the root and cog of the shown tail's character. With
     no tail picked it keeps those of the last tail shown (_rig_row_tail).
@@ -110,10 +111,11 @@ ROW_LABEL_WIDTH = 90
 # The Rig row's buttons: the text, and the RigPart property with the control
 RIG_BUTTONS = (('Root', 'root'), ('Cog', 'cog'))
 # The selection toggles under Controls, by the mode rt_pose.controls takes
-TOGGLES = (('All Controls', 'all', 'every control of the picked tails'),
-           ('Base Control', 'base', "the picked tails' base controls"),
+TOGGLES = (('All Controls', 'all', 'every control of the picked tails', ''),
+           ('Base Control', 'base', "the picked tails' base controls",
+            '. Can be on together with Active Mode'),
            ('Active Mode', 'active', "the controls the picked tails' current "
-                                     'mode poses'))
+            'mode poses', '. Can be on together with Base Control'))
 
 ACCENT = '#4A90E2'
 # The Tail Builder's colors: Force Rebuild's burnt orange marks the current
@@ -325,8 +327,8 @@ class TailPicker(QtWidgets.QDialog):
         self._match_modes = {}  # mode name -> Match Pose to button
         self._combos = {}       # space control -> combo
         self._toggles = {}      # selection toggle mode -> button
-        self._toggle = None     # the toggle that is on
-        self._toggle_sel = set()  # the uuids it selected
+        self._on = []           # the toggles that are on, by mode
+        self._toggle_sel = set()  # the uuids they selected
         self._shown_mode = None # the picked tails' modes the marks show
         self._fk_upvec = False  # the shown tail's up-vector base turns FK's root
         self._jobs = []
@@ -403,9 +405,9 @@ class TailPicker(QtWidgets.QDialog):
         box.addLayout(self.rows_layout)
         row = QtWidgets.QHBoxLayout()
         row.setSpacing(6)
-        for text, mode, tip in TOGGLES:
+        for text, mode, tip, more in TOGGLES:
             button = _button(text, f'Keep {tip} selected; click again to '
-                             'deselect them', TOGGLE_STYLE)
+                             f'deselect them{more}', TOGGLE_STYLE)
             button.setCheckable(True)
             # PySide before 6.8 drops clicked's checked argument when the
             # slot has more than one defaulted parameter, so read the button
@@ -662,7 +664,7 @@ class TailPicker(QtWidgets.QDialog):
         '''
         picked = {i.data(QtCore.Qt.UserRole) for i in self.tail_list.selectedItems()}
         if pick_first:
-            self._set_toggle(None)
+            self._set_toggles([])
         self.tail_list.blockSignals(True)
         self.tail_list.clear()
         for rig in rt_meta.find_rigs():
@@ -678,7 +680,7 @@ class TailPicker(QtWidgets.QDialog):
         self._tail_picked()
 
     def _tail_picked(self, node=None):
-        '''Show node's tail, or the first picked; keep an on toggle's selection.'''
+        '''Show node's tail, or the first picked; keep what the toggles select.'''
         if node is None:
             items = self.tail_list.selectedItems()
             node = items[0].data(QtCore.Qt.UserRole) if items else None
@@ -686,8 +688,8 @@ class TailPicker(QtWidgets.QDialog):
         if self.rig is not None:
             self._last_rig = self.rig
         self._fill()
-        if self._toggle:
-            self._select_toggle(self._toggle)
+        if self._on:
+            self._select_toggles(self._on)
         self.sync()
 
     def tails(self):
@@ -797,9 +799,9 @@ class TailPicker(QtWidgets.QDialog):
 
     def sync_selection(self):
         selected = _uuids(cmds.ls(sl=True))
-        # A selection made anywhere else turns the toggle off
-        if self._toggle and selected != self._toggle_sel:
-            self._set_toggle(None)
+        # A selection made anywhere else turns the toggles off
+        if self._on and selected != self._toggle_sel:
+            self._set_toggles([])
         for ctrl, button in self._buttons.items():
             button.setChecked(bool(selected) and bool(_uuids([ctrl]) & selected))
         for key, button in self._rig_buttons.items():
@@ -882,38 +884,51 @@ class TailPicker(QtWidgets.QDialog):
     def toggle_select(self, mode, on=True):
         '''
         Turn a selection toggle ('all', 'base', 'active') on, selecting
-        those controls of every picked tail and turning the others off, or
-        off, deselecting them.
+        those controls of every picked tail, or off, deselecting them.
+        'base' and 'active' can be on together. 'all' has their controls
+        too, so it is never on with them.
         '''
-        if not on:
-            ctrls = [c for c in rt_pose.controls(self.tails(), mode) if cmds.objExists(c)]
-            self._set_toggle(None)
+        others = [m for m in self._on if m != mode]
+        if on:
+            if not self._picked('Select'):
+                self._set_toggles([])
+                return
+            if mode == 'all' or 'all' in others:
+                others = []
+            self._select_toggles(others + [mode])
+        elif others:
+            self._select_toggles(others)
+        else:
+            ctrls = self._toggle_ctrls(mode)
+            self._set_toggles([])
             if ctrls:
                 cmds.select(ctrls, d=True)
-            self.sync_selection()
-            return
-        if not self._picked('Select'):
-            self._set_toggle(None)
-            return
-        self._set_toggle(mode)
-        self._select_toggle(mode)
         self.sync_selection()
 
-    def _set_toggle(self, mode):
-        self._toggle = mode
-        if mode is None:
+    def _toggle_ctrls(self, mode):
+        '''The controls of the picked tails that a toggle selects.'''
+        return [c for c in rt_pose.controls(self.tails(), mode) if cmds.objExists(c)]
+
+    def _set_toggles(self, modes):
+        '''Turn these toggles on, and the others off.'''
+        self._on = list(modes)
+        if not modes:
             self._toggle_sel = set()
         for name, button in self._toggles.items():
-            button.setChecked(name == mode)
+            button.setChecked(name in modes)
 
-    def _select_toggle(self, mode):
-        '''Select the toggle's controls of the picked tails, or turn it off.'''
-        ctrls = [c for c in rt_pose.controls(self.tails(), mode) if cmds.objExists(c)]
+    def _select_toggles(self, modes):
+        '''
+        Turn these toggles on and select their controls of the picked tails.
+        One that has no controls there goes off.
+        '''
+        found = {mode: self._toggle_ctrls(mode) for mode in modes}
+        self._set_toggles([mode for mode in modes if found[mode]])
+        ctrls = [c for mode in modes for c in found[mode]]
         if not ctrls:
-            self._set_toggle(None)
             return
         # Before selecting: SelectionChanged can run inside cmds.select, and
-        # would turn the toggle off against the old set
+        # would turn the toggles off against the old set
         self._toggle_sel = _uuids(ctrls)
         cmds.select(ctrls, r=True)
 
@@ -947,9 +962,9 @@ class TailPicker(QtWidgets.QDialog):
                                    rt_matchpose.match_and_switch, rig, mode)
                 if ok is not None:
                     done.append(name)
-            # Keep the toggle's selection. Active Mode follows the new mode
-            if done and self._toggle:
-                self._select_toggle(self._toggle)
+            # Keep the toggles' selection. Active Mode follows the new mode
+            if done and self._on:
+                self._select_toggles(self._on)
         self.sync()
         if done:
             self._report(f"{mode}{' matched' if match else ''}: {', '.join(done)}")
@@ -1005,8 +1020,8 @@ class TailPicker(QtWidgets.QDialog):
                                 self._match_from, rig, mode)
                 if isinstance(out, dict):
                     done.append(name)
-            if done and self._toggle:
-                self._select_toggle(self._toggle)
+            if done and self._on:
+                self._select_toggles(self._on)
         self.sync()
         if done:
             self._report(f"Matched to {mode}: {', '.join(done)}")

@@ -65,6 +65,10 @@ THINGS TO WATCH FOR
     rest_aim_frames and the rig must build the frame in the same way, or
     the correction is wrong. Both call wire_aim_frame.
 
+    The CVs are driven in world space, by the FK joints, the clusters and
+    the network. The curves don't inherit the transform of their groups, or
+    moving the rig's top group would move them twice.
+
     Curves are left without construction history.
 
     Don't double the end CVs of the solver curve. The end tangent would be
@@ -235,6 +239,8 @@ def create_curve(rigname, jnt_pos, typ, tag=''):
     rt_maya.set_curve_visibility(curve)
     cmds.delete(curve, ch=1) # Delete construction history
 
+    # Before parenting, so a rig that has been moved can't offset it
+    cmds.setAttr(f'{curve}.inheritsTransform', 0)
     spline_grp = rt_naming.fstr(rigname, rt_constants.SPLINE_GRP, typ)
     rt_maya.parent_to(curve, spline_grp)
 

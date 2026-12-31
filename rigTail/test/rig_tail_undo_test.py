@@ -148,12 +148,14 @@ def _session(force=False):
             import rig_tail_test_fixture as rt_fixture
             rt_fixture.guard_unsaved(force)
             s.__enter__()
-            box = s.qt.QMessageBox
-            box.warning = staticmethod(lambda *a, **k: box.Yes)
+            import rig_tail_build_ui as rt_build_ui
+            self.ask, rt_build_ui.ask = rt_build_ui.ask, lambda *a, **k: 'Yes'
             return s
 
         def __exit__(self, *exc):
             import maya.cmds as cmds
+            import rig_tail_build_ui as rt_build_ui
+            rt_build_ui.ask = self.ask
             cmds.file(new=True, force=True)
             return s.__exit__(*exc)
     return Session()

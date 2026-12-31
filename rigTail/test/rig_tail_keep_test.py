@@ -32,21 +32,27 @@ Functions:
     test_root_toggles: the visibility toggles on the root
     test_posed_body: a rebuild while the root and cog are posed
     test_moved_rig: a rebuild after the whole rig was moved
+    test_top_group: the joints and meshes move with the top group, no more
+    test_bind_again: a mesh bound again with Keep Weights off stays in place
+        and no less
     test_selected: a build of the selected tail keeps the other tails too
     test_single: a build of one tail leaves the others and the rig's
         settings alone
     test_single_names: the same with a mesh named like the tail
     test_single_roster: the rig parts and names after a build of one tail
     test_new_session: a first build after a reload
+    test_reopened: a build after another scene was opened
     test_undo: one undo takes back a rebuild
     test_failed_build: a build that stops gives everything back
     test_losses: the list of what a build would delete
     test_config: the settings are saved and loaded
 '''
 
+import math
 import os
 import tempfile
 
+import maya.api.OpenMaya as om
 import maya.cmds as cmds
 
 import rig_tail as rt
@@ -57,6 +63,7 @@ import rig_tail_control as rt_control
 import rig_tail_keep as rt_keep
 import rig_tail_layout as rt_layout
 import rig_tail_maya as rt_maya
+import rig_tail_meta as rt_meta
 import rig_tail_mirror as rt_mirror
 import rig_tail_naming as rt_naming
 import rig_tail_restpose as rt_rest
@@ -954,6 +961,203 @@ def test_moved_rig(force=False):
     return check.ok()
 
 
+def test_top_group(force=False):
+    '''The joints, controls and meshes move with the top group exactly.'''
+    check = Checks('TOP GROUP MOVED')
+    rt_constants.KEEP_WEIGHTS = True
+    _new()
+    top = rt_naming.fstr('', rt_constants.ROOT_GRP)
+    joints = [j for p in PAIR for j in rt_constants.JOINTS_BN[p]]
+
+    def move(t=(0, 0, 0), r=(0, 0, 0)):
+        cmds.setAttr(f'{top}.translate', *t)
+        cmds.setAttr(f'{top}.rotate', *r)
+
+    def places():
+        points = []
+        for node in joints + _controls(PAIR):
+            points.append(_world(node)[12:15])
+        for part in PAIR:
+            flat = cmds.xform(f'{part}_geo.vtx[*]', q=True, ws=True, t=True)
+            points += [flat[i:i + 3] for i in range(0, len(flat), 3)]
+        # Two more points on each joint, for its rotation
+        for joint in joints:
+            matrix = om.MMatrix(_world(joint))
+            points += [list(om.MPoint(p) * matrix)[:3] for p in ((1, 0, 0), (0, 1, 0))]
+        return points
+
+    def off(a, b, matrix=om.MMatrix()):
+        return max((om.MPoint(p) * matrix).distanceTo(om.MPoint(q))
+                   for p, q in zip(a, b))
+
+    def pose(mode):
+        for part in PAIR:
+            rig = rt_meta.find_rig(part, '')
+            cmds.setAttr(rig.mode_plug(), mode)
+            for i, ctrl in enumerate(rig.mode_controls(rig.modes[mode])):
+                for attr, value in (('translateX', 0.3 * i), ('rotateZ', 8), ('rotateY', 5)):
+                    if cmds.getAttr(f'{ctrl}.{attr}', settable=True):
+                        cmds.setAttr(f'{ctrl}.{attr}', value)
+
+    def follows(label):
+        for mode in range(4):
+            pose(mode)
+            for name, t, r in (('moved', (10, 30, 0), (0, 0, 0)),
+                               ('turned', (0, 0, 0), (20, 30, 40))):
+                move()
+                rest = places()
+                move(t, r)
+                error = off(rest, places(), om.MMatrix(_world(top)))
+                # The last CV of the solver curve is a little off after any
+                # turn, one of root_ctrl too
+                check(f'{label}, mode {mode}, {name}: it stays in one piece',
+                      error < 0.02, error)
+        move()
+
+    def meshes():
+        for part in PAIR:
+            mesh = cmds.polyCylinder(n=f'{part}_geo', sy=8, h=20, ax=(0, 0, 1))[0]
+            cmds.xform(mesh, ws=True, t=_world(f'BN_{part}_05_jnt')[12:15])
+            cmds.parent(mesh, 'geometry')
+        _build(bind_geometry=True)
+
+    meshes()
+    follows('a new rig')
+    for full, word in KINDS:
+        pose(1)
+        home = places()
+        move((10, 30, 0), (20, 30, 40))
+        _build(bind_geometry=True, force_rebuild=full)
+        move()
+        error = off(home, places())
+        check(f'{word} rebuild while it is moved: it goes back', error < 1e-3, error)
+        follows(f'{word} rebuild')
+
+    # A mesh that was bound by an older version, or by hand
+    skins = [rt_maya.find_skincluster(f'{p}_geo') for p in PAIR]
+    for skin in skins:
+        cmds.setAttr(f'{skin}.relativeSpaceMode', 0)
+    move((10, 30, 0))
+    _build(bind_geometry=True)
+    follows('a mesh bound before')
+    # One that was placed by hand afterwards stays where it is
+    cmds.setAttr(f'{skins[0]}.relativeSpaceMode', 0)
+    for axis in 'XYZ':
+        cmds.setAttr(f'L_tail_geo.translate{axis}', lock=False)
+    cmds.move(0, 4, 0, 'L_tail_geo', r=True)
+    before = places()
+    _build(bind_geometry=True)
+    error = off(before, places())
+    check('a mesh placed by hand after binding stays there', error < 1e-3, error)
+
+    # A new rest pose, as Setup makes it, under a group that has been moved
+    _new()
+    meshes()
+    rt_cleanup.remove_rig()
+    group = cmds.group('BN_L_tail_00_jnt', 'L_tail_geo')
+    cmds.setAttr(f'{group}.translate', 10, 30, 0)
+    cmds.setAttr(f'{group}.rotate', 20, 30, 40)
+    before = cmds.xform('L_tail_geo.vtx[*]', q=True, ws=True, t=True)
+    joint = 'BN_L_tail_04_jnt'
+    kids = cmds.listRelatives(joint, c=True, f=True)
+    kids = cmds.parent(kids, w=True)
+    cmds.rotate(30, 0, 0, joint, r=True, os=True)
+    cmds.parent(kids, joint)
+    check('a turned joint bends the mesh first', not _close(
+        before, cmds.xform('L_tail_geo.vtx[*]', q=True, ws=True, t=True)))
+    rt_maya.rebaseline_skin('L_tail')
+    check('a new rest pose leaves the mesh where it is', _close(
+        before, cmds.xform('L_tail_geo.vtx[*]', q=True, ws=True, t=True)))
+    return check.ok()
+
+
+def test_bind_again(force=False):
+    '''
+    With Keep Weights off a mesh is bound again where it is, with the same
+    weights, wherever the rig is.
+    '''
+    check = Checks('BOUND AGAIN')
+    top = rt_fixture.FIXTURE_ROOT
+    offset = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 17, 0, 1]
+
+    geos = [f'{p}_geo' for p in PAIR]
+
+    def meshes():
+        cmds.group(em=True, n='geometry', p=top)
+        for part, geo in zip(PAIR, geos):
+            cmds.polyCylinder(n=geo, sy=8, h=20, ax=(0, 0, 1))
+            cmds.parent(geo, 'geometry', r=True)
+            cmds.xform(geo, ws=True, t=_world(f'BN_{part}_05_jnt')[12:15])
+
+    def points():
+        return [cmds.pointPosition(v) for g in geos
+                for v in cmds.ls(f'{g}.vtx[*]', fl=True)]
+
+    def weights():
+        return [cmds.skinPercent(rt_maya.find_skincluster(g), v, q=True, v=True)
+                for g in geos for v in cmds.ls(f'{g}.vtx[*]', fl=True)]
+
+    def off(a, b):
+        return max(math.dist(p, q) for p, q in zip(a, b))
+
+    def offset_cog():
+        # The cog of an autorigger, whose place is in its offset
+        cmds.circle(n=ROOT)
+        cmds.parent(ROOT, top)
+        cmds.circle(n=COG)
+        cmds.parent(COG, ROOT)
+        cmds.setAttr(f'{COG}.offsetParentMatrix', offset, type='matrix')
+
+    def move_top():
+        cmds.setAttr(f'{top}.translate', 10, 30, 0)
+
+    def turn_top():
+        move_top()
+        cmds.setAttr(f'{top}.rotate', 0, 30, 20)
+
+    def move_root():
+        cmds.setAttr(f'{ROOT}.offsetParentMatrix', offset, type='matrix')
+
+    def pose_body():
+        cmds.setAttr(f'{ROOT}.translate', 3, 4, 5)
+        cmds.setAttr(f'{COG}.rotate', 10, 20, 30)
+
+    # What is in place before the first build, and what moves after it
+    for name, before, after in (
+            ('at the origin', None, None),
+            ('a cog with an offset', offset_cog, None),
+            ('that cog and the root posed', offset_cog, pose_body),
+            ('first built on a moved top group', move_top, None),
+            ('the top group moved and turned', None, turn_top),
+            ('the root moved by its offset', None, move_root)):
+        for full, word in KINDS:
+            cmds.file(new=True, force=True)
+            cmds.group([rt_fixture._make_chain(p, 12) for p in PAIR], n=top)
+            if before:
+                before()
+            meshes()
+            modeled = points()
+            rt_constants.KEEP_WEIGHTS = True
+            _build(bind_geometry=True)
+            error, painted = off(modeled, points()), weights()
+            # The spline smooths the joints a little
+            check(f'{name}, first build: the meshes stay', error < 0.01, error)
+            if after:
+                after()
+            placed = points()
+            rt_constants.KEEP_WEIGHTS = False
+            for i in (1, 2):
+                _build(bind_geometry=True, force_rebuild=full)
+                error = off(placed, points())
+                check(f'{word}, {name}, rebuild {i}: the meshes stay',
+                      error < 0.005, error)
+                error = off(painted, weights())
+                check(f'{word}, {name}, rebuild {i}: the same weights',
+                      error < 0.02, error)
+            rt_constants.KEEP_WEIGHTS = True
+    return check.ok()
+
+
 def test_selected(force=False):
     '''
     rig_tail_selected builds every included tail, not only the one whose
@@ -1127,7 +1331,7 @@ def _forget():
     for name in ('JOINTS_BN', 'JOINTS_FK', 'JOINTS_IK', 'JOINTS_FX'):
         getattr(rt_constants, name).clear()
     rt_constants.LAST_BUILD = dict(
-        rigparts=[], root='', joints_pos={}, num_ctrl_fk=None, num_ctrl_ik=None,
+        rigparts=[], root='', joints_pos={}, curves={}, num_ctrl_fk=None, num_ctrl_ik=None,
         indiv_fk=None, build_mode=None)
 
 
@@ -1149,6 +1353,39 @@ def test_new_session(force=False):
     check('the motion is the same', drift[0] < 1e-3, drift)
     check('nothing was moved out', cmds.listRelatives(kid, p=True) == ['FK_L_tail_09_ctrl']
           and not any('moved out' in line for line in log.lines), log.lines[:3])
+    return check.ok()
+
+
+def test_reopened(force=False):
+    '''
+    After opening a scene, a rig that the last build didn't make gets a full
+    rebuild, however much it looks like it. One it did make gets a light one.
+    '''
+    check = Checks('ANOTHER SCENE OPENED')
+    folder = tempfile.mkdtemp()
+    first, last = (os.path.join(folder, f'{n}.ma').replace('\\', '/')
+                   for n in ('first', 'last'))
+
+    def save(path):
+        cmds.file(rename=path)
+        cmds.file(save=True, type='mayaAscii')
+
+    _new()
+    save(first)
+    _build(force_rebuild=True)
+    save(last)
+    for path, full in ((last, False), (first, True), (last, True)):
+        cmds.file(path, open=True, force=True)
+        name = f"{os.path.basename(path)}, {'another' if full else 'the last'} build"
+        curve, before = _uuid('IK_L_tail_crv'), _motion(PAIR)
+        _build()
+        check(f"{name}: {'full' if full else 'light'}", _light(curve) != full)
+        drift = _drift(before, _motion(PAIR))
+        check(f'{name}: the same motion', drift[0] < 1e-3, drift)
+    cmds.file(new=True, force=True)
+    for path in (first, last):
+        os.remove(path)
+    os.rmdir(folder)
     return check.ok()
 
 
@@ -1297,8 +1534,8 @@ def test_config(force=False):
 TESTS = (test_like_new, test_controls_stay, test_children, test_mesh_history,
          test_keys, test_links, test_linked_controls, test_changed_counts,
          test_constraints, test_added_targets, test_shapes,
-         test_root_toggles, test_posed_body, test_moved_rig, test_selected, test_single,
-         test_single_names, test_single_roster, test_new_session, test_undo, test_failed_build, test_losses, test_config)
+         test_root_toggles, test_posed_body, test_moved_rig, test_top_group, test_bind_again, test_selected, test_single,
+         test_single_names, test_single_roster, test_new_session, test_reopened, test_undo, test_failed_build, test_losses, test_config)
 
 
 def run_all(force=False, names=None):

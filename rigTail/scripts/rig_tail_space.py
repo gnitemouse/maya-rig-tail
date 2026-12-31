@@ -83,7 +83,9 @@ HOW A SWITCH RUNS
        gets its rotation back. The warning lists one that isn't back in
        place.
     6. It sets keys, following the key argument, and holds the old motion
-       with a key on the frame before.
+       with a key on the frame before. When a control's Space has keys, every
+       channel written on it is keyed, and so are the tail's up-vector
+       controls.
 
     rig_tail_matchpose does the writing and the keying, and its header says
     what is keyed (WHAT IS KEYED). A Float control's rotation is locked. It
@@ -430,9 +432,10 @@ def switch_space(space, target=None, key=None):
     Arguments
         space (str or int): The space, by name (any case) or index
         target: as space_controls(); None for the selection
-        key (bool or None): None keys what is already animated, True every
-            channel written and the switch, False nothing. Each key holds
-            the old value on the frame before
+        key (bool or None): None keys every channel written if the
+            control's Space has keys, and otherwise what is already
+            animated. True keys every channel written and the switch, False
+            nothing. Each key holds the old value on the frame before
 
     Return
         dict: {control: (old space, new space)} for every control switched
@@ -462,10 +465,12 @@ def switch_space(space, target=None, key=None):
     moving.sort(key=lambda c: cmds.ls(c, long=True)[0].count('|'))
     done = {c: (current_space(c), spaces(c)[wanted[c]]) for c in moving}
 
+    keys = {c: rt_matchpose.key_for_switch(f'{c}.{SPACE_ATTR}', key) for c in moving}
     # The up-vector groups follow the end controls whole, rotation included
     held = []
     for ctrl in moving:
         for upvec in rt_meta.rig_from_node(ctrl).upvec_ctrls:
+            keys[upvec] = keys.get(upvec) or keys[ctrl]
             if upvec not in held and upvec not in moving:
                 held.append(upvec)
 
@@ -491,7 +496,8 @@ def switch_space(space, target=None, key=None):
                                           optional=True)
                 if not _world(upvec).isEquivalent(worlds[upvec], 1e-6):
                     left.extend(why)
-        rt_matchpose.key_written(written, key)
+        for plug, values in written.items():
+            rt_matchpose.key_written({plug: values}, keys[plug.split('.')[0]])
     notes = []
     if blocked:
         notes.append(f"left in their space: {'; '.join(blocked)}")

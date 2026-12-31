@@ -313,7 +313,8 @@ animate. It also works on a referenced rig.
 
 **All Controls**, **Base Control** and **Active Mode** keep those controls of
 every picked tail selected, also when you change the mode or pick other tails.
-Selecting anything else turns them off.
+**Base Control** and **Active Mode** can be on together. Selecting anything else
+turns them off.
 
 The Controls, Modes, Pose and Spaces panels show the first picked tail. A panel
 is hidden when that tail has nothing to show in it.
@@ -323,7 +324,8 @@ all its tails. They stay when no tail is picked, and then select those of the
 last tail shown. The other buttons in the window leave these two controls alone.
 
 Every action is one undo step. It sets keys only on channels that are already
-animated, except **Key**, which keys them all.
+animated. **Key** keys them all, and so does a match or a space switch on a tail
+whose switch has keys.
 
 **Limits**
 
@@ -470,6 +472,8 @@ is true, and a light rebuild otherwise:
   last build.
 - The tail wasn't built since Maya started or since you clicked **TailReload**,
   so there is nothing to compare it with.
+- You opened another scene, or another version of the same one, since the last
+  build.
 
 **Force Rebuild** makes a full teardown of every included tail. Both kinds keep
 the same work, and both follow the **Keep** options.
@@ -1092,6 +1096,10 @@ alone.
 
 - A joint that is added with no weight doesn't move the mesh until you paint it.
   The window asks before a build does this.
+- A mesh in `geometry` that you skinned yourself, such as the body, moves twice
+  as far when you move the top group. Move the rig with the root control, or set
+  **Relative Space Mode** on the mesh's skinCluster to **Local**. The build does
+  that for the meshes it binds, except one that was moved after it was bound.
 - Setup follows the same two options. See
   [Geometry during Setup](#geometry-during-setup).
 
@@ -1126,9 +1134,11 @@ posed first, so that the joints stay where they are.
 | Change mode and hold the pose | Tick **Match pose when switching**, then click a mode under **Switch Mode to** |
 | Pose the current mode like another mode, without switching | Click that mode under **Match Pose to** |
 
-A match is one undo step. It sets keys only on channels that are already
-animated: one on the current frame, and one on the frame before. The second
-holds the old motion, so the frames before the match stay as they were.
+A match is one undo step. If the tail's **IKFK Switch** has keys, the match keys
+every channel it writes: one key on the current frame, and one on the frame
+before. The second holds the old motion, so the frames before the match stay as
+they were. If the switch has no keys, only channels that are already animated
+are keyed.
 
 Every mode uses the up-vector controls and the tail's own **Stretch**, so their
 keys after the match were made for the old mode. If the **IKFK Switch** is keyed
@@ -1164,9 +1174,9 @@ to that frame, and keys their old value there.
 - When the switch goes back to a mode that has its own animation, the tail jumps
   to that animation. To go back without a jump, delete the switch's key on that
   frame and match back to the mode there.
-- A channel without keys has one value for the whole shot, so a match changes it
-  on every frame. Key the controls and the **IKFK Switch** before the first match
-  in an animated shot.
+- If the **IKFK Switch** has no keys, the match changes the mode for the whole
+  shot, and so does any channel without keys. Key the switch before the first
+  match in an animated shot.
 - If a curve is set to repeat before or after its keys, such as with Cycle, the
   new keys are repeated too, and earlier frames can change. Bake the curve first.
 - Matching out of FK needs the rest frames that a build stores in the tail's
@@ -1183,8 +1193,9 @@ to that frame, and keys their old value there.
 | `check_match(rig, mode, source=None)` | Raises the error that `match_and_switch` would raise, and changes nothing |
 
 - `mode` is a mode's name or index.
-- `key=None` keys what is already animated, `True` keys every channel the match
-  writes, and `False` keys nothing. A channel that is keyed also gets a key on the
+- `key=None` keys every channel the match writes if the mode switch has keys, and
+  otherwise what is already animated. `True` keys every channel, and `False`
+  keys nothing. A channel that is keyed also gets a key on the
   frame before, which holds its old value.
 - `fit_layout=True` lets a match into variable FK change **Position** and
   **Falloff** too. The result is closer and takes longer.
@@ -1214,9 +1225,11 @@ the tip of a tail in place while the body moves, or to hold a whole tail still.
 | Go back to normal | Pick the first space in the menu. It is the default |
 | Follow an object outside the rig, such as a hip joint | Add the object to `SPACES_EXTRA` and rebuild |
 
-A switch is one undo step. It sets keys only on channels that are already
-animated: one on the current frame, and one on the frame before. The second
-holds the old motion, so the frames before the switch stay as they were.
+A switch is one undo step. If the control's **Space** has keys, the switch keys
+every channel it writes: one key on the current frame, and one on the frame
+before. The second holds the old motion, so the frames before the switch stay as
+they were. If **Space** has no keys, only channels that are already animated are
+keyed.
 
 **Controls that can switch**
 
@@ -1258,9 +1271,9 @@ default is Base. Objects from `SPACES_EXTRA` come after World in every list.
 - After the switch, the control can move away from its old motion, up to the next
   keys. Those keys were made for the old space. Go to each later pose, set it
   again in the new space, and key it.
-- A channel without keys has one value for the whole shot, so a switch changes it
-  on every frame. Key the control, with its **Space**, before the first switch in
-  an animated shot. A curve that is set to repeat has the same limit as in
+- If **Space** has no keys, the switch changes the space for the whole shot, and so
+  does any channel without keys. Key **Space** before the first switch in an
+  animated shot. A curve that is set to repeat has the same limit as in
   [Matching a pose](#matching-a-pose).
 
 **Settings**
@@ -1287,8 +1300,9 @@ Keys** is on. See [Rebuilding a rig](#rebuilding-a-rig).
 - `target` is a control, a tail, or a list of them. Without it, the functions
   use the selection. A joint counts as its whole tail, and a control that can't
   switch is ignored.
-- `key=None` keys what is already animated, `True` keys every channel the
-  switch writes, and `False` keys nothing. A channel that is keyed also gets a
+- `key=None` keys every channel the switch writes if the control's **Space** has
+  keys, and otherwise what is already animated. `True` keys every channel, and
+  `False` keys nothing. A channel that is keyed also gets a
   key on the frame before, which holds its old value.
 - All of them work on a referenced rig, under any namespace.
 
@@ -1553,6 +1567,9 @@ counts joints or controls, and `nn` counts variable FK controls.
   referenced meshes. A chain that already has a parent stays under it.
 - A build with FK only puts the FK chain under `skeleton`, and makes no
   `FK_skeleton` or `IK_skeleton`.
+- You can place the rig in a scene by moving or rotating the top group. The
+  tails and their meshes follow it in one piece. To scale the rig, use the root
+  control: the IK modes don't follow a scale on the top group.
 
 ### Build order
 
@@ -1735,7 +1752,7 @@ such as `GRP`, `CTRL` and `JNT`.
 | Connections | `ensure_connect`, `break_connection`, `disconnect_all`, `disconnect_nodes`, `curveinfo_consumers` |
 | Attributes and channels | `ensure_attr`, `edit_attribute`, `add_attribute_enum`, `set_attr_value`, `remove_attribute`, `attribute_is_reusable`, `attribute_is_proxy`, `set_channel_flags`, `has_non_default_locked_attributes`, `set_joint_channels`, `finalize_joint_channels` |
 | Visibility and color | `set_visibility`, `set_curve_visibility`, `set_group_visibility`, `set_joint_color`, `color_skeletons` |
-| Binding | `bind_enabled`, `keep_weights`, `bind_geometry`, `unbind_geometry`, `geometry_transforms`, `geometry_matches_rigname`, `find_geometry_for_rigname`, `report_missing_geometry`, `bind_skincluster`, `unbind_skincluster`, `find_skincluster`, `mesh_skinclusters`, `skinclusters_for_joints`, `skin_influence_indices`, `joints_missing_from_skin`, `add_missing_influences`, `rebaseline_skin` |
+| Binding | `bind_enabled`, `keep_weights`, `bind_geometry`, `bind_at_rest`, `unbind_geometry`, `geometry_transforms`, `geometry_matches_rigname`, `find_geometry_for_rigname`, `report_missing_geometry`, `bind_skincluster`, `unbind_skincluster`, `find_skincluster`, `mesh_skinclusters`, `skinclusters_for_joints`, `skin_influence_indices`, `joints_missing_from_skin`, `add_missing_influences`, `rebaseline_skin` |
 | Running a build | `build_performance_scope`, `build_timer`, `timed`, `force_refresh`, `ensure_plugins` |
 
 #### rig_tail_joint.py
@@ -1788,6 +1805,7 @@ such as `GRP`, `CTRL` and `JNT`.
 | `anchor_rest_pose(rignames)` | Stores where the rig was, for a rest pose that was stored without it |
 | `body_frame()` | Returns where the cog is with the root and cog at zero. The rest pose moves with it |
 | `rest_matrix(jnt, now=None)`, `rest_matrices(rigname, joints=None)` | Return the stored rest pose where the rig is now |
+| `frame_shift(jnt)` | Returns how far that frame moved since the rest pose was stored |
 | `base_turn(aim)` | Returns the turn a base control group gets on top of the first joint |
 | `rest_positions(rigname, joints)` | Returns the stored positions, where the rig is now |
 | `curve_source_positions(rigname, joints)` | Returns the positions to build the IK curve from: the stored ones, or the current ones if none are stored |

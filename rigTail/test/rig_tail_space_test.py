@@ -36,6 +36,7 @@ Functions:
     test_switch_holds: switch_space keeps the control and the joints
     test_undo_and_keys: one undo step, and the keys it sets
     test_motion_before: a switch with keys leaves the frames before it alone
+    test_later_switch: and so does a later one, on channels without keys
     test_driven: controls that are locked or driven by something but keys
     test_targets: the controls that switch_space acts on
     test_extra_space: a node in SPACES_EXTRA, added by a rebuild
@@ -418,6 +419,51 @@ def test_motion_before(force=False, seed=6):
         cmds.undo()
         c.check('one undo puts every key back',
                 changed and rt_fixture.key_state(nodes) == keys)
+    return c.result()
+
+
+def test_later_switch(force=False, seed=6):
+    '''
+    Switches one after another along a shot in which only the Space has
+    keys. Each one leaves the frames before it as they were. Without keys on
+    the Space, only the channels that have keys get one.
+    '''
+    c = _Checks('LATER SWITCH')
+    rt_space = _space()
+    if not _missing(c):
+        return c.result()
+    with rt_fixture.isolated_constants():
+        rig = _single(force)
+        nodes = rig.controls() + [rig.mode_plug().split('.')[0]]
+        for mode, tip in (('Float', rig.float_ctrls[-1]), ('IK', rig.ik_ctrls[-1]),
+                          ('SplineIK', rig.spline_ctrls[4])):
+            cmds.cutKey(nodes, clear=True)
+            cmds.currentTime(1)
+            rt_fixture.reset_pose(rig)
+            rig.set_mode(mode)
+            _jitter(rig, seed)
+            for frame, spot in ((1, (0, 0, 0)), (40, (6, 3, -4))):
+                for attr, value in zip(('tx', 'ty', 'rz'), spot):
+                    cmds.setKeyframe(rig.cog, at=attr, t=frame, v=value * 3)
+            cmds.setKeyframe(tip, at=rt_space.SPACE_ATTR, t=1)
+            home = rt_space.current_space(tip)
+            for now, space in ((10, 'World'), (20, 'Root'), (30, 'World'), (35, home)):
+                earlier = [f for f in (1, 5, 9, 10, 15, 19, 20, 25, 29, 30, 34) if f < now]
+                was = rt_fixture.motion(rig, earlier + [now])
+                rt_space.switch_space(space, tip)
+                err = _joints_err(rig, was[now])
+                c.check(f'{mode}, {space} at {now}: it holds', _held(err), _fmt(err))
+                off, frame = rt_fixture.motion_drift(was, rt_fixture.motion(rig, earlier))
+                c.check(f'{mode}, {space} at {now}: the frames before', off <= POS_TOL,
+                        f'off {off:.4f} at frame {frame}')
+        cmds.cutKey(nodes, clear=True)
+        cmds.setKeyframe(tip, at='translateX', t=1)
+        cmds.setKeyframe(rig.cog, at='tx', t=1)
+        cmds.currentTime(10)
+        keyed = set(rt_fixture.key_state(nodes))
+        rt_space.switch_space('World', tip)
+        c.check('a Space without keys: no other channel is keyed',
+                set(rt_fixture.key_state(nodes)) == keyed)
     return c.result()
 
 
@@ -852,6 +898,7 @@ def run_all(force=False):
         'switch holds': test_switch_holds(True),
         'undo and keys': test_undo_and_keys(True),
         'motion before': test_motion_before(True),
+        'later switch': test_later_switch(True),
         'driven': test_driven(True),
         'targets': test_targets(True),
         'extra space': test_extra_space(True),
