@@ -359,41 +359,52 @@ class RigTailUI(QtWidgets.QDialog):
             'only count for new controls. Off builds them again, except the '
             'types ticked Preserve in Edit Constants: Control Size.')
 
-        # One grid, with four columns as wide as the longest label in Keep
-        # and Features. The boxes in Build and Rig take two columns each.
-        # Bind Geometry comes first, right above the box that it grays out,
-        # Weights. The gap above each row is a grid row of its own, because
-        # the two rows of Build are closer together than the others.
-        options_layout = QtWidgets.QGridLayout()
-        options_layout.setHorizontalSpacing(8)
-        options_layout.setVerticalSpacing(0)
-        options_layout.setColumnMinimumWidth(0, 100)
-        options_layout.addWidget(QtWidgets.QLabel('Root Name:'), 0, 0)
-        options_layout.addWidget(self.txt_root, 0, 1, 1, 5)
-        rows = (
-            (14, 'Build:', (self.chk_fk, self.chk_indiv_fk)),
-            (8, '', (self.chk_ik, self.chk_stretchy)),
-            (14, 'Rig:', (self.chk_bind, self.chk_main)),
-            (14, 'Keep:', (self.chk_keep, self.chk_keep_constraints,
-                           self.chk_keep_keys, self.chk_keep_shapes)),
-            (14, 'Features:', (self.chk_wave, self.chk_curl,
-                               self.chk_noise, self.chk_loop)),
-        )
-        secondary = (self.chk_indiv_fk, self.chk_stretchy)
-        width = 0
-        for i, (gap, text, boxes) in enumerate(rows):
-            row = 2 * i + 2
-            options_layout.setRowMinimumHeight(row - 1, gap)
-            options_layout.addWidget(QtWidgets.QLabel(text), row, 0)
-            span = 4 // len(boxes)
-            for j, box in enumerate(boxes):
-                self.style_checkbox(box, sub=box in secondary)
-                options_layout.addWidget(box, row, 1 + j * span, 1, span)
-                if span == 1:
-                    width = max(width, box.sizeHint().width())
-        for column in range(1, 5):
-            options_layout.setColumnMinimumWidth(column, width)
-        options_layout.setColumnStretch(5, 1)
+        # Build and Rig share two columns, and Keep and Features share four.
+        # The boxes of each pair of rows line up because they are all as wide
+        # as the longest label among them. Bind Geometry comes first, right
+        # above the box that it grays out, Weights.
+        for boxes in ((self.chk_fk, self.chk_ik, self.chk_bind),
+                      (self.chk_keep, self.chk_keep_constraints,
+                       self.chk_keep_keys, self.chk_keep_shapes,
+                       self.chk_wave, self.chk_curl, self.chk_noise,
+                       self.chk_loop)):
+            for box in boxes:
+                self.style_checkbox(box)
+            width = max(box.sizeHint().width() for box in boxes)
+            for box in boxes:
+                box.setMinimumWidth(width)
+        self.style_checkbox(self.chk_main)
+        self.style_checkbox(self.chk_indiv_fk, sub=True)
+        self.style_checkbox(self.chk_stretchy, sub=True)
+
+        def option_row(text, *widgets):
+            row = QtWidgets.QHBoxLayout()
+            row.setSpacing(8)
+            row_label = QtWidgets.QLabel(text)
+            row_label.setMinimumWidth(100)
+            row.addWidget(row_label)
+            for widget in widgets:
+                row.addWidget(widget)
+            if self.txt_root not in widgets:
+                row.addStretch()
+            return row
+
+        build_layout = QtWidgets.QVBoxLayout()
+        build_layout.setSpacing(8)
+        build_layout.addLayout(option_row('Build:', self.chk_fk, self.chk_indiv_fk))
+        build_layout.addLayout(option_row('', self.chk_ik, self.chk_stretchy))
+
+        options_layout = QtWidgets.QVBoxLayout()
+        options_layout.setSpacing(14)
+        for layout in (
+                option_row('Root Name:', self.txt_root),
+                build_layout,
+                option_row('Rig:', self.chk_bind, self.chk_main),
+                option_row('Keep:', self.chk_keep, self.chk_keep_constraints,
+                           self.chk_keep_keys, self.chk_keep_shapes),
+                option_row('Features:', self.chk_wave, self.chk_curl,
+                           self.chk_noise, self.chk_loop)):
+            options_layout.addLayout(layout)
         options_group.setLayout(options_layout)
         main_layout.addWidget(options_group)
 
