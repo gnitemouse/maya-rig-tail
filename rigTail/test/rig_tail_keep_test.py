@@ -33,6 +33,7 @@ Functions:
     test_posed_body: a rebuild while the root and cog are posed
     test_moved_rig: a rebuild after the whole rig was moved
     test_top_group: the joints and meshes move with the top group, no more
+    test_bind_again: a mesh bound again with Keep Weights off stays in place
         and no less
     test_selected: a build of the selected tail keeps the other tails too
     test_single: a build of one tail leaves the others and the rig's
@@ -47,6 +48,7 @@ Functions:
     test_config: the settings are saved and loaded
 '''
 
+import math
 import os
 import tempfile
 
@@ -1069,6 +1071,93 @@ def test_top_group(force=False):
     return check.ok()
 
 
+def test_bind_again(force=False):
+    '''
+    With Keep Weights off a mesh is bound again where it is, with the same
+    weights, wherever the rig is.
+    '''
+    check = Checks('BOUND AGAIN')
+    top = rt_fixture.FIXTURE_ROOT
+    offset = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 17, 0, 1]
+
+    geos = [f'{p}_geo' for p in PAIR]
+
+    def meshes():
+        cmds.group(em=True, n='geometry', p=top)
+        for part, geo in zip(PAIR, geos):
+            cmds.polyCylinder(n=geo, sy=8, h=20, ax=(0, 0, 1))
+            cmds.parent(geo, 'geometry', r=True)
+            cmds.xform(geo, ws=True, t=_world(f'BN_{part}_05_jnt')[12:15])
+
+    def points():
+        return [cmds.pointPosition(v) for g in geos
+                for v in cmds.ls(f'{g}.vtx[*]', fl=True)]
+
+    def weights():
+        return [cmds.skinPercent(rt_maya.find_skincluster(g), v, q=True, v=True)
+                for g in geos for v in cmds.ls(f'{g}.vtx[*]', fl=True)]
+
+    def off(a, b):
+        return max(math.dist(p, q) for p, q in zip(a, b))
+
+    def offset_cog():
+        # The cog of an autorigger, whose place is in its offset
+        cmds.circle(n=ROOT)
+        cmds.parent(ROOT, top)
+        cmds.circle(n=COG)
+        cmds.parent(COG, ROOT)
+        cmds.setAttr(f'{COG}.offsetParentMatrix', offset, type='matrix')
+
+    def move_top():
+        cmds.setAttr(f'{top}.translate', 10, 30, 0)
+
+    def turn_top():
+        move_top()
+        cmds.setAttr(f'{top}.rotate', 0, 30, 20)
+
+    def move_root():
+        cmds.setAttr(f'{ROOT}.offsetParentMatrix', offset, type='matrix')
+
+    def pose_body():
+        cmds.setAttr(f'{ROOT}.translate', 3, 4, 5)
+        cmds.setAttr(f'{COG}.rotate', 10, 20, 30)
+
+    # What is in place before the first build, and what moves after it
+    for name, before, after in (
+            ('at the origin', None, None),
+            ('a cog with an offset', offset_cog, None),
+            ('that cog and the root posed', offset_cog, pose_body),
+            ('first built on a moved top group', move_top, None),
+            ('the top group moved and turned', None, turn_top),
+            ('the root moved by its offset', None, move_root)):
+        for full, word in KINDS:
+            cmds.file(new=True, force=True)
+            cmds.group([rt_fixture._make_chain(p, 12) for p in PAIR], n=top)
+            if before:
+                before()
+            meshes()
+            modeled = points()
+            rt_constants.KEEP_WEIGHTS = True
+            _build(bind_geometry=True)
+            error, painted = off(modeled, points()), weights()
+            # The spline smooths the joints a little
+            check(f'{name}, first build: the meshes stay', error < 0.01, error)
+            if after:
+                after()
+            placed = points()
+            rt_constants.KEEP_WEIGHTS = False
+            for i in (1, 2):
+                _build(bind_geometry=True, force_rebuild=full)
+                error = off(placed, points())
+                check(f'{word}, {name}, rebuild {i}: the meshes stay',
+                      error < 0.005, error)
+                error = off(painted, weights())
+                check(f'{word}, {name}, rebuild {i}: the same weights',
+                      error < 0.02, error)
+            rt_constants.KEEP_WEIGHTS = True
+    return check.ok()
+
+
 def test_selected(force=False):
     '''
     rig_tail_selected builds every included tail, not only the one whose
@@ -1445,7 +1534,7 @@ def test_config(force=False):
 TESTS = (test_like_new, test_controls_stay, test_children, test_mesh_history,
          test_keys, test_links, test_linked_controls, test_changed_counts,
          test_constraints, test_added_targets, test_shapes,
-         test_root_toggles, test_posed_body, test_moved_rig, test_top_group, test_selected, test_single,
+         test_root_toggles, test_posed_body, test_moved_rig, test_top_group, test_bind_again, test_selected, test_single,
          test_single_names, test_single_roster, test_new_session, test_reopened, test_undo, test_failed_build, test_losses, test_config)
 
 

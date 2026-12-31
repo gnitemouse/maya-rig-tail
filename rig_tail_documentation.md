@@ -1746,7 +1746,7 @@ such as `GRP`, `CTRL` and `JNT`.
 | Connections | `ensure_connect`, `break_connection`, `disconnect_all`, `disconnect_nodes`, `curveinfo_consumers` |
 | Attributes and channels | `ensure_attr`, `edit_attribute`, `add_attribute_enum`, `set_attr_value`, `remove_attribute`, `attribute_is_reusable`, `attribute_is_proxy`, `set_channel_flags`, `has_non_default_locked_attributes`, `set_joint_channels`, `finalize_joint_channels` |
 | Visibility and color | `set_visibility`, `set_curve_visibility`, `set_group_visibility`, `set_joint_color`, `color_skeletons` |
-| Binding | `bind_enabled`, `keep_weights`, `bind_geometry`, `unbind_geometry`, `geometry_transforms`, `geometry_matches_rigname`, `find_geometry_for_rigname`, `report_missing_geometry`, `bind_skincluster`, `unbind_skincluster`, `find_skincluster`, `mesh_skinclusters`, `skinclusters_for_joints`, `skin_influence_indices`, `joints_missing_from_skin`, `add_missing_influences`, `rebaseline_skin` |
+| Binding | `bind_enabled`, `keep_weights`, `bind_geometry`, `bind_at_rest`, `unbind_geometry`, `geometry_transforms`, `geometry_matches_rigname`, `find_geometry_for_rigname`, `report_missing_geometry`, `bind_skincluster`, `unbind_skincluster`, `find_skincluster`, `mesh_skinclusters`, `skinclusters_for_joints`, `skin_influence_indices`, `joints_missing_from_skin`, `add_missing_influences`, `rebaseline_skin` |
 | Running a build | `build_performance_scope`, `build_timer`, `timed`, `force_refresh`, `ensure_plugins` |
 
 #### rig_tail_joint.py
@@ -1799,6 +1799,7 @@ such as `GRP`, `CTRL` and `JNT`.
 | `anchor_rest_pose(rignames)` | Stores where the rig was, for a rest pose that was stored without it |
 | `body_frame()` | Returns where the cog is with the root and cog at zero. The rest pose moves with it |
 | `rest_matrix(jnt, now=None)`, `rest_matrices(rigname, joints=None)` | Return the stored rest pose where the rig is now |
+| `frame_shift(jnt)` | Returns how far that frame moved since the rest pose was stored |
 | `base_turn(aim)` | Returns the turn a base control group gets on top of the first joint |
 | `rest_positions(rigname, joints)` | Returns the stored positions, where the rig is now |
 | `curve_source_positions(rigname, joints)` | Returns the positions to build the IK curve from: the stored ones, or the current ones if none are stored |

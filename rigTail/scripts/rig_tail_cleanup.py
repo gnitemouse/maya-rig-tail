@@ -385,9 +385,6 @@ def cleanup_rig(fk, ik):
 
         for rigname in rt_cache.active_parts():
             joints_changed = rt_cache.validate_cache_joints(rigname)
-            with rt_maya.timed('cleanup.unbind'):
-                rt_maya.unbind_geometry(rigname)
-
             if (rt_constants.FORCE_REBUILD or joints_changed or structure_changed
                     or not rt_cache.is_last_build(rigname)):
                 with rt_maya.timed('cleanup.teardown_full'):
