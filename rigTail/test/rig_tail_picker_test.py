@@ -725,7 +725,7 @@ def test_modes_animated(force=False):
 
 def test_stuck(force=False):
     '''
-    With a mode switch or a dial that can't be set, Match Pose to, Switch
+    With a mode switch or an attribute that can't be set, Match Pose to, Switch
     Mode to and Inherit change nothing, say why in the status line and
     leave no undo step. A tail picked with it is still matched, and one
     undo takes that back.
@@ -981,8 +981,8 @@ def _key_times(plug):
 def test_inherit(force=False):
     '''
     The Inherit row shows under the Main Controller only, marks the shown
-    tail's choice and sets it for the picked tails. A Reset that changes
-    a dial a tail inherits switches that tail to Base, and says so. A mode
+    tail's choice and sets it for the picked tails. A Reset that changes an
+    attribute a tail inherits switches that tail to Base, and says so. A mode
     switch moves the picked tail alone.
     '''
     import rig_tail_picker as rt_picker
@@ -1013,7 +1013,7 @@ def test_inherit(force=False):
         _show(picker, left)
         cmds.select(cl=True)
         picker.reset()
-        c.check('a Reset changing an inherited dial switches the tail to Base',
+        c.check('a Reset changing an inherited attribute switches the tail to Base',
                 not left.inherits() and right.inherits() and center.inherits())
         c.check('and the status says so', 'L_tail now Inherit: Base'
                 in picker.status.text(), picker.status.text())

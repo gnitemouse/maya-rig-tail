@@ -38,13 +38,13 @@ Functions:
     test_delete_keys: a frame or a range, and nothing outside it
     test_offset_keys: the keys move later from base to tip, in one undo
     test_keyed_inherit: Key, Copy, Paste, Delete and Reset with keys on Inherit
-    test_paste_inherited: copies of dials that a tail takes from the cog
+    test_paste_inherited: copies of attributes that a tail takes from the cog
     test_mirror: the joints are mirrored in every mode
     test_flip: both sides are swapped
     test_mirror_mode: the mode is copied with a whole tail
-    test_inherited_dials: writing to an inherited dial switches to Base
+    test_inherited_dials: writing to an inherited attribute switches to Base
     test_driven: a driven channel is left alone and the rest is done
-    test_driven_dials: the same for a dial the tail inherits
+    test_driven_dials: the same for an attribute the tail inherits
     test_mirror_posed_base: a turned base control that can't be put at rest
     test_mirror_refused: a center tail, or both sides at once
     test_mirror_undo: one undo, and no keys left behind
@@ -81,7 +81,7 @@ CTRL_TOL = 1e-6     # control channel values
 # before mirroring: well over POS_TOL, so a no-op cannot pass
 UNMIRRORED_MIN = 0.5
 
-# Dials the poses turn, and by how much either way of their default
+# Attributes the poses turn, and by how much either way of their default
 DIAL_SPANS = {'stretch': 0.3, 'squash': 0.3, 'twist': 40.0, 'roll': 40.0,
               'offset': 0.5, 'position': 0.1, 'falloff': 0.1}
 
@@ -115,7 +115,7 @@ def _free(plug):
 
 def pose_tail(rig, seed, move=1.0, turn=25.0):
     '''
-    Move every control of a tail and turn its dials, at random: every
+    Move every control of a tail and turn its attributes, at random: every
     mode's controls, so whichever mode the tail is in shows it.
     '''
     rng = random.Random(seed)
@@ -269,7 +269,7 @@ def test_select(force=False):
 
 def test_reset(force=False):
     '''
-    Reset puts every control and dial at its default, so the joints are at
+    Reset puts every control and attribute at its default, so the joints are at
     rest again, and leaves the mode switch and the cog alone. A control
     given alone is the only one reset. One undo brings the pose back.
     '''
@@ -385,7 +385,7 @@ def test_key(force=False):
         base = rig.basectrl
         dials = [a for a in cmds.listAttr(base, userDefined=True, k=True) or []
                  if cmds.keyframe(f'{base}.{a}', q=True, keyframeCount=True)]
-        c.check("no dial is keyed through a float control's proxies",
+        c.check("no attribute is keyed through a float control's proxies",
                 not dials, str(dials))
         c.check('nor the switch',
                 not cmds.keyframe(rig.mode_plug(), q=True, keyframeCount=True))
@@ -767,9 +767,9 @@ def test_offset_keys(force=False):
 def test_keyed_inherit(force=False):
     '''
     With inherit, the calls for keys include the Inherit flag. A tail that is
-    on Base for part of the shot keeps the keys of its own dials there: Copy
-    and Delete take them whichever frame is current, and a paste brings the
-    flag along. A Reset switches such a tail with a key.
+    on Base for part of the shot keeps the keys of its own attributes there:
+    Copy and Delete take them whichever frame is current, and a paste brings
+    the flag along. A Reset switches such a tail with a key.
     '''
     c = _Checks('KEYED INHERIT')
     with rt_fixture.isolated_constants():
@@ -808,7 +808,7 @@ def test_keyed_inherit(force=False):
         out = rt_pose.paste_keys(copies[0], right, inherit=True)
         c.check('the flag is pasted', right.inherit_plug() in out
                 and _times(right.inherit_plug()) == _times(flag), str(_times(flag)))
-        c.check('with the dials of the Base frames',
+        c.check('with the attributes of the Base frames',
                 _times(f'{right.basectrl}.twist') == _times(own), str(_times(own)))
         c.check('Cog and Base at the same frames', all(
             round(cmds.getAttr(right.inherit_plug(), time=t)) == round(cmds.getAttr(flag, time=t))
@@ -829,7 +829,7 @@ def test_keyed_inherit(force=False):
         held = shown(1, 2, 3, 4)
         cmds.currentTime(5)
         rt_pose.reset(left, mode='base')
-        c.check('a Reset that changes a dial switches the tail with a key',
+        c.check('a Reset that changes an attribute switches the tail with a key',
                 not left.inherits() and 5 in _times(flag), str(_times(flag)))
         c.check('and resets its own', cmds.getAttr(own) == 0)
         c.check('the frames before stay as they were', all(
@@ -840,8 +840,8 @@ def test_keyed_inherit(force=False):
 def test_paste_inherited(force=False):
     '''
     A tail on Cog is copied with the ALL TAILS values and keys it shows. A
-    paste that would change a dial of such a tail switches it to Base first,
-    and leaves the cog and the other tails alone.
+    paste that would change an attribute of such a tail switches it to Base
+    first, and leaves the cog and the other tails alone.
     '''
     c = _Checks('PASTE INHERITED DIALS')
     with rt_fixture.isolated_constants():
@@ -852,10 +852,10 @@ def test_paste_inherited(force=False):
         cmds.setAttr(shared, 30)
         pose = rt_pose.copy_pose(left)
         rt_pose.paste_pose(pose, right)
-        c.check('the same dials: the tail stays on Cog', right.inherits())
+        c.check('the same attributes: the tail stays on Cog', right.inherits())
         cmds.setAttr(shared, 10)
         rt_pose.paste_pose(pose, right)
-        c.check('other dials: it goes to Base with the copied ones', not right.inherits()
+        c.check('other attributes: it goes to Base with the copied ones', not right.inherits()
                 and cmds.getAttr(f'{right.basectrl}.twist') == 30)
         c.check('the cog and the others are left alone', cmds.getAttr(shared) == 10
                 and left.inherits() and center.inherits())
@@ -983,10 +983,10 @@ def test_mirror_mode(force=False):
 
 def test_inherited_dials(force=False):
     '''
-    Under the Main Controller, a tail on Cog takes its dials from the cog's
-    ALL TAILS. A reset or mirror that changes one switches that tail alone
-    to Base first, nothing else moving; one that changes none leaves it on
-    Cog. Mirror reads an inheriting source's dials from ALL TAILS. Key
+    Under the Main Controller, a tail on Cog takes its attributes from the
+    cog's ALL TAILS. A reset or mirror that changes one switches that tail
+    alone to Base first, nothing else moving; one that changes none leaves it
+    on Cog. Mirror reads an inheriting source's attributes from ALL TAILS. Key
     leaves the base control's unread copies alone.
     '''
     c = _Checks('INHERITED DIALS')
@@ -1000,7 +1000,7 @@ def test_inherited_dials(force=False):
 
         # Reset with ALL TAILS at its defaults: nothing to change, no switch
         rt_pose.reset(left, mode='base')
-        c.check('a reset that changes no inherited dial leaves Cog', left.inherits())
+        c.check('a reset that changes no inherited attribute leaves Cog', left.inherits())
 
         cmds.setAttr(f'{cog}.all_twist', 30)
         cmds.setAttr(f'{left.basectrl}.twist', 5)
@@ -1022,9 +1022,9 @@ def test_inherited_dials(force=False):
         c.check('one undo puts the tail back on Cog', left.inherits())
         c.check('with its old own value', cmds.getAttr(f'{left.basectrl}.twist') == 5)
         cmds.redo()
-        c.check('a reset that changes an inherited dial switches the tail to Base',
+        c.check('a reset that changes an inherited attribute switches the tail to Base',
                 not left.inherits())
-        c.check('which resets its own dial', cmds.getAttr(f'{left.basectrl}.twist') == 0)
+        c.check('which resets its own attribute', cmds.getAttr(f'{left.basectrl}.twist') == 0)
         c.check('the other tails stay on Cog', center.inherits() and right.inherits())
         c.check('and do not move',
                 all(_same_frames(before[r], frames(r)) for r in before))
@@ -1156,18 +1156,18 @@ def test_driven(force=False):
 
 def test_driven_dials(force=False):
     '''
-    A reset of a tail on Cog: where a dial of its own is driven, the tail
+    A reset of a tail on Cog: where an attribute of its own is driven, the tail
     stays on Cog with a warning, and its other channels are reset. Where
-    the ALL TAILS dial is driven, the tail isn't switched for it.
+    the ALL TAILS attribute is driven, the tail isn't switched for it.
     '''
     c = _Checks('DRIVEN DIALS')
     with rt_fixture.isolated_constants():
-        for where in ('its own dial', 'the ALL TAILS dial'):
+        for where in ('its own attribute', 'the ALL TAILS attribute'):
             left = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True,
                                             on_cog=True, force=True)['L_tail']
             own, shared = f'{left.basectrl}.twist', f'{left.cog}.all_twist'
             cmds.setAttr(shared, 30)
-            driven = own if where == 'its own dial' else shared
+            driven = own if where == 'its own attribute' else shared
             rt_matchpose_test._drive_key(driven)
             moved = f'{left.ik_ctrls[2]}.translateY'
             cmds.setAttr(moved, 1)

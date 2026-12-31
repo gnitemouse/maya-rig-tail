@@ -288,12 +288,12 @@ def _is_proxy(plug):
 def reset_pose(rig):
     '''
     Every keyable channel of every control back to its default value:
-    transforms to identity, dials to the value they were created with.
+    transforms to identity, attributes to the value they were created with.
 
     Proxy attributes are skipped. They are the cog's mode switch and the
-    base control's dials seen from another control, so resetting them
+    base control's attributes seen from another control, so resetting them
     through a proxy would reset the master, and the base control's own
-    channels already cover the dials.
+    channels already cover the attributes.
     '''
     for ctrl in rig.controls():
         for attr in cmds.listAttr(ctrl, k=True) or []:

@@ -43,10 +43,10 @@ WHAT IS A FIT
 
 WHAT ELSE IS TESTED
 
-    Tails that share a stretch dial. The matcher sets it only if every tail
-    that uses it needs the same value (test_shared_length). Switching one
-    tail never switches another (test_shared_switch). Two characters can
-    each have a tail of the same name (test_repeated_names).
+    Tails that share a stretch attribute. The matcher sets it only if every
+    tail that uses it needs the same value (test_shared_length). Switching one
+    tail never switches another (test_shared_switch). Two characters can each
+    have a tail of the same name (test_repeated_names).
 
     The reason can_match gives for a fitted match counts the curve points on
     the rig itself (test_fit_reason).
@@ -211,7 +211,7 @@ def _set_dial(rig, attr, value):
 def pose_ik_family(rig, kind, seed):
     '''
     A random pose in one IK-family mode, with the shared parts randomized
-    too: the base control, the twist, roll and stretch dials, and the
+    too: the base control, the twist, roll and stretch attributes, and the
     up-vector pair. Shared parts are the same in every IK mode, so they
     test that the matcher leaves them alone rather than that it moves them.
     '''
@@ -248,7 +248,7 @@ def pose_float_stretched(rig, seed, stretch, passes=8):
     '''
     As pose_float_unstretched, but with the row scaled until the IK chain
     is stretch times its rest length. The spline spreads a stretch evenly
-    over the bones, so FK holds the pose exactly once its stretch dial
+    over the bones, so FK holds the pose exactly once its stretch attribute
     gives it the same length.
     '''
     rng = random.Random(seed)
@@ -448,7 +448,7 @@ def test_exact_directions(rig, seeds=SEEDS):
 FIT_SEEDS = (1, 2, 3)
 FIT_TURN_VAR = 30
 FIT_TURN_INDIV = 15
-# The stretch dial on the 'stretched' FK poses: FK a sixth longer
+# The stretch attribute on the 'stretched' FK poses: FK a sixth longer
 FIT_STRETCH_DIAL = 3.0
 
 
@@ -520,7 +520,7 @@ def test_fit_directions(rig):
             if seed:
                 pose_fk(rig, seed, smooth)
             if label == 'stretched':
-                # FK lengthened by its dial, which spreads the IK controls
+                # FK lengthened by its attribute, which spreads the IK controls
                 # too: the fit must place them for the longer tail
                 _set_dial(rig, 'stretch', FIT_STRETCH_DIAL)
             rt_fixture.evaluate()
@@ -564,7 +564,7 @@ def test_variable_fk(seeds=FIT_SEEDS):
                     IK poses FK can come near: FK never moves the root
                     joint.
         stretched   the same Float poses stretched by VAR_FK_STRETCH: the
-                    matcher sets FK's stretch dial for the length, so they
+                    matcher sets FK's stretch attribute for the length, so they
                     land as close as the unstretched ones.
         round trip  a variable FK pose -> Float -> FK. Variable FK can
                     hold its own poses, so the trip back is held to the
@@ -1326,7 +1326,10 @@ def _pose_rows(rig, mode):
 
 
 def _everything(rigs):
-    '''Every channel, dial, mode and key a match could change, and the joints.'''
+    '''
+    Every channel, attribute, mode and key a match could change, and the
+    joints.
+    '''
     values = {}
     for rig in rigs:
         for node in rig.controls() + [rig.cog]:
@@ -1403,7 +1406,7 @@ def test_stuck_switch():
 
 def test_driven_channels():
     '''
-    A control channel or dial that can't be set doesn't stop a match: it
+    A control channel or attribute that can't be set doesn't stop a match: it
     keeps its value, a warning names it, and the tail still switches and
     stays where the match left it.
     '''
@@ -1425,7 +1428,7 @@ def test_driven_channels():
          lambda r: r.indivfk_ctrls[3], 'rotateZ', lambda c, a: _drive_key(f'{c}.{a}')),
         ('float', 'fk', False, 'a connected rotate',
          lambda r: r.varfk_ctrls[1], 'rotate', _connect),
-        ('float', 'fk', True, 'a driven key on the stretch dial',
+        ('float', 'fk', True, 'a driven key on the stretch attribute',
          lambda r: r.basectrl, 'stretch', lambda c, a: _drive_key(f'{c}.{a}')),
     )
     warnings = []
@@ -1469,8 +1472,8 @@ def test_driven_channels():
 def test_fk_length(rig, seed=4):
     '''
     Float into Indiv FK from a stretched and a squashed pose. FK lengthens
-    only through its stretch dial, and the spline spreads a stretch evenly
-    over the bones, so once the matcher sets the dial the match is exact
+    only through its stretch attribute, and the spline spreads a stretch evenly
+    over the bones, so once the matcher sets the attribute the match is exact
     again, scale included.
     '''
     matcher = _matcher()
@@ -1486,18 +1489,18 @@ def test_fk_length(rig, seed=4):
         err = rt_fixture.compare_matrices(before, rt_fixture.bn_matrices(rig))
         dial = cmds.getAttr(f'{rig.basectrl}.stretch')
         checks.append((f'stretched x{stretch} lands exactly', _within(err), _fmt(err)))
-        checks.append((f'  by the stretch dial', abs(dial) > 0.1, f'{dial:+.3f}'))
+        checks.append((f'  by the stretch attribute', abs(dial) > 0.1, f'{dial:+.3f}'))
     rt_fixture.reset_pose(rig)
     return _report('FK LENGTH', checks)
 
 
 def test_shared_length(seed=5):
     '''
-    Two tails inheriting ALL TAILS take their FK length from one dial on
-    the cog. Unstretched, the dial already serves both: matching switches
+    Two tails inheriting ALL TAILS take their FK length from one attribute on
+    the cog. Unstretched, the attribute already serves both: matching switches
     nothing to Base. With one tail stretched, the other still wants the
-    length it has, so the dial is left alone and the stretched tail is
-    switched to Base and given its length on its own dial. Both hold their
+    length it has, so the attribute is left alone and the stretched tail is
+    switched to Base and given its length on its own attribute. Both hold their
     poses either way.
     '''
     matcher = _matcher()
@@ -1505,7 +1508,7 @@ def test_shared_length(seed=5):
                                     force=True)
     left, right = rigs['L_tail'], rigs['R_tail']
     plug = matcher._stretch_plug(left)
-    checks = [('both read the cog\'s dial', plug == matcher._stretch_plug(right)
+    checks = [('both read the cog\'s attribute', plug == matcher._stretch_plug(right)
                and plug.split('.')[0] == left.cog, str(plug))]
     # A mirrored Indiv FK control that turns its joint short makes any FK
     # match on that side miss, so the pair's wiring is checked first
@@ -1538,15 +1541,15 @@ def test_shared_length(seed=5):
             if label == 'one stretched':
                 checks += [
                     # R_tail, alone on it once L_tail leaves, may trim it
-                    (f'{label}: shared dial barely moved', abs(dial) < 0.05,
+                    (f'{label}: shared attribute barely moved', abs(dial) < 0.05,
                      f'{dial:+.2e}'),
                     (f'{label}: L_tail switched to Base', not left.inherits(), ''),
-                    (f'{label}:   and its own dial set', abs(own) > 0.1, f'{own:+.3f}'),
+                    (f'{label}:   and its own attribute set', abs(own) > 0.1, f'{own:+.3f}'),
                     (f'{label}: R_tail left on Cog', right.inherits(), ''),
                 ]
             else:
                 checks += [
-                    (f'{label}: shared dial barely moved', abs(dial) < 0.05, f'{dial:+.3f}'),
+                    (f'{label}: shared attribute barely moved', abs(dial) < 0.05, f'{dial:+.3f}'),
                     (f'{label}: both left on Cog',
                      left.inherits() and right.inherits(), ''),
                 ]
@@ -1562,8 +1565,8 @@ def test_shared_length(seed=5):
 def test_stuck_length(seed=5):
     '''
     A tail that needs its own FK length, with a driven key on its own
-    stretch dial: the match warns that it can't set the length, and still
-    switches the tail. The dial, its driver and Inherit stay as they were.
+    stretch attribute: the match warns that it can't set the length, and still
+    switches the tail. The attribute, its driver and Inherit stay as they were.
     '''
     matcher = _matcher()
     rigs = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True, on_cog=True,
@@ -1587,8 +1590,8 @@ def test_stuck_length(seed=5):
     return _report('STUCK LENGTH', [
         ('no error', said is None, str(said)),
         ('the tail switches', left.mode() == left.mode_index('fk'), ''),
-        ('a warning names the dial', own in ' '.join(warnings), str(warnings)),
-        ('the dial keeps its driver',
+        ('a warning names the attribute', own in ' '.join(warnings), str(warnings)),
+        ('the attribute keeps its driver',
          cmds.listConnections(own, s=True, d=False) == source, ''),
         ('the tail stays on Cog', left.inherits(), ''),
     ])
@@ -1643,7 +1646,7 @@ def test_switch_inherit():
             (f'{label}: the flag is keyed at 20 and held at 19',
              state[1][flag][0] == [1, 10, 19, 20], str(state[1][flag][0])),
             # The base control's proxy of the flag shows its keys too
-            (f'{label}: only the dial that changes gets keys',
+            (f'{label}: only the attribute that changes gets keys',
              [p for p in state[1] if p.startswith(left.basectrl)
               and not p.endswith('_override')] == [own], str(list(state[1]))),
         ]
@@ -1661,7 +1664,7 @@ def test_switch_inherit():
     cmds.setAttr(own, lock=True)
     keys = rt_fixture.key_state([left.cog])
     said = _refusal(matcher.switch_inherit, left, False)
-    checks.append(('a locked dial of its own is refused, with no keys set',
+    checks.append(('a locked attribute of its own is refused, with no keys set',
                    own in str(said) and rt_fixture.key_state([left.cog]) == keys, str(said)))
     cmds.setAttr(own, lock=False)
     matcher.switch_inherit(left, False, key=False)

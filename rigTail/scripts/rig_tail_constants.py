@@ -109,7 +109,7 @@ BUILD_IK = True
 # variable FK controls. Needs FK. If False, only the variable FK controls
 # are built.
 INDIV_FK = False
-# Build the Main Controller: dials on the cog that drive every tail
+# Build the Main Controller: attributes on the cog that drive every tail
 MAIN_CONTROLLER = True
 # Spaces every space switch offers besides its own (see rig_tail_space):
 # nodes outside the rig a tail may follow, such as the hip joint of the
@@ -139,8 +139,9 @@ KEEP_WEIGHTS = True
 # apply to every build of a tail that has controls, Force Rebuild included.
 # See rig_tail_keep.
 #
-# KEEP_KEYS: the pose, the keys, the dials, driven keys on the dials, Space
-#   and the mode of the tail. Off, the controls come back at rest.
+# KEEP_KEYS: the pose, the keys, the attributes, driven keys on the
+#   attributes, Space and the mode of the tail. Off, the controls come back
+#   at rest.
 # KEEP_CONSTRAINTS: constraints that you put on a control or its group. Off,
 #   they are deleted.
 # KEEP_SHAPES: the curves and colors of every control. The control sizes
@@ -387,7 +388,7 @@ TWIST_DIVIDER = ('twist_divider', '----------', 'TWIST')
 SCALE_DIVIDER = ('scale_divider', '----------', 'JNT SCALE')
 
 # Naming Template: Main Controller (see rig_tail_ctrlall).
-# The shared ALL TAILS dials and each tail's Inherit flag are on the cog
+# The shared ALL TAILS attributes and each tail's Inherit flag are on the cog
 # control, like each tail's IKFK switch; each control of a tail has a
 # proxy of its own flag.
 ALL_DIVIDER = ('all_divider', '----------', 'ALL TAILS')
@@ -396,12 +397,13 @@ ALL_DIVIDER = ('all_divider', '----------', 'ALL TAILS')
 # earlier builds made, so a rebuild relabels the existing dividers in place.
 OVERRIDE_DIVIDER = ('override_divider', '----------', 'INHERIT')
 OVERRIDE_ALL_DIVIDER = ('override_all_divider', '----------', 'INHERIT')
-# Each tail's Inherit flag on the cog: Cog (0) = the tail takes its dials from
-# the ALL TAILS section, Base (1, default) = from its own base control. Every
-# build puts its tails on Base (rig_tail_ctrlall.switch_to_base).
-# The labels can be renamed but not reordered, since the override conditions
-# test == 1. The long name stays '_override' so that older scenes keep their
-# flags. The flag never decides the mode: each tail's own switch does.
+# Each tail's Inherit flag on the cog: Cog (0) = the tail takes its attributes
+# from the ALL TAILS section, Base (1, default) = from its own base control.
+# Every build puts its tails on Base (rig_tail_ctrlall.switch_to_base).
+# The labels can be renamed but not reordered, since the override
+# conditions test == 1. The long name stays '_override' so that older
+# scenes keep their flags. The flag never decides the mode: each tail's own
+# switch does.
 OVERRIDE = '{rigname}_override'
 OVERRIDE_ENUM = 'Cog:Base'
 OVERRIDE_DEFAULT = 1

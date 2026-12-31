@@ -70,8 +70,8 @@ THINGS TO WATCH FOR
     to survive anything that works on the whole scene.
 
     Leave driven keys that the build didn't make alone, wherever they are:
-    on other rigging, on the cog's dials or on a dial of a tail's control.
-    part_sdk_curves picks out the ones the build made.
+    on other rigging, on the cog's attributes or on an attribute of a tail's
+    control. part_sdk_curves picks out the ones the build made.
 
     Disconnect a node before deleting it. Maya deletes nodes along a
     connection, so use rt_maya.remove_nodes and not cmds.delete.
@@ -357,8 +357,8 @@ def cleanup_rig(fk, ik):
     structure_changed = rt_cache.validate_cache_structure(fk, ik)
 
     # The build's own SDK animCurves in one delete. The rest of the scene's
-    # belong to someone else: a standing part, other rigging, or a dial that
-    # was given a driven key
+    # belong to someone else: a standing part, other rigging, or an attribute
+    # that was given a driven key
     logger.trace(f"Cleaning up SDK curves")
     with rt_maya.timed('cleanup.sdk_curves'):
         anim_curves = cmds.ls(type=['animCurveUU', 'animCurveUL', 'animCurveUA', 'animCurveTT'])
@@ -408,7 +408,7 @@ def cleanup_rig(fk, ik):
     with rt_maya.timed('cleanup.ctrlall'):
         rt_ctrlall.cleanup_ctrlall(fk, ik)
 
-    # A driven key on a dial or control that the teardown deleted has
+    # A driven key on an attribute or control that the teardown deleted has
     # nothing left to drive. A referenced curve can't be deleted
     dead = [c for c in rt_maya.existing(other_curves)
             if not cmds.listConnections(c, s=False, d=True, scn=True)
@@ -1613,10 +1613,10 @@ def part_sdk_curves(anim_curves, parts):
     '''
     The SDK animCurves the build made for these rig parts.
 
-    A curve belongs to the node it drives, which for the build's own is
-    always a group or a constraint of one part, whereas the driver is the
-    shared cog. The build never puts a driven key on a control, so one that
-    is there was set by hand on a dial. skipConversionNodes steps over the
+    A curve belongs to the node it drives, which for the build's own is always
+    a group or a constraint of one part, whereas the driver is the shared cog.
+    The build never puts a driven key on a control, so one that is there was
+    set by hand on an attribute. skipConversionNodes steps over the
     unitConversion that Maya inserts on angle-unit SDKs, so the real driven
     node is read, not 'unitConversion57'.
 

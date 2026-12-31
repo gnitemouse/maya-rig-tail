@@ -163,7 +163,7 @@ def set_joint_attributes(joints):
     The value is the joint's normalized Greville abscissa on the FK curve,
     not a distance: the parameter fraction that lands on that joint. The
     variable FK controls are placed with the same measure. The animator's
-    `position` dial is in tail-length units, and a remapValue converts it.
+    `position` attribute is in tail-length units, and a remapValue converts it.
     See rig_tail_fk.set_curveinfo_fk.
 
     Arguments

@@ -59,30 +59,30 @@ HOW THE CONTROLS ARE CHOSEN
 HOW THE CHANNELS ARE CHOSEN
 
     _channels returns every keyable channel of a control except visibility
-    and proxies. A proxy shows a dial of the cog or the base control, and
-    writing to it would change that dial. Locked channels, and channels
+    and proxies. A proxy shows an attribute of the cog or the base control, and
+    writing to it would change that attribute. Locked channels, and channels
     driven by anything but keys, are left alone and listed in a warning
     (rt_meta.blocked_by).
 
-    Tails on Inherit: Cog all use the ALL TAILS dials. A write to one tail
+    Tails on Inherit: Cog all use the ALL TAILS attributes. A write to one tail
     must not change the others:
 
         reset, mirror,  _free_dials switches a tail to Base first if the
-        the pastes      write would change a dial it inherits. The ALL TAILS
-                        values are copied to its own dials, so nothing else
-                        moves. If the tail's Inherit flag has keys, it is
-                        switched with a key at the current frame
-                        (rt_matchpose.switch_inherit). A tail that can't be
-                        switched keeps its dials, with a warning. So does a
-                        dial that is driven on the cog, since the copy would
-                        be driven too.
-        mirror,         read an inheriting tail's dials from ALL TAILS.
+        the pastes      write would change an attribute it inherits. The
+                        ALL TAILS values are copied to its own attributes,
+                        so nothing else moves. If the tail's Inherit flag
+                        has keys, it is switched with a key at the current
+                        frame (rt_matchpose.switch_inherit). A tail that
+                        can't be switched keeps its attributes, with a
+                        warning. So does an attribute that is driven on the
+                        cog, since the copy would be driven too.
+        mirror,         read an inheriting tail's attributes from ALL TAILS.
         the copies
-        key,            leave inherited dials out. They are the cog's.
+        key,            leave inherited attributes out. They are the cog's.
         delete_keys
 
     Once the Inherit flag has keys, a tail can be on Cog at one frame and on
-    Base at another. delete_keys then takes the keys of its own dials too,
+    Base at another. delete_keys then takes the keys of its own attributes too,
     and copy_keys with inherit=True copies those instead of ALL TAILS',
     since the flag that says when they show goes along. A paste that brings
     keys for the flag doesn't switch the tail first.
@@ -101,7 +101,7 @@ HOW A MIRROR WORKS
            translate   times s
            rotate      times s x det
            scale       unchanged
-           dials       unchanged
+           attributes       unchanged
 
        Each rotate channel mirrors on its own. That works in any rotate
        order, and a key at 370 degrees stays at 370.
@@ -164,9 +164,9 @@ THINGS TO WATCH FOR
     a warning. Any other pair that isn't symmetrical refuses the mirror,
     whatever else on the tails is locked (_follows_stuck).
 
-    Dials are copied as they are because the build gives them their sign,
+    Attributes are copied as they are because the build gives them their sign,
     under the behaviors 'mirror' and 'symmetric'. Under 'parallel' the same
-    value moves both sides the same way, so a copied dial isn't a mirror.
+    value moves both sides the same way, so a copied attribute isn't a mirror.
 
     Setting a key at a given time doesn't update the channel until the time
     changes, so _follow_curve sets the channel after its keys have changed.
@@ -327,7 +327,7 @@ def select(target=None, mode='all', add=False):
 def reset(target=None, mode=None, key=None):
     '''
     Put every channel of the controls in a target back to its default:
-    transforms to identity, dials to the value they were made with.
+    transforms to identity, attributes to the value they were made with.
 
     Arguments
         target: as controls(); None for the selected controls
@@ -917,9 +917,9 @@ def _along(rig):
 
 def _own_channels(target, mode, switch, inherit, always=False):
     '''
-    The channels of the controls in a target, without the dials a tail takes
-    from the cog: nothing reads the tail's own. With switch and inherit, also
-    those flags of each tail. always is as in _inheriting.
+    The channels of the controls in a target, without the attributes a tail
+    takes from the cog: nothing reads the tail's own. With switch and inherit,
+    also those flags of each tail. always is as in _inheriting.
     '''
     channels = [plug for ctrl in controls(target, mode) for plug in _channels(ctrl)]
     unread = _inheriting(channels, always)
@@ -1051,14 +1051,14 @@ def _follow_curve(plug):
         cmds.setAttr(plug, value[0])
 
 
-# INHERITED DIALS ======================================================
+# INHERITED ATTRIBUTES =================================================
 
 def _inheriting(plugs, always=False):
     '''
     {plug: (RigPart, shared plug)} for those of plugs that are base control
-    dials their tail takes from the cog's ALL TAILS right now. With always,
-    a tail whose Inherit flag has keys is left out, since it may be on Base
-    at another frame.
+    attributes their tail takes from the cog's ALL TAILS right now. With
+    always, a tail whose Inherit flag has keys is left out, since it may be on
+    Base at another frame.
     '''
     plugs = set(plugs)
     out, seen = {}, set()
@@ -1079,7 +1079,10 @@ def _inheriting(plugs, always=False):
 
 
 def _read_inherited(values):
-    '''Replace, in {control: {attr: value}}, the inherited dials by the values they show.'''
+    '''
+    Replace, in {control: {attr: value}}, the inherited attributes by the
+    values they show.
+    '''
     plugs = [f'{ctrl}.{attr}' for ctrl, attrs in values.items() for attr in attrs]
     for own, (_rig, shared) in _inheriting(plugs).items():
         ctrl, attr = own.split('.', 1)
@@ -1089,20 +1092,20 @@ def _read_inherited(values):
 def _free_dials(plan, skipped, changes=None, key=None):
     '''
     Ready a {plug: value} write for the tails that inherit some of its
-    dials. Each tail whose inherited dials it would change is switched to
-    Base. These inherited dials are taken out of plan:
+    attributes. Each tail whose inherited attributes it would change is
+    switched to Base. These inherited attributes are taken out of plan:
     - one that anything but keys drives on the cog, which goes to skipped
     - every one of a tail left on Cog, because the write changes none of
-      its dials or its Inherit flag can't be switched
+      its attributes or its Inherit flag can't be switched
 
     A tail that gets keys on its Inherit flag from the same plan isn't
-    switched, and keeps all of its dials in plan.
+    switched, and keeps all of its attributes in plan.
 
     Arguments
         plan (dict): {plug: value}, edited in place
         skipped (list): Gets the plugs left out because they are driven
         changes (callable): Given an ALL TAILS plug and the value in plan,
-            whether writing it changes the dial; None compares the two
+            whether writing it changes the attribute; None compares the two
         key (bool or None): as rt_matchpose.switch_inherit()
 
     Return

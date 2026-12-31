@@ -762,7 +762,7 @@ def test_rebuild_keeps(force=False):
 def test_matchpose_in_space(force=False, seed=3):
     '''
     With the SplineIK top or the last IK control in World and the cog
-    moved, matching to Float and back stays exact, with the stretch dial
+    moved, matching to Float and back stays exact, with the stretch attribute
     turned as well, and leaves the control planted.
     '''
     import rig_tail_matchpose as rt_matchpose

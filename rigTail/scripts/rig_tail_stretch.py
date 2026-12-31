@@ -6,13 +6,13 @@ Makes a tail longer or shorter, and thinner or thicker to match.
 
 This header is a guide to the module. It explains the one number everything
 comes from, follows it to the joints in FK and in IK, and ends with how to
-change it and what to watch for. For the dials, see Stretch and squash in
+change it and what to watch for. For the attributes, see Stretch and squash in
 rig_tail_documentation.md.
 
 USING IT
 
-    A build calls this module twice, because the dials don't exist yet when
-    the nodes are made:
+    A build calls this module twice, because the attributes don't exist yet
+    when the nodes are made:
 
         rt_stretch.build_stretch(rigname, curve, joints, typ)   # build
         rt_stretch.connect_stretch_to_joints(rigname, basectrl,
@@ -28,7 +28,7 @@ THE STRETCH RATIO
         Length      each joint's distance to the one above, times the ratio
         Thickness   scaleY and scaleZ of the BN joints, times ratio^-0.5
 
-    The preserveVolume dial fades the change in thickness in and out,
+    The preserveVolume attribute fades the change in thickness in and out,
     squash adds to it, and jntScaleYZ sets it for each joint. Thickness uses
     the ratio of the mode the tail is in (connect_squash_to_active_mode).
 
@@ -39,8 +39,8 @@ HOW IK STRETCHES
        the first build, so rebuilding a posed rig doesn't change it.
     2. The controls shape the curve. Pulling them apart makes it longer, and
        the joints follow.
-    3. The stretch dial moves the controls apart in the same way
-       (connect_stretch_to_ik_controls). If the dial changed the ratio
+    3. The stretch attribute moves the controls apart in the same way
+       (connect_stretch_to_ik_controls). If the attribute changed the ratio
        directly, the tail would get longer than its curve and pass its own
        controls.
 
@@ -57,11 +57,11 @@ HOW IK STRETCHES
 
 HOW FK STRETCHES
 
-    1. The ratio comes from the stretch dial alone. The FK curve follows the
-       FK joints, so its length can't drive them.
+    1. The ratio comes from the stretch attribute alone. The FK curve follows
+       the FK joints, so its length can't drive them.
     2. FK joints are under groups that already hold the rest offset. The
        module adds (ratio - 1) times that offset, which is nothing while the
-       dial is at 0.
+       attribute is at 0.
 
 GLOBAL SCALE
 
@@ -73,8 +73,8 @@ GLOBAL SCALE
 
 ADDING TO IT
 
-    A new dial: add it in add_stretch_attributes_to_basectrl, connect it in
-    connect_stretch_to_joints, and add it to
+    A new attribute: add it in add_stretch_attributes_to_basectrl, connect it
+    in connect_stretch_to_joints, and add it to
     rig_tail_ctrlall.routed_attr_specs so that ALL TAILS can drive it.
 
     A new control set: give its groups to connect_stretch_to_ik_controls,
@@ -83,7 +83,7 @@ ADDING TO IT
 THINGS TO WATCH FOR
 
     The IK controls come before the curve. A network that moves a control
-    may read the dials and stored rest values. If it reads the curve, its
+    may read the attributes and stored rest values. If it reads the curve, its
     length or the joints, it makes a cycle.
 
     The ratio is limited to a range (create_stretch). Global scale isn't
@@ -100,24 +100,24 @@ Functions:
     Build:
         build_stretch: make every node of the network
         set_curveinfo_stretch: measure the curve and store its rest length
-        remap_stretch_attr: scale the stretch and squash dials
+        remap_stretch_attr: scale the stretch and squash attributes
         create_stretch: the ratio
-        create_squash: the thickness from the ratio and the dials
+        create_squash: the thickness from the ratio and the attributes
         create_world_scale: thickness times global scale
         create_joint_mult: the multiply nodes of each joint
         build_advanced_twist: the twist setup of the spline IK handle
     Connect:
-        connect_stretch_to_joints: connect the dials and the joints
-        add_stretch_attributes_to_basectrl: the stretch and squash dials
-        add_jntscale_attributes_to_basectrl: the jntScaleYZ dials
-        connect_preserve_volume: connect the preserveVolume dial
+        connect_stretch_to_joints: connect the attributes and the joints
+        add_stretch_attributes_to_basectrl: the stretch and squash attributes
+        add_jntscale_attributes_to_basectrl: the jntScaleYZ attributes
+        connect_preserve_volume: connect the preserveVolume attribute
         connect_world_scale: connect the global scale
         connect_squash_to_active_mode: use the ratio of the active mode
         connect_joint_squash: thickness onto the BN joints
         connect_ik_stretch_to_joints: length onto the IK joints
         connect_fk_stretch_to_joints: length onto the FK groups
     Spreading the IK controls:
-        connect_stretch_to_ik_controls: spread every IK set by the dial
+        connect_stretch_to_ik_controls: spread every IK set by the attribute
         spread_factor_node: the factor they share
         spread_nested: spread groups that are under each other
         spread_flat: spread groups that are under the base control
@@ -146,7 +146,7 @@ import rig_tail_mirror as rt_mirror
 logger = logger_setup(__name__)
 
 # Rest segment vector stored on each IK control group, so a rebuild reads
-# the built rest rather than whatever the dial is spreading now
+# the built rest rather than whatever the attribute is spreading now
 REST_SEGMENT_ATTR = 'stretch_rest_segment'
 
 
@@ -156,7 +156,7 @@ def build_stretch(rigname, curve, joints, typ):
     '''
     Create the stretch and squash node network, without attributes.
 
-    It runs before the base control has its dials, so the remap inputs are
+    It runs before the base control has its attributes, so the remap inputs are
     left unconnected here; rig_tail_connect creates the attributes and
     calls connect_stretch_to_joints to connect them.
 
@@ -194,8 +194,8 @@ def build_stretch(rigname, curve, joints, typ):
 
 def connect_stretch_to_joints(rigname, basectrl, fk, ik):
     '''
-    Connect the base control's dials and the network's outputs to the
-    joints, and the stretch dial to the IK control rows, which is how IK
+    Connect the base control's attributes and the network's outputs to the
+    joints, and the stretch attribute to the IK control rows, which is how IK
     stretches at all.
 
     Called from rig_tail_connect.connect_stretch() once the attributes
@@ -203,7 +203,7 @@ def connect_stretch_to_joints(rigname, basectrl, fk, ik):
 
     Arguments
         rigname (str): Name of rig component
-        basectrl (str): Base control with the squash and stretch dials
+        basectrl (str): Base control with the squash and stretch attributes
         fk (bool): Connect FK stretch
         ik (bool): Connect IK stretch
     '''
@@ -229,8 +229,8 @@ def connect_stretch_to_joints(rigname, basectrl, fk, ik):
         # also have to follow the rig's global scale
         length = stretch_length(rigname, rt_constants.TYPE_IK)
         connect_ik_stretch_to_joints(rigname, rt_constants.JOINTS_IK[rigname], length, rt_constants.TYPE_IK)
-        # IK reads its ratio from the curve, so the dial moves the joints by
-        # moving the controls that shape it, not by a term of its own
+        # IK reads its ratio from the curve, so the attribute moves the joints
+        # by moving the controls that shape it, not by a term of its own
         stretch_remap = f'{rigname}_stretch_remap_multiplyDivide'
         connect_stretch_to_ik_controls(rigname, stretch_remap, rt_constants.TYPE_IK)
     if fk:
@@ -240,7 +240,7 @@ def connect_stretch_to_joints(rigname, basectrl, fk, ik):
         connect_fk_stretch_to_joints(rigname, rt_constants.JOINTS_FK[rigname], stretch_delta, rt_constants.TYPE_FK)
 
 def add_stretch_attributes_to_basectrl(rigname, basectrl):
-    '''Add the stretch and squash dials to a base control.'''
+    '''Add the stretch and squash attributes to a base control.'''
     if not rt_constants.EFFECTS['stretchy']:
         return
     rt_maya.add_attribute_enum(basectrl, rt_constants.STRETCH_DIVIDER[0], rt_constants.STRETCH_DIVIDER[1], rt_constants.STRETCH_DIVIDER[2])
@@ -251,7 +251,7 @@ def add_stretch_attributes_to_basectrl(rigname, basectrl):
 
 def add_jntscale_attributes_to_basectrl(rigname, basectrl):
     '''
-    Add a scale dial for each joint under the JNT SCALE divider.
+    Add a scale attribute for each joint under the JNT SCALE divider.
 
     Kept apart from add_stretch_attributes_to_basectrl so the channel box
     order is STRETCH, TWIST, ANIMATION, then the long JNT SCALE list.
@@ -388,7 +388,7 @@ def sdk_rest_offset(sdk_grp):
 def remap_stretch_attr(rigname):
     '''
     Create the stretch and squash remap nodes, left for the connect phase
-    to connect to the base control's dials.
+    to connect to the base control's attributes.
 
     Arguments
         rigname (str): Name of rig component
@@ -419,8 +419,9 @@ def create_stretch(rigname, joints, curvelen, stretch_remap, typ):
     Create the network that works out the stretch ratio.
 
     IK: the curve length over its rest length, clamped to 0.1 to 2. The
-        dial changes IK through the controls (connect_stretch_to_ik_controls)
-    FK: 1 plus the scaled stretch dial, clamped to 0.1 to 2
+        attribute changes IK through the controls
+        (connect_stretch_to_ik_controls)
+    FK: 1 plus the scaled stretch attribute, clamped to 0.1 to 2
 
     Arguments
         rigname (str): Name of rig component
@@ -470,7 +471,7 @@ def create_stretch(rigname, joints, curvelen, stretch_remap, typ):
         rt_maya.ensure_connect(global_scale_plug(rigname), f'{rest_world}.input2')
         rt_maya.ensure_connect(f'{rest_world}.output', f'{stretch_reactive}.input2X')
 
-        # The curve's ratio is the whole IK ratio. The dial spreads the
+        # The curve's ratio is the whole IK ratio. The attribute spreads the
         # controls instead (connect_stretch_to_ik_controls).
 
         # (clamp) stretch_ratio
@@ -488,9 +489,9 @@ def create_stretch(rigname, joints, curvelen, stretch_remap, typ):
         # that curve is skinned to the FK joints, so a length driving the
         # stretch would be measuring what the stretch moved.
 
-        # The remap scales the -10..10 dial to -0.5..0.5, and 1 plus that is
-        # the same factor IK spreads its controls by (spread_factor_node),
-        # so one dial value means one amount of stretch in either mode.
+        # The remap scales the -10..10 attribute to -0.5..0.5, and 1 plus that
+        # is the same factor IK spreads its controls by (spread_factor_node),
+        # so one attribute value means one amount of stretch in either mode.
         stretch_pma = f'{typ}_{rigname}_stretch_user_plusMinusAverage'
         if not cmds.objExists(stretch_pma):
             rt_maya.create_node('plusMinusAverage', stretch_pma)
@@ -531,7 +532,7 @@ def create_stretch(rigname, joints, curvelen, stretch_remap, typ):
 def create_squash(rigname, curvelen, squash_remap, stretch_ratio, typ):
     '''
     Create the squash node network: ratio^-0.5 blended by preserveVolume
-    and trimmed by the squash dial.
+    and trimmed by the squash attribute.
 
     Arguments
         rigname (str): Name of rig component
@@ -628,7 +629,7 @@ def create_joint_mult(rigname, joints, typ):
         translateX by the ratio; FK multiplies its whole offset vector by
         (ratio - 1), because its rest already sits in an SDK group's
         offsetParentMatrix (see sdk_rest_offset).
-    For squash: multiply the base squash by the joint's own scale dial
+    For squash: multiply the base squash by the joint's own scale attribute
 
     Arguments
         rigname (str): Name of rig component
@@ -701,7 +702,7 @@ def connect_preserve_volume(rigname, basectrl, squash_blend):
     '''
     Connect preserveVolume attribute to the squash blend.
 
-    preserveVolume is a thickness dial only. In the IK length path,
+    preserveVolume is a thickness attribute only. In the IK length path,
     'preserveVolume = 0' would hold the ratio at 1.0, and the joints
     couldn't follow their own curve.
 
@@ -849,15 +850,15 @@ SPLINE_FLAT_ROLES = ('mid_rot',)
 
 def connect_stretch_to_ik_controls(rigname, stretch_remap, typ=rt_constants.TYPE_IK):
     '''
-    Spread all three IK control sets along the tail from the stretch dial.
+    Spread all three IK control sets along the tail from the stretch attribute.
 
-    The IK ratio only follows the curve, so the dial has to lengthen the
+    The IK ratio only follows the curve, so the attribute has to lengthen the
     curve, by moving the controls. SplineIK, IK and Float share one spline,
     and so they share one ratio and one spread factor. Only the rule
     differs, see spread_nested and spread_flat.
 
     All three spread at once, whichever mode is active. Only the active
-    set drives the clusters (setup_switch_ik), and a switch with the dial
+    set drives the clusters (setup_switch_ik), and a switch with the attribute
     set doesn't move the tail.
 
     Every set spreads about its own first control. SplineIK needs both
@@ -865,14 +866,14 @@ def connect_stretch_to_ik_controls(rigname, stretch_remap, typ=rt_constants.TYPE
     another spline control.
 
     Nothing here reads the curve, its length or the joints, which would make
-    a cycle. The factor is the dial and a rest vector stored at build.
+    a cycle. The factor is the attribute and a rest vector stored at build.
 
     Arguments
         rigname (str): Name of rig component
-        stretch_remap (str): Stretch dial scaled to -0.5..0.5
+        stretch_remap (str): Stretch attribute scaled to -0.5..0.5
         typ (str): Rig type identifier (TYPE_IK)
     '''
-    logger.trace(f'{rigname}: Spread the IK control sets from the stretch dial')
+    logger.trace(f'{rigname}: Spread the IK control sets from the stretch attribute')
     factor = spread_factor_node(rigname, stretch_remap, typ)
 
     built = set()
@@ -904,14 +905,14 @@ def connect_stretch_to_ik_controls(rigname, stretch_remap, typ=rt_constants.TYPE
 
 def spread_factor_node(rigname, stretch_remap, typ=rt_constants.TYPE_IK):
     '''
-    The one number every control set scales its rest offset by: 1 + dial.
+    The one number every control set scales its rest offset by: 1 + attribute.
 
     Shared across the three sets. If one spread by a different amount, a
     mode switch would move the tail.
 
     Arguments
         rigname (str): Name of rig component
-        stretch_remap (str): Stretch dial scaled to -0.5..0.5
+        stretch_remap (str): Stretch attribute scaled to -0.5..0.5
         typ (str): Rig type identifier (TYPE_IK)
 
     Return
@@ -1088,7 +1089,7 @@ def spread_rest(ctrlgrp):
     A control group's rest translate, stored on the group itself.
 
     Once the spread network drives the group, its translate reads the
-    current spread, so a rebuild that read it again would add the dial to
+    current spread, so a rebuild that read it again would add the attribute to
     the rest, more each time. It is stored once, on the first build, as
     set_curveinfo_stretch does for initial_length.
 
@@ -1124,7 +1125,7 @@ def connect_fk_stretch_to_joints(rigname, joints, stretch_delta, typ):
     stretched rig can't take the pose for rest.
 
     Joint 0 is skipped, as in IK, which also leaves its translate to the
-    'offset' dial driving the same channel one layer up (see
+    'offset' attribute driving the same channel one layer up (see
     rig_tail_fk.connect_twist_roll).
 
     Arguments

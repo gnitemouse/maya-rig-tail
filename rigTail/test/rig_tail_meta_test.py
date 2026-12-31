@@ -23,7 +23,7 @@ Functions:
     test_remove_rig: Remove Rig deletes the manifest
     test_dashboard_routing: each tail's own switch, and its Inherit flag
     test_stuck_switch: a mode switch that can't be set is refused
-    test_stuck_dials: so is Base, when a dial of the tail's own can't be set
+    test_stuck_dials: so is Base, when a tail's own attribute can't be set
     test_driven_dials: on Base a tail keeps following what drives ALL TAILS
     test_driven_dials_referenced: the same for a referenced rig
     test_referenced_namespaces: two references of one rig
@@ -168,11 +168,11 @@ def test_remove_rig(force=False):
 def test_dashboard_routing(force=False):
     '''
     With the Main Controller on, each tail's own switch decides its mode
-    whatever its Inherit flag reads, so switching one never switches
-    another. The flag routes the dials: set_inherit to Base copies the ALL
-    TAILS values and keys onto the tail's own dials, so nothing moves; back
-    to Cog the tail takes the shared values again. The L/R pair also
-    records each other as mirror partners.
+    whatever its Inherit flag reads, so switching one never switches another.
+    The flag routes the attributes: set_inherit to Base copies the ALL TAILS
+    values and keys onto the tail's own attributes, so nothing moves; back to
+    Cog the tail takes the shared values again. The L/R pair also records each
+    other as mirror partners.
     '''
     c = _Checks('DASHBOARD ROUTING')
     with rt_fixture.isolated_constants():
@@ -197,7 +197,7 @@ def test_dashboard_routing(force=False):
 
         dials = left.inherited_dials()
         stretch = f'{left.basectrl}.stretch'
-        c.check('inherited dials pair the base control with ALL TAILS',
+        c.check('inherited attributes pair the base control with ALL TAILS',
                 dials.get(stretch) == 'cog_ctrl.all_stretch', str(dials.get(stretch)))
         c.check('the mode is not among them',
                 not any(p.startswith('cog_ctrl.') for p in dials), str(list(dials)))
@@ -252,7 +252,7 @@ def _drive_angle(plug):
     cmds.connectAttr(f'{loc}.drv', f'{loc}.rotateX')
 
 
-# {what drives an ALL TAILS dial: how to set it up}
+# {what drives an ALL TAILS attribute: how to set it up}
 DRIVEN = {
     'a driven key': rt_matchpose_test._drive_key,
     'two driven keys': _drive_two,
@@ -305,9 +305,9 @@ def test_stuck_switch(force=False):
 
 def test_stuck_dials(force=False):
     '''
-    To Base, a dial of the tail's own that is locked, or driven by anything
-    but keys, is refused by name before any dial or the flag changes. Keys
-    on it are replaced.
+    To Base, an attribute of the tail's own that is locked, or driven by
+    anything but keys, is refused by name before any attribute or the flag
+    changes. Keys on it are replaced.
     '''
     c = _Checks('STUCK DIALS')
     with rt_fixture.isolated_constants():
@@ -326,11 +326,11 @@ def test_stuck_dials(force=False):
             source, step = _source(own), cmds.undoInfo(q=True, undoName=True)
             driver = cmds.listConnections(own, s=True, d=False, scn=True)
             said = rt_matchpose_test._refusal(left.set_inherit, False)
-            c.check(f'{name}: refused, naming the dial', own in str(said), str(said))
+            c.check(f'{name}: refused, naming the attribute', own in str(said), str(said))
             if driver:
                 c.check(f'{name}: and what drives it', driver[0] in str(said), str(said))
             c.check(f'{name}: no undo step', cmds.undoInfo(q=True, undoName=True) == step)
-            c.check(f'{name}: still on Cog, every dial as it was', left.inherits()
+            c.check(f'{name}: still on Cog, every attribute as it was', left.inherits()
                     and values == [cmds.getAttr(p) for p in dials]
                     and _source(own) == source)
         left = rt_fixture.build_fixture(('L_tail', 'R_tail'), main_controller=True, on_cog=True,
@@ -338,7 +338,7 @@ def test_stuck_dials(force=False):
         own = f'{left.basectrl}.twist'
         cmds.setKeyframe(own, v=5)
         cmds.setAttr(left.inherited_dials()[own], 9)
-        c.check('a keyed dial is taken over',
+        c.check('a keyed attribute is taken over',
                 left.set_inherit(False) and cmds.getAttr(own) == 9)
     return c.result()
 
@@ -350,14 +350,14 @@ def _follows(c, name, left, own, shared):
         _drive_all(value)
         pairs.append((cmds.getAttr(shared), cmds.getAttr(own)))
     pairs += [(cmds.getAttr(shared, time=t), cmds.getAttr(own, time=t)) for t in (1, 5, 10)]
-    c.check(f'{name}: the ALL TAILS dial moves', len({s for s, _ in pairs}) > 1, str(pairs))
+    c.check(f'{name}: the ALL TAILS attribute moves', len({s for s, _ in pairs}) > 1, str(pairs))
     c.check(f'{name}: and the tail follows', all(abs(s - o) < 1e-6 for s, o in pairs),
             str(pairs))
 
 
 def test_driven_dials(force=False):
     '''
-    An ALL TAILS dial driven by something other than keys: a tail switched
+    An ALL TAILS attribute driven by something other than keys: a tail switched
     to Base keeps following the same driver and doesn't move, and can go to
     Cog and back. The copy of a driven key can be edited on its own, and is
     then refused instead of overwritten.

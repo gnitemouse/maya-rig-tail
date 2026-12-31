@@ -2,20 +2,21 @@
 # rig_tail_connect.py
 author: Daisy Jane @gnitemouse
 
-Connects the pieces of a build into a working rig: the hierarchy, the dials,
-the mode switch, and the geometry.
+Connects the pieces of a build into a working rig: the hierarchy, the
+attributes, the mode switch, and the geometry.
 
 This header is a guide to the module. It follows the connect phase step by
-step, explains where the dials are and how a mode is switched, and ends with
-how to add to it and what to watch for. For what the modes do, see Modes in
-rig_tail_documentation.md.
+step, explains where the attributes are and how a mode is switched, and ends
+with how to add to it and what to watch for. For what the modes do, see Modes
+in rig_tail_documentation.md.
 
 USING IT
 
     A build uses this module in two phases:
 
         rig_tail_cleanup.setup_rig    calls connect_root, connect_cog and
-                                      connect_basectrl, which make the dials
+                                      connect_basectrl, which make the
+                                      attributes
         rig_tail                      calls connect_rig_tail at the end
 
 HOW THE CONNECT PHASE RUNS
@@ -28,19 +29,19 @@ HOW THE CONNECT PHASE RUNS
        their final places by now.
     3. rig_tail_matrix drives the BN joints.
     4. rig_tail_anim builds the effects, and connect_stretch connects the
-       stretch dials.
+       stretch attributes.
     5. The geometry is bound to the BN joints.
     6. match_fk_to_ik_rest moves the FK joints onto the IK joints, so that
        a switch at rest doesn't move the tail.
     7. rig_tail_meta records the finished rig in its manifest.
 
-WHERE THE DIALS ARE
+WHERE THE ATTRIBUTES ARE
 
     root control   visibility and display (rootctrl_attr_specs)
     cog control    the IKFK switch of each tail, and with Main Controller
-                   the ALL TAILS dials and Inherit flags
-    base control   stretch, twist and effect dials of its tail
-    others         proxies of the dials of their tail
+                   the ALL TAILS attributes and Inherit flags
+    base control   stretch, twist and effect attributes of its tail
+    others         proxies of the attributes of their tail
 
 HOW A MODE IS SWITCHED
 
@@ -54,7 +55,7 @@ HOW A MODE IS SWITCHED
 
 ADDING TO IT
 
-    A new dial on the base control: create it in connect_basectrl, at its
+    A new attribute on the base control: create it in connect_basectrl, at its
     place in the channel box. Add it to rig_tail_ctrlall.routed_attr_specs,
     so that ALL TAILS can drive it, and to the proxies in
     add_proxy_attributes_to_controls. Read it with
@@ -65,8 +66,8 @@ ADDING TO IT
 
 THINGS TO WATCH FOR
 
-    Never read a dial from the base control or the switch from the cog. The
-    Main Controller can override both. rig_tail_ctrlall.resolved_plug and
+    Never read an attribute from the base control or the switch from the cog.
+    The Main Controller can override both. rig_tail_ctrlall.resolved_plug and
     ikfk_driver return the plug to read.
 
     Maya can only add an attribute at the end of the channel box. Add the
@@ -88,20 +89,20 @@ Functions:
     Hierarchy:
         connect_root: parent the root and add its attributes
         connect_cog: parent the cog and add the switches
-        connect_basectrl: parent a base control and add its dials
+        connect_basectrl: parent a base control and add its attributes
         connect_fk: connect the FK side of a part
         connect_ik: connect the IK side of a part
         connect_spline_fk: parent the FK curve
         connect_spline_ik: parent the spline handle, curves and controls
         connect_effects: connect the stretch, if it is on
-        connect_stretch: connect the stretch and squash dials
+        connect_stretch: connect the stretch and squash attributes
     Attributes:
         rootctrl_attr_specs: the root control's attributes, in order
         add_ikfk_attributes_to_basectrl: a proxy of the switch
-        add_twist_attributes_to_basectrl: the twist, roll and offset dials
+        add_twist_attributes_to_basectrl: the twist, roll and offset attributes
         add_attributes_ikfk_switch: the switches on the cog
         add_switch_proxies_to_control: the Inherit and switch proxies
-        add_proxy_attributes_to_controls: the dial proxies
+        add_proxy_attributes_to_controls: the attribute proxies
         connect_twist_roll_ik: twist, roll and offset on the spline handle
     Switching:
         constrain_spline_controls: constrain each cluster to every mode
@@ -403,7 +404,7 @@ def connect_root(fk, ik):
 
 def connect_cog(fk, ik):
     '''Parent the cog under the root, with the switches and the ALL TAILS
-    dials.'''
+    attributes.'''
     root_ctrl = rt_naming.fstr('', rt_constants.ROOT_CTRL)
     cog_ctrl = rt_naming.fstr('', rt_constants.COG_CTRL)
     logger.debug(f'Connect cog \'{cog_ctrl}\'')
@@ -414,12 +415,12 @@ def connect_cog(fk, ik):
     if ik:
         add_attributes_ikfk_switch(cog_ctrl, fk, ik)
 
-    # Main Controller: the ALL TAILS dials and each tail's Inherit flag
+    # Main Controller: the ALL TAILS attributes and each tail's Inherit flag
     if rt_ctrlall.active():
         rt_ctrlall.add_dashboard_to_cog(cog_ctrl, fk, ik)
 
 def connect_basectrl(rigname, fk, ik):
-    '''Parent one base control under the cog and add its dials.'''
+    '''Parent one base control under the cog and add its attributes.'''
     cog_ctrl = rt_naming.fstr('', rt_constants.COG_CTRL)
     basectrl_grp = rt_naming.fstr(rigname, rt_constants.BASECTRL_GRP)
     basectrl = rt_naming.fstr(rigname, rt_constants.BASECTRL)
@@ -442,7 +443,7 @@ def connect_basectrl(rigname, fk, ik):
     rt_anim.add_anim_attributes_to_basectrl(rigname, basectrl)
     rt_stretch.add_jntscale_attributes_to_basectrl(rigname, basectrl)
 
-    # Route every Main Controller dial through its override condition: the
+    # Route every Main Controller attribute through its override condition: the
     # base control's own value or the cog's ALL TAILS value. Runs here, in
     # the setup phase, so the connect phase (stretch remaps, spline handle,
     # FX expressions) can read the resolved plugs.
@@ -501,7 +502,7 @@ def connect_fk(rigname, fk, ik):
     # Twist, roll and offset for FK. Runs after the INDIV_FK block above so
     # it routes that block's SDK_JNT connection through its add node rather
     # than being replaced by it. It reads rt_ctrlall.resolved_plug, so the
-    # cog's ALL TAILS dials drive FK mode the same way they drive IK.
+    # cog's ALL TAILS attributes drive FK mode the same way they drive IK.
     rt_fk.connect_twist_roll(rigname, rt_constants.JOINTS_FK[rigname])
 
     if ik:
@@ -513,7 +514,7 @@ def connect_fk(rigname, fk, ik):
         rt_maya.parent_to(fkjnt_grp, skeleton_grp)
 
     # Stretch is built for whichever chains are built, so an FK-only rig
-    # needs its Stretch, Squash and Preserve Volume dials on the controls
+    # needs its Stretch, Squash and Preserve Volume attributes on the controls
     # the animator uses. The IKFK part of the proxy set is left out by
     # itself when there is no switch to point to.
     for i in range(rt_constants.NUM_CTRL_FK):
@@ -559,7 +560,7 @@ def connect_ik(rigname, fk, ik):
         add_proxy_attributes_to_controls(rigname, ik_controls['float'][i], rt_constants.TYPE_IK)
     for spline_ctrl in ik_controls['spline']:
         add_proxy_attributes_to_controls(rigname, spline_ctrl, rt_constants.TYPE_IK)
-    # The up-vector pair takes the mode and the flag but not the dials
+    # The up-vector pair takes the mode and the flag but not the attributes
     for tag in ('base', 'end'):
         upvec = rt_naming.fstr(rigname, rt_constants.UPV_CTRL, TAG=tag)
         if cmds.objExists(upvec):
@@ -601,18 +602,18 @@ def connect_spline_ik(rigname):
 def connect_twist_roll_ik(rigname, spline_handle):
     '''
     Drive the spline handle's own twist, roll and offset from the base
-    control's dials, with the L/R mirror sign.
+    control's attributes, with the L/R mirror sign.
 
-    The FK equivalent is rig_tail_fk.connect_twist_roll, and the two must
-    use the same signs: the BN chain blends between the two drivers
-    (rig_tail_matrix), so a dial that mirrors in one mode and not the other
-    would make the tail jump on an IK/FK switch.
+    The FK equivalent is rig_tail_fk.connect_twist_roll, and the two must use
+    the same signs: the BN chain blends between the two drivers
+    (rig_tail_matrix), so an attribute that mirrors in one mode and not the
+    other would make the tail jump on an IK/FK switch.
 
     twist and roll turn the chain about its own axis and take the rotation
     sign; offset moves the joints along the curve, which is a slide, so it
     takes the translation sign (see rig_tail_mirror).
 
-    A sign of +1 connects the dial straight to the handle, so only a
+    A sign of +1 connects the attribute straight to the handle, so only a
     negated axis needs a node. Any negation node already on this side is
     removed first, so changing the behavior or the source side can't leave
     an old one driving the handle.
@@ -652,7 +653,7 @@ def connect_effects(rigname, fk, ik):
         connect_stretch(rigname, fk, ik)
 
 def connect_stretch(rigname, fk, ik):
-    '''Connect the stretch and squash dials to the nodes of
+    '''Connect the stretch and squash attributes to the nodes of
     rig_tail_stretch.build_stretch.'''
     logger.debug(f'{rigname}: Connect stretch')
     basectrl = rt_naming.fstr(rigname, rt_constants.BASECTRL)
@@ -691,16 +692,16 @@ def add_ikfk_attributes_to_basectrl(rigname, basectrl):
 
 def add_twist_attributes_to_basectrl(rigname, basectrl, fk, ik):
     '''
-    Add the twist, roll and offset dials.
+    Add the twist, roll and offset attributes.
 
     Each is created once and drives the networks of both modes: the IK
     spline handle's own .twist, .roll and .offset (connect_twist_roll_ik)
     and the FK SDK network (rig_tail_fk.connect_twist_roll). The BN chain
     follows a blendMatrix of the FK and IK drivers (rig_tail_matrix), so one
-    dial works in whichever mode is active.
+    attribute works in whichever mode is active.
 
     This list must stay in step with rig_tail_ctrlall.routed_attr_specs, or
-    the Main Controller's ALL TAILS dials can't drive these attributes.
+    the Main Controller's ALL TAILS attributes can't drive these attributes.
     '''
     rt_maya.add_attribute_enum(basectrl, rt_constants.TWIST_DIVIDER[0], rt_constants.TWIST_DIVIDER[1], rt_constants.TWIST_DIVIDER[2])
 
@@ -754,15 +755,15 @@ def add_attributes_ikfk_switch(control, fk, ik):
 
 def add_switch_proxies_to_control(rigname, control):
     '''
-    The two proxies every control of a tail has: whose dials are live
+    The two proxies every control of a tail has: whose attributes are live
     (Attrs from) and which mode it is in (IKFK Switch). Space goes below them,
     on the controls that can switch space.
 
-    Separate from the dial proxies, because the up-vector controls take
-    only these. The STRETCH and TWIST dials would mean nothing on them.
+    Separate from the attribute proxies, because the up-vector controls take
+    only these. The STRETCH and TWIST attributes would mean nothing on them.
 
     Channel box order: INHERIT / Attrs from, then IKFK with the switch and
-    Space. The flag comes first because it decides whether the dials under
+    Space. The flag comes first because it decides whether the attributes under
     it are live.
 
     Arguments
@@ -784,7 +785,7 @@ def add_switch_proxies_to_control(rigname, control):
     rt_space.add_space_attribute(rigname, control)
 
 def add_proxy_attributes_to_controls(rigname, control, typ):
-    '''Add the dial proxies.'''
+    '''Add the attribute proxies.'''
     basectrl = rt_naming.fstr(rigname, rt_constants.BASECTRL)
 
     add_switch_proxies_to_control(rigname, control)
@@ -881,7 +882,7 @@ def weight_mid_to_its_place(constraint, bot, top, mid_grp):
 
     mid is placed on the middle joint, which isn't halfway between bot and
     top when the bones have different lengths. With even weights mid would
-    fall behind mid_rot when the stretch dial moves top away from bot.
+    fall behind mid_rot when the stretch attribute moves top away from bot.
 
     The constraint has maintainOffset, so the weights don't change the rest
     pose. They only decide how mid moves when bot and top move apart.

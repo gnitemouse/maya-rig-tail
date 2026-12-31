@@ -31,10 +31,10 @@ Functions:
         test_alignment: BN joints are where the FK or IK joints are
         test_joint_orient: joint orientations of the BN and IK chains
         show_data_flow: what drives one joint, as a diagram
-    Controls and dials (they move the rig and put it back):
+    Controls and attributes (they move the rig and put it back):
         test_ikfk_drive: the switch moves the joints
         test_inherit_routing: a tail's own switch sets its mode
-        test_twist_roll_offset: the three dials work in every mode
+        test_twist_roll_offset: the three attributes work in every mode
         test_stretch: Stretch lengthens every mode by the same amount
         test_global_scale: scaling the root scales every mode
         test_indiv_fk_gain: Indiv FK controls turn their joints fully
@@ -1670,9 +1670,9 @@ def test_inherit_routing(rigname='tail', tolerance=1e-3):
     flag is set to, and that every control shows the same two switches
     (changes the rig and puts it back).
 
-    The flag routes dials only. A node that routed the mode through it would
-    put the joints in another mode than the controls, so the sweep watches
-    the joints:
+    The flag routes attributes only. A node that routed the mode through it
+    would put the joints in another mode than the controls, so the sweep
+    watches the joints:
 
       Cog   the tail's own switch is swept and the chain must move.
       Base  the same.
@@ -1801,7 +1801,7 @@ def test_twist_roll_offset(rigname='tail', amount=45.0, offset_amount=1.0):
     '''
     Check that twist, roll and offset move the BN chain in every IKFK
     mode, both from the tail's own base control and from the ALL TAILS
-    dials (changes the rig and puts back everything it touches).
+    attributes (changes the rig and puts back everything it touches).
 
     Each attribute is swept from 0 to a value and the chain is measured
     three ways. An attribute counts as wired if either moved or rot
@@ -1812,7 +1812,8 @@ def test_twist_roll_offset(rigname='tail', amount=45.0, offset_amount=1.0):
       moved     sum of each joint's change of world position
       rot       sum of each joint's change of world orientation, in degrees
       relTwist  largest change of the orientation between neighboring
-                joints; it tells the shapes apart, not whether a dial works
+                joints; it tells the shapes apart, not whether an attribute
+                works
 
     Expected signatures:
       twist   rot > 0, relTwist > 0   (ramp)
@@ -1822,17 +1823,17 @@ def test_twist_roll_offset(rigname='tail', amount=45.0, offset_amount=1.0):
     Both rows of each mode matter, and they need the Inherit flag set
     opposite ways:
 
-      local   the dial on the tail's base control, tested with its Inherit
-              flag on Base. With the Main Controller on and the flag on Cog
-              (the default), the condition node ignores the base control's
-              dial on purpose, so driving it proves nothing.
-      ALL     the cog's all_* dial, tested with the flag on Cog. This fails
-              when something reads the base control's dial directly
+      local   the attribute on the tail's base control, tested with its
+              Inherit flag on Base. With the Main Controller on and the
+              flag on Cog, the condition node ignores the base control's
+              attribute on purpose, so driving it proves nothing.
+      ALL     the cog's all_* attribute, tested with the flag on Cog. This
+              fails when something reads the base control's attribute directly
               instead of through rt_ctrlall.resolved_plug.
 
     offset is driven with a sign, from rt_mirror.translation_signs. The
-    chain spans its whole curve, so the dial can only slide it back along
-    that curve, and a mirrored side slides that way with the opposite dial
+    chain spans its whole curve, so the attribute can only slide it back along
+    that curve, and a mirrored side slides that way with the opposite attribute
     sign (connect_spline_ik's mirror node). One fixed sign would test the
     blocked direction on one side of every mirrored pair, where an offset
     that works moves nothing at all.
@@ -1884,8 +1885,8 @@ def test_twist_roll_offset(rigname='tail', amount=45.0, offset_amount=1.0):
                    largest angle over the three basis rows, so a rotation
                    about any axis is caught)
           rel      largest change of the orientation between neighboring
-                   joints. It tells the shapes apart and doesn't detect a
-                   dial: it tells a ramp (twist) from a rigid turn (roll),
+                   joints. It tells the shapes apart and doesn't detect an
+                   attribute: it tells a ramp (twist) from a rigid turn (roll),
                    and is near zero for both a rigid turn and a pure slide
         '''
         moved = sum(sum((b[i][12 + k] - a[i][12 + k]) ** 2
@@ -1940,9 +1941,9 @@ def test_twist_roll_offset(rigname='tail', amount=45.0, offset_amount=1.0):
 
     # With the Main Controller on, the tail's Inherit flag decides which
     # input of the condition node is used, so each path has to be tested
-    # with the flag set the way that path needs: Base for the dials on the
-    # tail's own base control, Cog for the ALL TAILS dials. Driving a base
-    # control dial with the flag on Cog should do nothing.
+    # with the flag set the way that path needs: Base for the attributes on the
+    # tail's own base control, Cog for the ALL TAILS attributes. Driving a base
+    # control attribute with the flag on Cog should do nothing.
     dash = rt_ctrlall.active()
     override = f'{cog_ctrl}.{rt_naming.fstr(rigname, rt_constants.OVERRIDE)}'
     has_override = dash and cmds.objExists(cog_ctrl) \
@@ -1951,7 +1952,7 @@ def test_twist_roll_offset(rigname='tail', amount=45.0, offset_amount=1.0):
     saved_ovr = cmds.getAttr(override) if has_override else None
 
     # The chain spans its whole curve, so 'offset' can only slide it back
-    # along that curve: there is nothing ahead to slide into. Which dial
+    # along that curve: there is nothing ahead to slide into. Which attribute
     # sign that is changes per side, because connect_spline_ik puts a
     # negating mirror node on a signed side. Driving the same sign on both
     # tests the blocked direction on one of them, where an offset that
@@ -2345,7 +2346,7 @@ def bn_joints(rigname):
 
 def test_stretch(rigname='tail', amount=10.0, tolerance=0.02):
     '''
-    Check that the Stretch dial lengthens the BN chain in the modes that
+    Check that the Stretch attribute lengthens the BN chain in the modes that
     have a stretch network, and by the same amount in each (changes the
     rig and puts back what it touches).
 
@@ -2355,7 +2356,7 @@ def test_stretch(rigname='tail', amount=10.0, tolerance=0.02):
                 rest length evaluates to zero times the ratio and moves
                 nothing, with no error and no warning. Measuring the chain
                 is the only thing that sees it.
-      mismatch  a mode scaling the dial differently from the others makes
+      mismatch  a mode scaling the attribute differently from the others makes
                 a switch pop whenever stretch is dialed in.
       not rest  FK adds a change onto a channel whose rest is 0, so an
                 absolute value there shows up as a chain already wrong
@@ -2364,13 +2365,13 @@ def test_stretch(rigname='tail', amount=10.0, tolerance=0.02):
     Measured as the summed distance between consecutive BN joints, which is
     what 'the tail got longer' means whichever mode's network produced it.
 
-    Before anything is measured, the test checks that the dial drives the
+    Before anything is measured, the test checks that the attribute drives the
     stretch remap. A tail whose Inherit flag is on Cog takes its ALL TAILS
-    dial, so sweeping the dial on its base control moves nothing at all.
-    That looks exactly like a rig that can't stretch, and sends you to look
-    for the fault in the wrong place.
+    attribute, so sweeping the attribute on its base control moves nothing at
+    all. That looks exactly like a rig that can't stretch, and sends you to
+    look for the fault in the wrong place.
 
-    Every mode is held to it. FK adds the dial onto its ratio; each IK set
+    Every mode is held to it. FK adds the attribute onto its ratio; each IK set
     uses it to spread its own row of controls
     (rt_stretch.connect_stretch_to_ik_controls), and all of them should
     end in the same place. Mode positions are the contract here, not
@@ -2378,7 +2379,7 @@ def test_stretch(rigname='tail', amount=10.0, tolerance=0.02):
 
     Arguments
         rigname (str): Rig part to test
-        amount (float): Stretch dial value to sweep to
+        amount (float): Stretch attribute value to sweep to
         tolerance (float): Allowed relative difference between modes
 
     Return
@@ -2431,8 +2432,8 @@ def test_stretch(rigname='tail', amount=10.0, tolerance=0.02):
               f'ALL value instead')
         return False
 
-    # With the Main Controller on, the tail follows its ALL TAILS dial
-    # until its Inherit flag is on Base, so nothing reads the dial this
+    # With the Main Controller on, the tail follows its ALL TAILS attribute
+    # until its Inherit flag is on Base, so nothing reads the attribute this
     # sweeps. Set the flag for the test and put it back.
     override_plug = None
     saved_override = None
@@ -2443,9 +2444,9 @@ def test_stretch(rigname='tail', amount=10.0, tolerance=0.02):
             saved_override = cmds.getAttr(override_plug)
             cmds.setAttr(override_plug, 1)
 
-    # Nothing after the remap can stretch if the dial doesn't drive it,
-    # and a dead dial looks exactly like a rig that can't stretch. Check
-    # that the dial drives the remap before blaming what the remap drives.
+    # Nothing after the remap can stretch if the attribute doesn't drive it,
+    # and a dead attribute looks exactly like a rig that can't stretch. Check
+    # that the attribute drives the remap before blaming what the remap drives.
     stretch_remap = f'{rigname}_stretch_remap_multiplyDivide'
     if cmds.objExists(stretch_remap):
         cmds.setAttr(plug, amount)
@@ -2453,15 +2454,15 @@ def test_stretch(rigname='tail', amount=10.0, tolerance=0.02):
         reached = cmds.getAttr(f'{stretch_remap}.outputX')
         cmds.setAttr(plug, saved_stretch)
         if abs(reached) < 1e-6:
-            print(f'  x {plug} does not reach {stretch_remap} - the dial is '
+            print(f'  x {plug} does not reach {stretch_remap} - the attribute is '
                   f'routed elsewhere, so this measures nothing')
             if override_plug is not None:
                 cmds.setAttr(override_plug, saved_override)
             return False
 
-    # Every mode has a stretch network: each IK set spreads its own
-    # controls, FK adds the dial onto its ratio. So no mode is skipped, and
-    # one that doesn't grow is a failure rather than a known gap.
+    # Every mode has a stretch network: each IK set spreads its own controls,
+    # FK adds the attribute onto its ratio. So no mode is skipped, and one that
+    # doesn't grow is a failure rather than a known gap.
     ok = True
     grew = dict()
     for mode_name, mode_val in modes:
@@ -3049,7 +3050,7 @@ def _wave_expected(rigname, frame):
     formula rather than from the rig.
 
     Values are read through rt_ctrlall.resolved_plug, so a tail that
-    inherits from the Main Controller is measured against the dials that
+    inherits from the Main Controller is measured against the attributes that
     drive it, not the ones on its base control.
 
     Arguments
@@ -3115,7 +3116,7 @@ def test_wave_values(rigname='tail', frames=(1, 7, 23, 61, 5_000_000),
     the tip past a single cycle.
 
     With the Main Controller, the part's Inherit flag is set to Base for
-    the test, so that the ALL TAILS dials of the other parts aren't
+    the test, so that the ALL TAILS attributes of the other parts aren't
     touched.
 
     One of the default frames is far into the future, to test
@@ -3206,7 +3207,7 @@ def test_wave_values(rigname='tail', frames=(1, 7, 23, 61, 5_000_000),
 
 def test_wave(rigname='tail'):
     '''
-    Turn wave on and print whether it moves the joints. The dials aren't
+    Turn wave on and print whether it moves the joints. The attributes aren't
     put back.
     '''
     basectrl = rt_naming.fstr(rigname, rt_constants.BASECTRL)
@@ -3265,7 +3266,7 @@ def test_wave(rigname='tail'):
 
 def test_curl(rigname='tail'):
     '''
-    Turn curl on and print whether it moves the joints. The dials aren't
+    Turn curl on and print whether it moves the joints. The attributes aren't
     put back.
     '''
     basectrl = rt_naming.fstr(rigname, rt_constants.BASECTRL)

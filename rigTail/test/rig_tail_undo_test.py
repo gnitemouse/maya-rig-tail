@@ -271,7 +271,7 @@ def test_setup(force=False):
 def test_build(force=False):
     '''
     Build from the skeleton, then rebuild, Force Rebuild and Remove Rig on a
-    keyed rig. The rebuild reuses the controls, so their dials' defaults
+    keyed rig. The rebuild reuses the controls, so their attributes' defaults
     have to survive its undo too.
     '''
     t = rt_ui_sync_test._Checks('ONE UNDO: TAIL BUILDER')

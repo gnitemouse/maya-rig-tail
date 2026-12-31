@@ -32,7 +32,7 @@ HOW THE ORDER IS RESTORED
     1. A build asks for every attribute it wants, also those that exist. The
        order in which it asks is the order a new rig would have, and declare
        records it.
-    2. sweep deletes the dials of options that are off, with their keys.
+    2. sweep deletes the attributes of options that are off, with their keys.
     3. relay compares each control with the record. From the first attribute
        that is out of place, it deletes the rest and makes them again. The
        values, keys and connections are kept.
@@ -46,14 +46,14 @@ THINGS TO WATCH FOR
 
     Attributes that the build doesn't know, such as your own, stay above the
     ones that are made again. sweep only deletes names that belong to the
-    build (build_dial). A new dial has to be known there.
+    build (build_dial). A new attribute has to be known there.
 
 Functions:
     recording: the context a build runs in
     declare: record that the build wants an attribute
     declared: what has been recorded so far
     build_dial: whether an attribute name belongs to the build
-    sweep: delete the dials of options that are off
+    sweep: delete the attributes of options that are off
     relay: put the attributes in order
     is_proxy: whether an attribute is a proxy
 '''
@@ -115,8 +115,8 @@ def declared():
 
 def build_dial(attr):
     '''
-    True for an attribute the build makes on a control when some option is
-    on: the STRETCH, TWIST, ANIMATION and JNT SCALE dials, their proxies and
+    True for an attribute the build makes on a control when some option is on:
+    the STRETCH, TWIST, ANIMATION and JNT SCALE attributes, their proxies and
     dividers, and the IKFK section. The cog's own sections are
     rig_tail_ctrlall's to sweep.
     '''
@@ -135,9 +135,9 @@ def build_dial(attr):
 
 def sweep(skip=()):
     '''
-    Delete the build's dials that this build didn't declare, from every
+    Delete the build's attributes that this build didn't declare, from every
     control it touched: those of an option that is off, or the joint-scale
-    dials of joints that are gone. They drive nothing. Their keys go with
+    attributes of joints that are gone. They drive nothing. Their keys go with
     them. Call at the end of a build, before relay.
 
     Arguments

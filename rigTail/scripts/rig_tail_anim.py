@@ -6,14 +6,14 @@ Builds the animation effects: curl, wave and noise, and the loop clock they
 run on.
 
 This header is a guide to the module. It describes the effects, explains how
-they move the joints and why some are nodes and some are expressions, and
-ends with how to add one and what to watch for. For the dials, see Animation
+they move the joints and why some are nodes and some are expressions, and ends
+with how to add one and what to watch for. For the attributes, see Animation
 effects in rig_tail_documentation.md.
 
 USING IT
 
     rt_constants.EFFECTS says which effects are built. The build makes the
-    dials first and the networks later:
+    attributes first and the networks later:
 
         rt_anim.add_anim_attributes_to_basectrl(rigname, basectrl)
         rt_anim.build_anim_effects(rigname, fk, ik)
@@ -57,13 +57,13 @@ ADDING TO IT
     A new effect:
 
     1. Add it to rt_constants.EFFECTS, and a checkbox in rig_tail_build_ui.
-    2. Add its dials in add_anim_attributes_to_basectrl, and the same dials
-       in rig_tail_ctrlall.routed_attr_specs.
+    2. Add its attributes in add_anim_attributes_to_basectrl, and the same
+       attributes in rig_tail_ctrlall.routed_attr_specs.
     3. Add it to the effect list in
        rig_tail_matrix.build_matrix_offset_network, which makes its
        composeMatrix nodes.
     4. Write a build function that is called from build_anim_effects. Read
-       the dials with rig_tail_ctrlall.resolved_plug and use the signs.
+       the attributes with rig_tail_ctrlall.resolved_plug and use the signs.
     5. Add its node names to rig_tail_cleanup.fx_effect_patterns, so that
        switching it off deletes them.
 
@@ -82,7 +82,7 @@ THINGS TO WATCH FOR
 
 Functions:
     build_anim_effects: build every effect that is on, for one part
-    add_anim_attributes_to_basectrl: the dials of those effects
+    add_anim_attributes_to_basectrl: the attributes of those effects
     build_loop: the loop clock
     build_wave: the wave network
     build_curl: the curl network
@@ -414,7 +414,7 @@ def build_anim_effects(rigname, fk, ik):
         build_noise(rigname, basectrl, joints, loop_time, signs)
 
 def add_anim_attributes_to_basectrl(rigname, basectrl):
-    '''Add the dials of the effects that are on. This list must match
+    '''Add the attributes of the effects that are on. This list must match
     rig_tail_ctrlall.routed_attr_specs.'''
     logger.debug(f'{rigname}: Add animation effect attributes to basectrl')
 
@@ -496,7 +496,7 @@ if ($loop_enabled > 0.5) {{
 def build_wave(rigname, basectrl, joints, loop_time=None, signs=None):
     '''
     Build the wave effect: a sine wave moving along the chain, with a
-    falloff dial, as a node graph per joint rather than an expression.
+    falloff attribute, as a node graph per joint rather than an expression.
 
     Wave = sin(2pi*u*frequency + time*speed) * amplitude * (u^falloff) * sign
 
@@ -658,7 +658,7 @@ def build_wave(rigname, basectrl, joints, loop_time=None, signs=None):
 def build_curl(rigname, basectrl, joints, signs=None):
     '''
     Build the curl effect: a bend that grows down the chain and doesn't
-    move by itself, with a falloff dial, as a node graph per joint rather
+    move by itself, with a falloff attribute, as a node graph per joint rather
     than an expression.
 
     Math, for joint i of n (u = i / (n - 1), 0 at the base, 1 at the tip):

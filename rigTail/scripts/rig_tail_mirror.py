@@ -11,14 +11,14 @@ does, see Mirror behavior in rig_tail_documentation.md.
 
 USING IT
 
-    The build calls this module. Code that connects a dial to a joint
+    The build calls this module. Code that connects an attribute to a joint
     multiplies the value by a sign for each axis:
 
         import rig_tail_mirror as rt_mirror
         signs = rt_mirror.rotation_signs(rigname)       # {'X': 1.0, ...}
         slide = rt_mirror.translation_signs(rigname)[rt_mirror.aim_axis()]
 
-    Use rotation_signs for a dial that turns a joint, and
+    Use rotation_signs for an attribute that turns a joint, and
     translation_signs for one that slides it. All signs are 1.0 for a
     center tail, a tail with no partner, and the source side of a pair.
 
@@ -39,17 +39,16 @@ WHY SIGNS ARE NEEDED
            symmetric    +   +   -    up          aim, roll
            parallel     +   -   +    roll        aim, up
 
-    5. The dials that don't agree get a sign of -1 on the way in.
+    5. The attributes that don't agree get a sign of -1 on the way in.
 
     'mirror' is the default because the rig is posed with rotations: curl,
-    wave, noise, twist, roll and the FK controls. Offset is the one dial it
-    needs a sign for. It is the same as Maya's mirrorJoint
-    -mirrorBehavior.
+    wave, noise, twist, roll and the FK controls. Offset is the one attribute
+    it needs a sign for. It is the same as Maya's mirrorJoint -mirrorBehavior.
 
 HOW CONTROLS ARE MIRRORED
 
-    A sign works for a dial but not for a control, because the handles have
-    to point where the control moves. Its frame changes instead:
+    A sign works for an attribute but not for a control, because the handles
+    have to point where the control moves. Its frame changes instead:
 
     - control_signs gives an FK control the signs of its joint, and
       mirrored_matrix turns the control with them. 'parallel' would need a
@@ -98,7 +97,7 @@ import rig_tail_restpose as rt_rest
 
 logger = logger_setup(__name__)
 
-# Sign the dials so an L/R pair obeys MIRROR_BEHAVIOR on all three axes.
+# Sign the attributes so an L/R pair obeys MIRROR_BEHAVIOR on all three axes.
 # Off drives every part's own axes raw, which mirrors on one axis only.
 MIRROR_SLIDERS = True
 
@@ -122,7 +121,7 @@ NO_MIRROR = {'X': 1.0, 'Y': 1.0, 'Z': 1.0}
 _COSINE_CACHE = {}
 
 # 'mirror' is the default because it mirrors all three rotations, and every
-# gizmo and dial in this rig but offset is posed by rotation.
+# gizmo and attribute in this rig but offset is posed by rotation.
 BEHAVIORS = ('mirror', 'symmetric', 'parallel')
 BEHAVIOR_DEFAULT = 'mirror'
 
@@ -285,7 +284,7 @@ def translation_signs(rigname):
 
     A rotation about a local axis mirrors when that axis points against
     the reflection of its partner's; a translation along one mirrors when
-    it points along it. A dial that slides a joint uses these, never
+    it points along it. An attribute that slides a joint uses these, never
     rotation_signs negated. The two agree on a mirrored part and differ
     on every part that has nothing to mirror.
 
@@ -314,7 +313,7 @@ def control_signs(rigname):
         'parallel'  +aim -roll +up  one negated (-1)  -> left-handed, None
 
     'parallel' asks all three axes to move the pair the same way round the
-    world, and a right-handed frame can do that on two at most. The dials
+    world, and a right-handed frame can do that on two at most. The attributes
     still follow it.
 
     Arguments
@@ -440,7 +439,7 @@ def aim_axis():
 
 def behavior():
     '''
-    The mirror convention the dials should land on.
+    The mirror convention the attributes should land on.
 
     It checks and falls back as rig_tail_setup's own reader does, and is
     kept here rather than imported: that one is private to Setup, and

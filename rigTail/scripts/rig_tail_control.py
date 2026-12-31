@@ -98,7 +98,7 @@ Functions:
         create_cube_control: a cube
         set_control_color: color the shapes of a control
     Attributes and frames:
-        add_fk_attributes_to_controls: the dials of the variable FK controls
+        add_fk_attributes_to_controls: the attributes of variable FK controls
         set_attributes_visibility_fk: lock and hide unused FK channels
         set_attributes_visibility_ik: lock and hide unused IK channels
         get_control_position: how far along the tail a control is
@@ -1086,7 +1086,7 @@ def get_control_hierarchy(control, end_control=None):
 
 def add_fk_attributes_to_controls(controls, joints):
     '''
-    Add the sliding dials to the variable-FK controls, after the FK joint
+    Add the sliding attributes to the variable-FK controls, after the FK joint
     chain's controls exist.
 
     Attributes added:
@@ -1152,7 +1152,7 @@ def set_attributes_visibility_fk(fk_controls):
     '''
     Leave FK controls keyable on rotate and visibility only, hiding
     translate and scale: the variable-FK controls pass on rotation, and
-    their position along the chain comes from the position dial.
+    their position along the chain comes from the position attribute.
 
     Arguments
         controls (list): List of FK control names

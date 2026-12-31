@@ -38,8 +38,8 @@ HOW A MATCH RUNS
        but keys, raises ValueError. Nothing has changed yet in either case.
     2. _capture reads the pose: the BN joints, the cluster pivots and the
        up-vector controls.
-    3. For a switch into FK, _fit_lengths sets the stretch dial so that the
-       FK chain is as long as the pose.
+    3. For a switch into FK, _fit_lengths sets the stretch attribute so that
+       the FK chain is as long as the pose.
     4. The new mode's controls are placed, and write_switch changes the
        mode. Directions that are fitted run after the switch, so that each
        trial moves the BN joints.
@@ -73,7 +73,7 @@ WHAT IS KEYED
     channel it writes (key_for_switch).
 
     The channels that every mode uses need more: the up-vector controls and
-    the tail's own stretch dial. The group of an up-vector control follows
+    the tail's own stretch attribute. The group of an up-vector control follows
     the end control of the active mode, so the same value is another place in
     another mode. If the switch is keyed to another mode later on, a curve
     that ran on to its next key would move the tail while the new mode is
@@ -148,14 +148,14 @@ HOW EACH DIRECTION IS SOLVED
 
     The length of FK (_fit_lengths)
 
-        FK gets longer only through a stretch dial, and stretches every
+        FK gets longer only through a stretch attribute, and stretches every
         bone alike. The target is the pose rebuilt with those bone lengths
         (_unstretched), so an unevenly stretched pose keeps its shape and
         may end short or long at the tip.
 
-        Tails on Inherit: Cog share the ALL TAILS dial. It is set only if
+        Tails on Inherit: Cog share the ALL TAILS attribute. It is set only if
         they all need the same value. Otherwise each tail that needs
-        another length is switched to Base and gets it on its own dial.
+        another length is switched to Base and gets it on its own attribute.
 
 HOW INHERIT IS SWITCHED
 
@@ -164,9 +164,9 @@ HOW INHERIT IS SWITCHED
     the ALL TAILS keys too.
 
     Once the flag has keys, other frames may be on Base already and use the
-    tail's own dials. So the switch works like a match: the flag gets a key
-    on the current frame, and to Base, the tail's own dials get one at the
-    values the tail shows there. All of them are held on the frame before
+    tail's own attributes. So the switch works like a match: the flag gets a
+    key on the current frame, and to Base, the tail's own attributes get one at
+    the values the tail shows there. All of them are held on the frame before
     (_key).
 
 ADDING TO IT
@@ -202,9 +202,9 @@ THINGS TO WATCH FOR
     alone and named in a warning. A driven key counts as driven, because
     its driver sets the value again later.
 
-    Up-vector and stretch keys between a match and the next mode change
-    belong to the old mode. They are the animator's, so they stay, and the
-    channels move towards them. An ALL TAILS stretch dial isn't held either,
+    Up-vector and stretch keys between a match and the next mode change belong
+    to the old mode. They are the animator's, so they stay, and the channels
+    move towards them. An ALL TAILS stretch attribute isn't held either,
     because it also moves the other tails.
 
     A curve that repeats outside its keys (Cycle, Cycle with Offset or
@@ -259,7 +259,7 @@ FIT_REACH_BONES = 2.0
 FIT_STEP = 1e-3
 FIT_STEP_DEGREES = 1e-2
 # How far one variable FK fit iteration may turn a control or move its
-# position or falloff dial (see _levenberg_marquardt)
+# position or falloff attribute (see _levenberg_marquardt)
 FIT_REACH_DEGREES = 30.0
 # The shape stage of that fit stops early once it stops improving; the cap
 # only matters on a far curl, which it walks to in FIT_REACH_DEGREES steps
@@ -269,8 +269,8 @@ FIT_REACH_DIAL = 0.5
 # fit_layout runs its full fit from this many of the starting layouts
 # _layouts offers, the ones a rotation-only fit scores best at
 FIT_LAYOUT_STARTS = 2
-# A stretch dial shared by several tails (the Main Controller's ALL TAILS) is set
-# only when it gives every one of them its length within this fraction
+# A stretch attribute shared by several tails (the Main Controller's ALL TAILS)
+# is set only when it gives every one of them its length within this fraction
 FIT_LENGTH_AGREE = 2e-3
 
 # Keying (see _key): how far a value may be from the curve and still count as
@@ -403,7 +403,7 @@ def check_match(rig, mode, source=None):
 
 def switch_inherit(rig, cog, key=None):
     '''
-    Set where a tail's dials come from: the cog's ALL TAILS (cog=True) or
+    Set where a tail's attributes come from: the cog's ALL TAILS (cog=True) or
     its own base control. The header says what is keyed. One undo step.
 
     Arguments
@@ -430,7 +430,7 @@ def switch_inherit(rig, cog, key=None):
     with undo_chunk('rigTail inherit'), auto_key_off():
         for own, shared in dials.items():
             was, value = cmds.getAttr(own), cmds.getAttr(shared)
-            # A dial without keys that has the value already needs none
+            # An attribute without keys that has the value already needs none
             if was != value or rt_meta.animated(own)[1]:
                 cmds.setAttr(own, value)
                 written[own] = (was, value)
@@ -741,14 +741,14 @@ def _up_axes(rig):
 
 def _fit_lengths(rigs, captured, written, skipped, key):
     '''
-    Give each tail going into FK the length of its pose, through the
-    stretch dial. FK length follows the dial linearly up to the stretch
+    Give each tail going into FK the length of its pose, through the stretch
+    attribute. FK length follows the attribute linearly up to the stretch
     clamp, so a few steps find it.
 
-    Every tail that inherits ALL TAILS shares the cog's dial. It is set
+    Every tail that inherits ALL TAILS shares the cog's attribute. It is set
     only when those tails agree on a value, since a compromise would move
     tails already holding their pose. Otherwise each tail that needs
-    another length is switched to Base and gets it on its own dial.
+    another length is switched to Base and gets it on its own attribute.
     switch_inherit copies the ALL TAILS values first, so nothing moves. A
     tail whose Inherit flag is locked or driven is left, with a warning.
     '''
@@ -770,7 +770,7 @@ def _fit_lengths(rigs, captured, written, skipped, key):
 
         start = cmds.getAttr(plug)
         have = lengths()
-        # A tail already in FK, sharing the dial, wants the length it has
+        # A tail already in FK, sharing the attribute, wants the length it has
         want = {r: _chain_length(captured[r]['bn']) if r in moving else have[r]
                 for r in sharing}
         if all(abs(have[r] - want[r]) <= 1e-6 * want[r] for r in sharing):
@@ -802,9 +802,9 @@ def _fit_lengths(rigs, captured, written, skipped, key):
 
 def _solve_dial(plug, value, want, lengths, lo, hi):
     '''
-    The dial value whose FK lengths are nearest want, each tail's miss
+    The attribute value whose FK lengths are nearest want, each tail's miss
     counted as a fraction of its length: Newton steps on a slope measured a
-    unit either side, clamped to the dial's limits. Leaves the plug at the
+    unit either side, clamped to the attribute's limits. Leaves the plug at the
     answer.
     '''
     def clamp(v):
@@ -835,9 +835,9 @@ def _solve_dial(plug, value, want, lengths, lo, hi):
 
 def _stretch_plug(rig):
     '''
-    The dial FK takes this tail's length from: the base control's stretch,
-    unless the Main Controller routes it through an override condition to a
-    dial on the cog, in which case whichever branch the condition passes.
+    The attribute FK takes this tail's length from: the base control's stretch,
+    unless the Main Controller routes it through an override condition to an
+    attribute on the cog, in which case whichever branch the condition passes.
     None when the tail has no stretch.
     '''
     base = rig.basectrl
@@ -2075,7 +2075,7 @@ def _is_keyed(plug, key):
 def _shared_channels(rigs, written):
     '''
     The part of written that every mode uses: the up-vector controls and each
-    tail's own stretch dial. An animated up-vector channel that the match
+    tail's own stretch attribute. An animated up-vector channel that the match
     didn't write is added to written at its value. Its curve goes on in the
     new mode too, and turns FK's root there.
     '''

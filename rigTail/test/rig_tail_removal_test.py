@@ -199,8 +199,8 @@ def _plain(part):
 
 def _responds(part):
     '''
-    The dials that still move a part: its FK falloff, each mode, and the
-    ALL TAILS and own-dial sides of its Inherit flag.
+    The attributes that still move a part: its FK falloff, each mode, and the
+    ALL TAILS and own-attribute sides of its Inherit flag.
     '''
     switch, flag = f'{COG}.{part}_ikfk', f'{COG}.{part}_override'
     fk = rt_constants.IKFK_MODES.index('FK')
@@ -222,7 +222,7 @@ def _responds(part):
     cmds.setAttr(flag, 0)
     out['inherits from the cog'] = moves(f'{COG}.all_curlZ', 5)
     cmds.setAttr(flag, 1)
-    out['its own dial'] = moves(f'{part}_base_ctrl.curlZ', 5)
+    out['its own attribute'] = moves(f'{part}_base_ctrl.curlZ', 5)
     cmds.setAttr(switch, was[0])
     cmds.setAttr(flag, was[1])
     return out
@@ -270,7 +270,7 @@ def test_build_leaves_standing(force=False):
             cmds.setAttr('B_tail_base_ctrl.stretch', 2)
             cmds.setAttr('B_tail_base_ctrl.curlX', 3)
             responds = _responds('B_tail')
-            c(f'{name}: every dial moves the part to begin with',
+            c(f'{name}: every attribute moves the part to begin with',
               all(responds.values()), str(responds))
             state, pose = _state('B_tail'), _world('B_tail')
             change()
@@ -284,7 +284,7 @@ def test_build_leaves_standing(force=False):
             c(f'{name}: its Inherit setting holds',
               cmds.getAttr(f'{COG}.B_tail_override') == 1)
             responds = _responds('B_tail')
-            c(f'{name}: every dial still moves it', all(responds.values()),
+            c(f'{name}: every attribute still moves it', all(responds.values()),
               str(responds))
 
     with rt_fixture.isolated_constants():
@@ -302,7 +302,7 @@ def test_build_leaves_standing(force=False):
         c('from the same rest pose', _near(rest, _stored_rest('B_tail')),
           str(_apart(rest, _stored_rest('B_tail'))))
         responds = _responds('B_tail')
-        c('and every dial moves it', all(responds.values()), str(responds))
+        c('and every attribute moves it', all(responds.values()), str(responds))
     return c.ok()
 
 
@@ -334,7 +334,7 @@ def _sdk_curves():
 def test_build_leaves_driven_keys(force=False):
     '''
     A build keeps the driven keys it didn't make, on other rigging and on
-    dials, and leaves none of its own behind.
+    attributes, and leaves none of its own behind.
     '''
     c = Checks("A BUILD LEAVES OTHER DRIVEN KEYS ALONE")
     rt_fixture.guard_unsaved(force)
@@ -348,7 +348,7 @@ def test_build_leaves_driven_keys(force=False):
             cmds.createNode('joint', n=node, p='skeleton')
         other = ['wing_jnt.rotateZ', 'wing_jnt.translateY', 'wing_jnt.scaleX',
                  'A_tail_fur_jnt.rotateZ']
-        # The mode switch and the dials, on the cog and on a kept control
+        # The mode switch and the attributes, on the cog and on a kept control
         dials = [f'{COG}.A_tail_ikfk', f'{COG}.A_tail_override',
                  f'{COG}.all_stretch', 'A_tail_base_ctrl.curlX']
         driven = {plug: _drive(plug) for plug in other + dials}
@@ -373,12 +373,12 @@ def test_build_leaves_driven_keys(force=False):
         rt_constants.FORCE_REBUILD = True
         _build()
         check('full teardown', driven)
-        # Keep Keys off deletes them from the dials of a tail, but the ALL
-        # TAILS dials and the Inherit flags belong to the cog
+        # Keep Keys off deletes them from the attributes of a tail, but the ALL
+        # TAILS attributes and the Inherit flags belong to the cog
         rt_constants.KEEP_KEYS = False
         _build()
         check('Keep Keys off', other + dials[1:3])
-        c('Keep Keys off: the driven keys of the mode and the base dial go',
+        c('Keep Keys off: the driven keys of the mode and the base attribute go',
           not cmds.ls([driven[p][1] for p in (dials[0], dials[3])]))
     return c.ok()
 
@@ -441,7 +441,7 @@ def test_cog_leaves_foreign_attributes(force=False):
     '''
     Attributes of other rigging on the cog, named like Rig Tail's, stay with
     their keys and connections through every build and a removal. Rig Tail's
-    own still go when nothing needs them: dials whose effect is off, and
+    own still go when nothing needs them: attributes whose effect is off, and
     those of a part deleted by hand.
     '''
     c = Checks("THE COG'S FOREIGN ATTRIBUTES")
@@ -473,8 +473,8 @@ def test_cog_leaves_foreign_attributes(force=False):
         rt_constants.EFFECTS['wave'] = False
         _build()
         c('an option off: the foreign ones are untouched', held() == want, str(held()))
-        c('its dials go', not has('all_waveX') and not has('all_wave_speed'))
-        c('the other dials stay', has('all_noise') and has('all_twist'))
+        c('its attributes go', not has('all_waveX') and not has('all_wave_speed'))
+        c('the other attributes stay', has('all_noise') and has('all_twist'))
 
         cmds.delete(cmds.ls('*C_tail*'))
         rt_constants.RIGPARTS = ['A_tail', 'B_tail']
@@ -488,7 +488,7 @@ def test_cog_leaves_foreign_attributes(force=False):
         _build()
         left = [a for a in cmds.listAttr(COG, ud=True) if a not in foreign
                 and (a.startswith('all_') or a.endswith('_override'))]
-        c('Main Controller off: every dial and flag goes', not left, str(left))
+        c('Main Controller off: every attribute and flag goes', not left, str(left))
         c('and the foreign ones stay', held() == want, str(held()))
 
         rt_constants.MAIN_CONTROLLER = True
@@ -515,7 +515,7 @@ def test_foreign_conditions(force=False):
     rt_fixture.guard_unsaved(force)
     with rt_fixture.isolated_constants():
         _scene(('A_tail', 'B_tail', 'C_tail'))
-        # The second starts with a part's name, but is none of its dials
+        # The second starts with a part's name, but is none of its attributes
         foreign = ['hand_override_condition', 'A_tail_lid_override_condition',
                    'hand_ikfk_override_condition']
         cmds.addAttr(COG, ln='hand_ikfk', at='enum', en='FK:IK', k=True)
@@ -957,7 +957,7 @@ def test_other_rigging(force=False):
             rt_constants.RIGPARTS = list(parts)
             _build()
             c('the tails build again', rt_cache.built_parts() == list(parts))
-            c('and answer their dials', all(_responds('A_tail').values()),
+            c('and their attributes move them', all(_responds('A_tail').values()),
               str(_responds('A_tail')))
             rt_cleanup.remove_rig()
             c('and come off again', not rt_cache.built_parts()

@@ -7,7 +7,7 @@ near it.
 
 This header is a guide to the module. It explains what the animator sees,
 follows the network step by step, and ends with how to change it and what to
-watch for. For the dials, see Variable FK in rig_tail_documentation.md.
+watch for. For the attributes, see Variable FK in rig_tail_documentation.md.
 
 USING IT
 
@@ -46,8 +46,8 @@ HOW IT WORKS
        more joints. It doesn't add bend.
     4. A control also adds the rotation of the controls before it, so the
        tail bends as an FK chain does.
-    5. connect_twist_roll gives the chain the twist, roll and offset dials,
-       which drive the IK spline handle too.
+    5. connect_twist_roll gives the chain the twist, roll and offset
+       attributes, which drive the IK spline handle too.
     6. connect_root_turn lets the up-vector base control turn the first
        joint. The tail then has a handle at its base in every mode.
 
@@ -61,8 +61,8 @@ POSITION AND JOINT_POS
 
     They differ wherever the bones have different lengths. A remapValue for
     each control turns the first into the second. Read it with
-    control_position_plug, never from the dial, so that a control bends the
-    joints it is drawn on. falloff is in joint_pos units.
+    control_position_plug, never from the attribute, so that a control bends
+    the joints it is drawn on. falloff is in joint_pos units.
 
 ADDING TO IT
 
@@ -86,7 +86,7 @@ THINGS TO WATCH FOR
 
     FK offset is close to IK offset but not the same. IK moves the joints
     along the curve, and FK slides the whole chain. offset_unit_scale makes
-    the dial mean the same distance in both.
+    the attribute mean the same distance in both.
 
     connect_root_turn measures the frames of the joint and the control at
     build, so the rig must be at rest then. The build makes sure of that.
@@ -98,7 +98,7 @@ Functions:
     create_sdk_groups: the stack of groups above every FK joint
     get_sdk_groups: the existing groups, by layer
     put_jnt_under_sdk_groups: move a joint under its stack
-    connect_twist_roll: the twist, roll and offset dials for FK
+    connect_twist_roll: the twist, roll and offset attributes for FK
     connect_root_turn: turn the first joint with the up-vector control
     offset_unit_scale: scene units for one unit of offset
     scale_root_offset: the first joint's share of the global scale
@@ -130,11 +130,11 @@ def control_position_plug(control):
     The output plug of a control's position, in joint_pos units.
 
     Anything comparing a control against jnt.joint_pos must read this, not
-    the raw dial: the dial is in tail length, joint_pos is a curve
+    the raw attribute: the attribute is in tail length, joint_pos is a curve
     parameter fraction, and set_curveinfo_fk's remapValue is what converts
     between them.
 
-    Falls back to the scaled dial on an FK-only build that never ran
+    Falls back to the scaled attribute on an FK-only build that never ran
     set_curveinfo_fk, so there is no remap to read.
 
     Arguments
@@ -151,7 +151,7 @@ def control_position_plug(control):
 
 def set_curveinfo_fk(rigname, curve, controls, typ=rt_constants.TYPE_FK):
     '''
-    Slide each variable-FK control along the curve from its position dial,
+    Slide each variable-FK control along the curve from its position attribute,
     by driving its parent group from a pointOnCurveInfo.
 
     The remapValue in that chain keeps a control drawn on the joints it
@@ -621,9 +621,9 @@ def put_jnt_under_sdk_groups(jnt, first_sdk_grp, last_sdk_grp):
 
 def connect_twist_roll(rigname, joints):
     '''
-    Give the FK chain twist, roll and offset from the basectrl dials.
+    Give the FK chain twist, roll and offset from the basectrl attributes.
 
-    Builds the FK-side equivalent of what those three dials do to the IK
+    Builds the FK-side equivalent of what those three attributes do to the IK
     spline handle, so they work in either mode. The BN chain blends between
     the FK and IK drivers (rig_tail_matrix), so no switch is needed here.
 
@@ -680,7 +680,7 @@ def connect_twist_roll(rigname, joints):
     roll_src = rt_ctrlall.resolved_plug(rigname, 'roll')
     offset_src = rt_ctrlall.resolved_plug(rigname, 'offset')
 
-    # L/R mirror signs for the aim axis, which all three dials act on
+    # L/R mirror signs for the aim axis, which all three attributes act on
     aim_key = rt_mirror.aim_axis()
     rot_sign = rt_mirror.rotation_signs(rigname).get(aim_key, 1.0)
     trn_sign = rt_mirror.translation_signs(rigname).get(aim_key, 1.0)
@@ -839,7 +839,7 @@ def connect_root_turn(rigname, ctrl, joint):
 def scale_root_offset(rigname, base_sdk):
     '''
     The base joint's share of the rig's global scale, as a translate sum
-    the offset dial adds onto.
+    the offset attribute adds onto.
 
     FK gets global scale in its bone lengths (rig_tail_stretch), which
     covers every joint but the first: the base joint sits under the FK
@@ -848,7 +848,7 @@ def scale_root_offset(rigname, base_sdk):
     by (g - 1) times itself, as the IK chain's root does along with the
     curve. The offset is read in the SDK group's own frame, like each
     joint's stretch (rig_tail_stretch.sdk_rest_offset), and written to the
-    same layer-1 translate the offset dial uses.
+    same layer-1 translate the offset attribute uses.
 
     Arguments
         rigname (str): Name of rig component
@@ -857,7 +857,7 @@ def scale_root_offset(rigname, base_sdk):
     Return
         str: plusMinusAverage whose output3D is that group's translate;
             input3D[0] is the scaled rest offset, input3D[1] is free for
-            the offset dial
+            the offset attribute
     '''
     typ = rt_constants.TYPE_FK
     g = rt_stretch.global_scale_plug(rigname)
@@ -889,7 +889,7 @@ def scale_root_offset(rigname, base_sdk):
 def offset_unit_scale(rigname):
     '''
     Scene units the chain slides per 1.0 of offset, so FK and IK offset
-    move the tail the same at the same dial value.
+    move the tail the same at the same attribute value.
 
     On the spline handle .offset shifts the curve parameter, while the FK
     network writes scene units onto a translate. Without the conversion, the
@@ -899,7 +899,7 @@ def offset_unit_scale(rigname):
     parameter range is what offset indexes. The FK curve is the fallback
     for an FK-only build, where there is no IK to match and the scale only
     has to be reasonable. Returns 1.0 if neither curve is there, keeping
-    the dial unscaled rather than guessing.
+    the attribute unscaled rather than guessing.
 
     Arguments
         rigname (str): Name of rig component

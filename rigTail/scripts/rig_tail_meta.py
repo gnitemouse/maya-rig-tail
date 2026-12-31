@@ -44,21 +44,21 @@ HOW IT IS WRITTEN
        to match out of FK. It is measured only when those controls are at
        rest. A rebuild of a posed rig keeps the values it had.
 
-HOW MODES AND DIALS ARE READ
+HOW MODES AND ATTRIBUTES ARE READ
 
     A mode has a name and a kind. The build gives each mode its behavior by
     its place in the list, so the kind stays right when a mode is renamed.
     mode_index accepts a name, a kind or an index.
 
     Under the Main Controller, inherits() says whether the tail takes its
-    dials from ALL TAILS. inherited_dials() pairs each dial of the base
-    control with the ALL TAILS dial that replaces it. It reads the pairs
-    off the condition nodes, so it holds for any set of dials.
+    attributes from ALL TAILS. inherited_dials() pairs each attribute of the
+    base control with the ALL TAILS attribute that replaces it. It reads the
+    pairs off the condition nodes, so it holds for any set of attributes.
 
     set_inherit(False) copies the ALL TAILS values, keys and driven keys to
-    the tail's own dials and then switches the flag, so nothing moves.
+    the tail's own attributes and then switches the flag, so nothing moves.
     set_inherit(True) only switches the flag. A keyed, driven or locked
-    flag raises ValueError, and so does a dial of the tail's own that the
+    flag raises ValueError, and so does an attribute of the tail's own that the
     copy would overwrite while it is locked or driven. Animators' tools
     call rig_tail_matchpose.switch_inherit instead, which sets keys when
     the flag has them.
@@ -862,22 +862,22 @@ class RigPart(object):
     def inherit_plug(self):
         '''
         The tail's Inherit flag on the cog (Main Controller only), or None.
-        0 (Cog) takes the dials from the cog's ALL TAILS section, 1 (Base)
+        0 (Cog) takes the attributes from the cog's ALL TAILS section, 1 (Base)
         from the tail's own base control.
         '''
         return self._cog_plug('overrideAttr')
 
     def inherits(self):
-        '''Whether the tail takes its dials from the cog's ALL TAILS now.'''
+        '''Whether the tail takes its attributes from ALL TAILS right now.'''
         plug = self.inherit_plug()
         return bool(plug) and int(round(cmds.getAttr(plug))) == 0
 
     def inherited_dials(self):
         '''
-        {own plug: shared plug} for every dial the Inherit flag routes: the
-        base control's dial, and the ALL TAILS dial it gives way to on Cog.
-        Read off the flag's condition nodes, so it holds for whatever set
-        of dials the rig was built with.
+        {own plug: shared plug} for every attribute the Inherit flag routes:
+        the base control's attribute, and the ALL TAILS attribute it gives way
+        to on Cog. Read off the flag's condition nodes, so it holds for
+        whatever set of attributes the rig was built with.
         '''
         flag = self.inherit_plug()
         if not flag:
@@ -896,23 +896,23 @@ class RigPart(object):
 
     def set_inherit(self, cog):
         '''
-        Set where the tail's dials come from: the cog's ALL TAILS (cog=True)
-        or its own base control.
+        Set where the tail's attributes come from: the cog's ALL TAILS
+        (cog=True) or its own base control.
 
-        To Base, nothing moves: the ALL TAILS values the tail shows are
-        copied onto its own dials first, keys and all (copy_channel), so it
-        holds the same values at every frame and only stops following the
-        cog. To Cog, the tail takes the ALL TAILS values as they are, and
-        moves where they differ from its own.
+        To Base, nothing moves: the ALL TAILS values the tail shows are copied
+        onto its own attributes first, keys and all (copy_channel), so it holds
+        the same values at every frame and only stops following the cog. To
+        Cog, the tail takes the ALL TAILS values as they are, and moves where
+        they differ from its own.
 
         Return
             bool: whether the flag changed
 
         Raises
             ValueError: no Inherit flag; the flag keyed, driven or locked;
-                or, to Base, a dial of the tail's own that is locked or
-                driven by anything but keys. A dial that already has the
-                ALL TAILS dial's driver is kept instead
+                or, to Base, an attribute of the tail's own that is locked or
+                driven by anything but keys. An attribute that already has the
+                ALL TAILS attribute's driver is kept instead
         '''
         flag = self.inherit_plug()
         if flag is None:
@@ -933,10 +933,10 @@ class RigPart(object):
     def dials_to_take(self):
         '''
         The inherited_dials a switch to Base has to copy: all but those that
-        already have the ALL TAILS dial's driver.
+        already have the ALL TAILS attribute's driver.
 
         Raises
-            ValueError: a dial of the tail's own is locked, or driven by
+            ValueError: an attribute of the tail's own is locked, or driven by
                 anything but keys
         '''
         dials = {own: shared for own, shared in self.inherited_dials().items()

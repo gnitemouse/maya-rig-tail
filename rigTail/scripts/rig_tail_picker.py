@@ -856,7 +856,7 @@ class TailPicker(QtWidgets.QDialog):
             combo.parentWidget().setVisible(ctrl in posed)
 
     def _show_inherit(self):
-        '''Mark where the shown tail's dials come from.'''
+        '''Mark where the shown tail's attributes come from.'''
         if not self.rig.inherit_plug():
             return
         cog = self.rig.inherits()
@@ -1059,7 +1059,7 @@ class TailPicker(QtWidgets.QDialog):
         mode's pose. match_and_switch then takes it back to its own mode,
         holding that pose. Only controls that the two modes share are
         written on mode's side: the up-vectors within the IK modes, and
-        the up-vector base and the stretch dial into FK.
+        the up-vector base and the stretch attribute into FK.
 
         A tail that can't be matched is left out with a warning, before the
         undo step begins.
@@ -1245,7 +1245,10 @@ class TailPicker(QtWidgets.QDialog):
         return ', '.join(f'{ns}:{name}' if ns else name for ns, name in copied)
 
     def set_inherit(self, cog):
-        '''Take the picked tails' dials from the cog (cog=True) or their own base controls.'''
+        '''
+        Take the picked tails' attributes from the cog (cog=True) or from
+        their own base controls.
+        '''
         tails = [r for r in self._picked('Inherit') if r.inherit_plug()]
         where = 'Cog' if cog else 'Base'
         done, refused = [], []
@@ -1274,7 +1277,7 @@ class TailPicker(QtWidgets.QDialog):
         raising it; None after a refusal. The API calls return what they
         changed and warn themselves when that is nothing, so an empty
         result shows as nothing changed. The status line lists the tails
-        the call switched to Base to change a dial they inherited.
+        the call switched to Base to change an attribute they inherited.
         '''
         before = self._inheriting()
         try:
@@ -1294,7 +1297,7 @@ class TailPicker(QtWidgets.QDialog):
 
     @staticmethod
     def _inheriting():
-        '''The tails in the scene taking their dials from the cog.'''
+        '''The tails in the scene taking their attributes from the cog.'''
         return {f'{r.namespace}:{r.rigname}' if r.namespace else r.rigname
                 for r in rt_meta.find_rigs() if r.inherits()}
 

@@ -44,8 +44,9 @@ HOW A REBUILD KEEPS THINGS
 
 WHAT EACH OPTION COVERS
 
-    KEEP_KEYS          values and keys of the controls' channels and dials,
-                       driven keys, Space, and the mode of the tail
+    KEEP_KEYS          values and keys of the controls' channels and
+                       attributes, driven keys, Space, and the mode of the
+                       tail
     KEEP_CONSTRAINTS   constraints on the controls and on their groups, and
                        targets added to the build's constraints on the groups
     KEEP_SHAPES        curves and colors. rig_tail_control reads this one
@@ -55,7 +56,7 @@ WHAT EACH OPTION COVERS
     anything else, such as an expression or an attribute of another object,
     is always kept.
 
-    The ALL TAILS dials and the keys of the Inherit flags on the cog are
+    The ALL TAILS attributes and the keys of the Inherit flags on the cog are
     always kept, and so is the pose of the root and the cog. Tails that
     aren't being built use them too. Where the whole rig was moved is kept as well: the
     top group, and the offsetParentMatrix of the root and cog. The build
@@ -63,8 +64,8 @@ WHAT EACH OPTION COVERS
 
 ADDING TO IT
 
-    A new dial on a control needs nothing here if rig_tail_layout.build_dial
-    knows it. Otherwise add it to OWN_DIALS.
+    A new attribute on a control needs nothing here if
+    rig_tail_layout.build_dial knows it. Otherwise add it to OWN_DIALS.
 
     A new constraint that the build puts on a control group: add its targets
     to _added_targets. It would otherwise be taken for a person's, and come
@@ -129,7 +130,7 @@ CHANNELS = [f'{attr}{axis}' for attr in COMPOUNDS[:3] for axis in 'XYZ'] \
 # is one of these, so knowing them saves a query for each channel
 CHANNEL_DEFAULTS = {a: 1.0 if a.startswith('scale') else 0.0 for a in CHANNELS}
 OPM = 'offsetParentMatrix'
-# Dials of the controls that rig_tail_layout.build_dial doesn't list.
+# Attributes of the controls that rig_tail_layout.build_dial doesn't list.
 # num_joints and orig_position are left out: the build works them out
 OWN_DIALS = (rt_space.SPACE_ATTR, 'position', 'falloff')
 
@@ -186,7 +187,7 @@ def keeping():
 # READING A CONTROL ====================================================
 
 def _dials(ctrl):
-    '''The dials of a control that hold a value of their own.'''
+    '''The attributes of a control that hold a value of their own.'''
     return [a for a in cmds.listAttr(ctrl, ud=True) or []
             if (a in OWN_DIALS or rt_layout.build_dial(a))
             and 'divider' not in a.lower()
@@ -554,7 +555,7 @@ def losses(fk, ik, parts=None):
                 and not cmds.getAttr(mode, lock=True) and _has_keys(mode):
             lose('Keep Keys is off', f'{mode} (keys)')
     if cmds.objExists(cog) and not rt_cache.standing_parts():
-        # The ALL TAILS dials. While a tail that isn't built reads them,
+        # The ALL TAILS attributes. While a tail that isn't built reads them,
         # they stay
         wanted = {rt_ctrlall.all_attr(attr) for attr in dials} \
             if rt_ctrlall.active() else set()
@@ -840,7 +841,7 @@ class Kept:
     def put_back(self):
         '''
         Put everything back that set_aside took, and delete the stand-ins.
-        Logs one warning with the controls and the dials that are gone.
+        Logs one warning with the controls and the attributes that are gone.
 
         Something that can't go back is logged, and the rest still goes
         back. Undo returns the scene to how it was before the build.
@@ -875,7 +876,7 @@ class Kept:
         node = (cmds.ls(channel['uuid']) or [None])[0]
         attr, value = channel['attr'], channel['value']
         if node is None or not cmds.objExists(f'{node}.{attr}'):
-            # The dial of an option that is off now
+            # The attribute of an option that is off now
             if source or (value is not None and _differs(value, channel['default'])):
                 self._gone.append(channel['name'])
             if source and _is_curve(source.split('.', 1)[0]):

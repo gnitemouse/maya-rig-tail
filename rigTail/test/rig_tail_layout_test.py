@@ -121,7 +121,7 @@ def test_option_toggles(force=False):
     '''
     A light rebuild that turns Stretchy, Wave and the Main Controller on,
     then off again, lists every attribute as a build from scratch would:
-    dials of an option turned off are deleted, keys and all, and the rest
+    attributes of an option turned off are deleted, keys and all, and the rest
     keep their keys and what they drive.
     '''
     c = Checks('ATTRIBUTE ORDER: OPTION TOGGLES')
@@ -132,7 +132,7 @@ def test_option_toggles(force=False):
         fresh_plain = orders()
         base = rigs['L_tail'].basectrl
 
-        # Keys that making the attributes again has to keep: a dial on a
+        # Keys that making the attributes again has to keep: an attribute on a
         # base control, and a tail's mode switch on the cog
         for t, v in ((1, 0.0), (10, 40.0)):
             cmds.setKeyframe(base, attribute='twist', t=t, v=v)
@@ -144,12 +144,12 @@ def test_option_toggles(force=False):
         diff = order_diff(fresh_full, orders())
         c('turning options on lists every attribute as a fresh build',
           not diff, '; '.join(diff[:4]))
-        c('a keyed dial keeps its keys',
+        c('a keyed attribute keeps its keys',
           abs(cmds.getAttr(f'{base}.twist', time=10) - 40.0) < 1e-6)
         c('a keyed switch keeps its keys',
           cmds.getAttr(f'{COG}.R_tail_ikfk', time=10) == 1)
         cond = rt_ctrlall.condition_node('L_tail', 'twist')
-        c('the dial still feeds its Inherit condition',
+        c('the attribute still feeds its Inherit condition',
           cmds.isConnected(f'{base}.twist', f'{cond}.colorIfTrueR'))
         cmds.setAttr(f'{COG}.L_tail_override', 1)
         same, d = _same_pose(posed, pose_at(rigs['L_tail'], 10))
@@ -173,7 +173,7 @@ def test_option_toggles(force=False):
         c('a rebuild that changes nothing lays nothing down',
           log.calls == [[]], str(log.calls))
 
-        # A dial of an option about to be turned off, keyed
+        # An attribute of an option about to be turned off, keyed
         for t, v in ((1, 0.0), (10, 4.0)):
             cmds.setKeyframe(base, attribute='waveY', t=t, v=v)
         wave_curve = cmds.listConnections(f'{base}.waveY', s=1, d=0)[0]
@@ -181,8 +181,8 @@ def test_option_toggles(force=False):
         rigs = rt_fixture.build_fixture(PARTS, new_scene=False, **PLAIN)
         diff = order_diff(fresh_plain, orders())
         c('turning them off again lists every attribute as a fresh build, '
-          'their dials gone', not diff, '; '.join(diff[:4]))
-        c("a removed dial's keys go with it", not cmds.objExists(wave_curve))
+          'their attributes gone', not diff, '; '.join(diff[:4]))
+        c("a removed attribute's keys go with it", not cmds.objExists(wave_curve))
         same, d = _same_pose(posed, pose_at(rigs['L_tail'], 10))
         c('the keyed twist still poses the tail as before', same, str(d))
     return c.ok()
@@ -311,14 +311,14 @@ def test_roster_order(force=False):
         # Excluded: its controls proxy the cog, and nothing rebuilds them
         rt_constants.RIGPARTS = list(three)
         rt_constants.RIGPARTS_EXCLUDE = ['R_tail']
-        # Stretchy off with R excluded: nothing touches R, its dials included
+        # Stretchy off with R excluded: nothing touches R or its attributes
         rt_constants.EFFECTS['stretchy'] = False
         rt.rig_tail_multiple(root=rt_fixture.FIXTURE_ROOT, fk=True, ik=True)
         r_base = rt_naming.fstr('R_tail', rt_constants.BASECTRL)
         l_base = rt_naming.fstr('L_tail', rt_constants.BASECTRL)
-        c('an option turned off takes its dials off the parts it builds',
+        c('an option turned off takes its attributes off the parts it builds',
           not cmds.attributeQuery('stretch', n=l_base, ex=True))
-        c("and leaves an excluded part's dials alone",
+        c("and leaves an excluded part's attributes alone",
           cmds.attributeQuery('stretch', n=r_base, ex=True))
         rt_constants.EFFECTS['stretchy'] = True
         c('with a tail excluded, the cog waits as it is',

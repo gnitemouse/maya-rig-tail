@@ -1510,7 +1510,7 @@ def edit_attribute(plug, dv=None, **kwargs):
 
     The default doesn't go through addAttr's dv flag: undoing that sets the
     default to 0, even when the edit changed nothing, and Reset would then
-    send the dial there. It is written through the API, and only when it
+    send the attribute there. It is written through the API, and only when it
     differs. Undo leaves it at the new value.
 
     Arguments

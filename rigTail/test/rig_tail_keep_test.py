@@ -22,7 +22,7 @@ Functions:
         place when the control is deleted
     test_mesh_history: a mesh keeps its history, and unbinding it leaves its
         blendShapes
-    test_keys: poses, keys, dials, driven keys, Space, mode, layers
+    test_keys: poses, keys, attributes, driven keys, Space, mode, layers
     test_links: connections from other nodes, with every option off
     test_linked_controls: a control that drives another through a node
     test_changed_counts: a rebuild with other control counts
@@ -209,8 +209,8 @@ def _same_picture(check, label, a, b):
 
 
 def _dress_static(part):
-    '''Pose a tail without keys on its controls: channels, dials, a driven
-    key on a dial, Space and the mode.'''
+    '''Pose a tail without keys on its controls: channels, attributes, a driven
+    key on an attribute, Space and the mode.'''
     ik = f'IK_{part}_ik'
     cmds.setAttr(f'{ik}_03_ctrl.rotate', 5, 12, -8)
     cmds.setAttr(f'{ik}_05_ctrl.translate', 0.4, 0.2, -0.3)
@@ -468,7 +468,7 @@ def test_keys(force=False):
         cmds.setAttr('IK_R_tail_ik_01_ctrl.visibility', 0)
         cmds.setAttr('R_tail_base_ctrl.squash', 2)
         cmds.setAttr('R_tail_base_ctrl.squash', lock=True)
-        # An animation layer over a channel and a dial
+        # An animation layer over a channel and an attribute
         cmds.select(cl=True)
         layer = cmds.animLayer('my_layer')
         for plug, value in (('IK_L_tail_ik_03_ctrl.rotateX', 25),
@@ -505,7 +505,7 @@ def test_keys(force=False):
               set(cmds.animLayer('my_layer', q=True, attribute=True) or [])
               == {'IK_L_tail_ik_03_ctrl.rotateX', 'L_tail_base_ctrl.twist'},
               cmds.animLayer('my_layer', q=True, attribute=True))
-        check(f'{word}: the lock on a dial',
+        check(f'{word}: the lock on an attribute',
               cmds.getAttr('R_tail_base_ctrl.squash', lock=True))
 
         # Off: at rest, with the keys gone
@@ -533,7 +533,7 @@ def test_keys(force=False):
 
 
 def _follows(part):
-    '''Whether the driven dial of _dress_static moves with its driver.'''
+    '''Whether the driven attribute of _dress_static moves with its driver.'''
     dial = f'{part}_base_ctrl.curlX'
     driver = f'{part}_dial_driver.translateX'
     held = cmds.getAttr(driver)
@@ -626,9 +626,9 @@ def test_changed_counts(force=False):
     check('one that nobody moved gets its new place',
           abs(cmds.getAttr('L_tail_02_ctrl.position')
               - cmds.getAttr('L_tail_02_ctrl.orig_position')) < 1e-4)
-    check('a dial stays', cmds.getAttr('L_tail_base_ctrl.twist') == 12)
+    check('an attribute stays', cmds.getAttr('L_tail_base_ctrl.twist') == 12)
     check('the control that goes is listed', f'{gone} (keys)' in text, text)
-    check('the dial of an option that is off is listed',
+    check('the attribute of an option that is off is listed',
           'L_tail_base_ctrl.curlX' in text, text)
     check('nothing else is listed', 'R_tail' not in text and kept not in text, text)
     check('its curves are gone', not cmds.ls(f'{gone}_*'), cmds.ls(f'{gone}_*'))
@@ -1225,7 +1225,7 @@ def test_single(force=False):
                 if not posed:
                     for p in PAIR:
                         dials = _responds(p)
-                        check(f'{name}: the dials move {p}', all(dials.values()), dials)
+                        check(f'{name}: the attributes move {p}', all(dials.values()), dials)
     return check.ok()
 
 
@@ -1479,11 +1479,11 @@ def test_losses(force=False):
           found == {'Controls that the new layout does not have':
                     ['IK_L_tail_ik_05_ctrl (keys)']}, found)
     found = ask(NUM_CTRL_IK=5, EFFECTS=dict(effects, curl=False))
-    check('Curl off: its dial', found == {
+    check('Curl off: its attribute', found == {
         'Attributes of options that are turned off': ['L_tail_base_ctrl.curlX']}, found)
     cmds.setKeyframe(f'{COG}.all_curlX', t=1, v=2)
     found = ask(EFFECTS=dict(effects, curl=False))
-    check('Curl off: its ALL TAILS dial too', found == {
+    check('Curl off: its ALL TAILS attribute too', found == {
         'Attributes of options that are turned off':
             ['L_tail_base_ctrl.curlX', f'{COG}.all_curlX']}, found)
     found = ask(EFFECTS=effects, MAIN_CONTROLLER=False)
